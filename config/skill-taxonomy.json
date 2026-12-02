@@ -570,6 +570,7 @@
     "seo-audit": "marketing-seo-growth",
     "soushen-hunter": "data-analytics-research",
     "tdd-workflow": "software-engineering",
+    "ui-copy-contract": "product-design-ux",
     "xiaohongshu-growth": "chinese-platform-workflows",
     "bb-scalper": "finance-trading-markets",
     "agent-qa": "software-engineering"
@@ -597,6 +598,7 @@
     "seo-audit": "Search acquisition is the explicit outcome and must outrank generic audit wording.",
     "soushen-hunter": "The opaque product name hides a Bing search and deep webpage extraction workflow whose primary output is structured research evidence.",
     "tdd-workflow": "The workflow exists to implement and verify software changes.",
+    "ui-copy-contract": "The skill governs what user-facing interface copy should exist and where it belongs, a product-design decision rather than a legal contract.",
     "xiaohongshu-growth": "The platform-specific publishing and growth workflow belongs with Chinese platforms.",
     "bb-scalper": "The core outcome is crypto futures Bollinger mean-reversion trading, not general utilities.",
     "agent-qa": "The primary outcome is application regression testing and failure review; agent is part of the tool name, not an orchestration workflow."

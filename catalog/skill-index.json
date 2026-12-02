@@ -37,7 +37,7 @@
       "title": "Security, Privacy & Legal"
     },
     {
-      "count": 23,
+      "count": 24,
       "description": "Shape product requirements, interfaces, design systems, and user experience.",
       "emoji": "🎨",
       "id": "product-design-ux",
@@ -100,7 +100,7 @@
       "title": "Specialized Domains & Utilities"
     }
   ],
-  "inventoryCount": 868,
+  "inventoryCount": 869,
   "inventorySemantics": "tracked physical top-level directories with SKILL.md",
   "schemaVersion": 2,
   "skills": [
@@ -4479,7 +4479,7 @@
           "spdx": "MIT"
         },
         "origin_kind": "project-original",
-        "review_state": "reviewed"
+        "review_state": "stale"
       },
       "review_signals": [],
       "skill_id": "bb-scalper",
@@ -35080,6 +35080,63 @@
       },
       "review_signals": [],
       "skill_id": "uberllm-video-gen",
+      "support_level": "catalog",
+      "used_by": []
+    },
+    {
+      "assignments": [],
+      "category_id": "product-design-ux",
+      "classification": "override;metadata:frontmatter",
+      "classification_details": {
+        "base_candidates": [
+          {
+            "category_id": "security-privacy-legal",
+            "match_count": 1,
+            "matched_signals": [
+              "contract"
+            ],
+            "priority": 115,
+            "tied_for_first": true
+          },
+          {
+            "category_id": "product-design-ux",
+            "match_count": 1,
+            "matched_signals": [
+              "\\bui\\b"
+            ],
+            "priority": 90,
+            "tied_for_first": true
+          }
+        ],
+        "base_method": "slug",
+        "matched_signals": [],
+        "method": "override",
+        "rationale": "The skill governs what user-facing interface copy should exist and where it belongs, a product-design decision rather than a legal contract.",
+        "resolution_status": "override",
+        "review_state": "unreviewed",
+        "runner_ups": [],
+        "winner": {
+          "category_id": "product-design-ux",
+          "match_count": 0,
+          "matched_signals": [],
+          "priority": 90,
+          "tie_detected": false
+        }
+      },
+      "curation": {
+        "runtime_evidence": "pending",
+        "status": "unscored"
+      },
+      "description": "Cut filler copy from user-facing UI. Use when writing or reviewing screens, empty states, errors, toasts, or generated interface text, or when UI has needless hints. 界面文案瘦身。",
+      "description_status": "source-text",
+      "path": "skills/ui-copy-contract/SKILL.md",
+      "portability_class": "catalog-only",
+      "provenance": {
+        "origin_kind": "unknown",
+        "review_state": "unreviewed"
+      },
+      "review_signals": [],
+      "skill_id": "ui-copy-contract",
       "support_level": "catalog",
       "used_by": []
     },
