@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "scope": "deterministic-structural-evidence-not-semantic-verification",
   "summary": {
-    "inventoryCount": 868,
+    "inventoryCount": 869,
     "structureInvalid": 156,
     "disclosureWarnings": 592,
     "executionReviewRequired": 177,
