@@ -5,7 +5,7 @@
     "mode": "independent-agent-manual-review",
     "humanApproved": false,
     "rubric": "../docs/skill-taxonomy-gold-set.md",
-    "labelSetSha256": "4f8425f03504f20bc7f4830cdaa194f831352d39e1b94de91a96cc55a0cb201f"
+    "labelSetSha256": "5a35a67221d743d740234a4cd1e9c78762a74373a326b3f9a0d9b544d4552aa2"
   },
   "sampling": {
     "method": "predicted-category-balanced-difficulty-first-stable-hash",
@@ -897,7 +897,7 @@
       ],
       "review_status": "cross-reviewed",
       "reviewed_at": "2026-07-21",
-      "source_sha256": "22a3825ea5538b0cda07923d5d3e8123dd2da503f124976681c5969bf7d88a24"
+      "source_sha256": "a6ec6c6ee40bd639ad5b9fe8e49e0bbe583c830d40fa9c02a97b92d05f4c8b17"
     },
     {
       "skill_id": "senior-architect",

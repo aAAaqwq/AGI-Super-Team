@@ -4,7 +4,7 @@
 
 这里收录经 `config/skill-provenance.json` 审查为 `project-original + reviewed` 的第一方 Skills。
 
-当前共 **65** 个。目录是索引视图；Skill 仍保留在 `skills/<skill-id>/` 的规范位置，避免复制、漂移和重复加载。
+当前共 **78** 个。目录是索引视图；Skill 仍保留在 `skills/<skill-id>/` 的规范位置，避免复制、漂移和重复加载。
 
 > 原创身份只说明可审计的作者与来源，不代表已经通过生产运行、投资有效性或跨平台兼容性验证。
 
@@ -25,27 +25,35 @@
 - [`incident-command-and-review`](../incident-command-and-review/) — 建立只读事件态势、明确指挥角色、组织决策节奏、定义恢复标准，并在稳定后完成无责复盘与纠正措施复验。用于服务异常、业务中断、安全或数据事件的协调与复盘；不用于直接修改生产环境、部署修复、使用凭证、对外通知、替技术负责人诊断实现，或未经人类批准执行任何高风险动作。（作者：Daniel Li、AGI Super Team contributors）
 - [`sre-reliability-governance`](../sre-reliability-governance/) — 为服务或平台设计可审查的可靠性治理方案，覆盖用户旅程 SLI/SLO、错误预算政策、容量模型、依赖与故障域、韧性和恢复、事故准备、变更风险分级及验证门。用于新服务上线前可靠性评审、重大架构或迁移设计、SLO/错误预算建立与复核、容量和灾备规划、事故准备度检查；不用于直接排障、部署、修改监控或操作生产系统。（作者：Daniel Li、AGI Super Team contributors）
 
-## 📊 Data, Analytics & Research（1）
+## 📊 Data, Analytics & Research（2）
 
 - [`research-evidence-synthesis`](../research-evidence-synthesis/) — 为重要决策设计可证伪研究问题、检索协议、证据台账、反证矩阵、不确定性说明和带引用的综合结论。适用于比较竞争性解释、审查多来源主张、建立证据图或决定下一步研究；不用于无需研究的稳定常识、单纯数据查询、伪造来源，或未经授权购买资料、联系研究对象和访问受限内容。（作者：Daniel Li、AGI Super Team contributors）
+- [`vibe-knowledge-award`](../vibe-knowledge-award/) — 抖音「Vibe 知识大赏」知识科普短视频创作：用 AI 写代码 + Remotion/HyperFrames 生成动画短片，覆盖选题、脚本、分镜、渲染与发布门。不用于实拍口播、产品带货、剧情短剧或纯混剪。（作者：Daniel Li）
 
 ## 🛡️ Security, Privacy & Legal（2）
 
 - [`data-contract-quality-governance`](../data-contract-quality-governance/) — 为共享数据集、事件流、指标、主数据或数据产品设计可审查的数据治理方案，覆盖数据契约、质量维度与 SLO、字段到消费端血缘、语义和主数据、隐私与用途限制、保留删除、质量事故、模式演进和退役。用于新数据产品上线、生产者与消费者契约、指标口径冲突、数据质量评审、血缘与影响分析、隐私生命周期审查；不用于直接抓取数据、连接生产库、修改管线或处理真实个人数据。（作者：Daniel Li、AGI Super Team contributors）
 - [`legal-issue-spotting`](../legal-issue-spotting/) — 按主体、司法辖区、事实和时间识别合同、隐私、知识产权、消费者、广告、劳动、公司治理或跨境事项的法律问题，形成权威依据、风险选项、残余风险和当地专业律师交接包。适用于行动前法律风险初筛与法务 intake；不用于出具正式法律意见、替代律师、保证合法合规、代表客户、签署发送合同或执行备案申报。（作者：Daniel Li、AGI Super Team contributors）
 
-## 📈 Marketing, SEO & Growth（1）
+## 🎨 Product, Design & UX（1）
+
+- [`code-product-promo`](../code-product-promo/) — 用代码复刻「高端产品宣传片」质感：单光源暗场 + 金属产品 + 玻璃 HUD + 居中白字幕 + 橙色数据。当用户要做 code-to-video 产品片、参考 AgentBox/Apple 风格、需要可改的 Three.js/HTML 模板，或问这类片子为什么显贵、怎么用代码实现时使用。不用于实拍、AI 视频生成或纯剪辑。（作者：Daniel Li）
+
+## 📈 Marketing, SEO & Growth（2）
 
 - [`positioning-growth-experiment-system`](../positioning-growth-experiment-system/) — 基于真实市场、受众与产品证据设计定位、信息架构、渠道组合、增长实验和增量测量。用于市场细分、品牌定位、价值主张、渠道选择、活动实验、SEO/GEO 方向、归因复盘或扩张/停止决策；不要用于直接制作大量内容、自动发布、投放广告、群发消息、购买流量、修改产品事实或在证据不足时宣称 ROI、CAC 和增长因果。（作者：Daniel Li、AGI Super Team contributors）
+- [`viral-content-breakdown`](../viral-content-breakdown/) — 爆款内容拆解：输入视频/图文链接、文件或博主主页，完成素材获取、抽帧、转写、7 维分析、数据评级与评论洞察，输出可复用的选题/脚本/仿拍方案。适用于抖音、小红书、B站、快手；公众号/视频号/知乎按平台限制处理。（作者：Daniel Li）
 
-## ✍️ Content, Media & Publishing（17）
+## ✍️ Content, Media & Publishing（21）
 
+- [`bunnycheck-report-rewriter`](../bunnycheck-report-rewriter/) — 解析 BunnyCheck AIGC 检测报告（PDF 红/黑块、概率/字数标记），映射到软著说明书母稿章节段落，生成删除/改写优先级清单并校验改写后事实锚点；用于软件著作权说明书的报告驱动降 AIGC 重写闭环。（作者：Daniel Li）
 - [`content-cover-gen`](../content-cover-gen/) — 内容驱动封面生成:从文章标题/核心观点自动生成视觉隐喻提示词,调用 relay-image-gen 出图。 每张封面3秒内传达文章核心观点,杜绝通用背景。 支持小红书(3:4)、抖音(9:16)、公众号(16:9)、知识星球(1:1)、掘金(16:9)。 触发:'生成封面'、'封面生成'、'cover'、'thumbnail'、'封面图'、'缩略图'。（作者：Daniel Li）
 - [`content-illustration-strategy`](../content-illustration-strategy/) — 文章配图决策 skill：根据文章内容判断该配什么图、图从哪里来、什么时候该用 Telegram 真实对话截图，什么时候该用工具界面图、官网图、生成插图或流程图。 适用于公众号、小红书长图文、知识星球、掘金、博客等内容配图。触发词包括：'配图'、'插图'、'素材图'、'这篇文章该配什么图'、'截图进素材库'、'给这篇稿子补图'、'根据内容选图'。（作者：Daniel Li）
 - [`content-typography`](../content-typography/) — 这不是“选个字体” skill。（作者：Daniel Li）
 - [`cross-platform-poster`](../cross-platform-poster/) — Publish one piece of content across MoltX, Twitter/X, Discord, and Telegram（作者：Daniel Li）
 - [`daniel-aesthetic-director`](../daniel-aesthetic-director/) — 将主题、内容或品牌意图转化为有审美依据、可执行、可迭代的视觉方向与生成式图像提示词。适用于选择艺术/摄影/设计/东方美学/3D 风格，分析参考图，设计封面、海报、品牌视觉、产品图、插画或概念图，为 Midjourney、SDXL、GPT Image、即梦等模型生成提示词，以及解决“画面好看但不对题”“风格堆砌”“多张图不统一”等问题。（作者：Daniel Li）
 - [`daniel-auto-publish`](../daniel-auto-publish/) — 通过用户自有的真实浏览器和 Computer Use，安全辅助抖音、小红书、快手、微信视频号、哔哩哔哩、YouTube、TikTok 与百家号的视频、图文或公众号文章发布。用于选择图文排版模板、生成并预览图片卡片或微信…（作者：Daniel Li）
+- [`daniel-browser-publisher`](../daniel-browser-publisher/) — 统一浏览器发布器：用 cua-driver 操作真实有头浏览器，在官方创作者后台完成上传、填写与存草稿，经确认后发布并核验。覆盖抖音、小红书、B站、快手、视频号、公众号、知乎、YouTube/TikTok 等。触发：发抖音、发小红书、发B站、多平台发布、publish、存草稿。（作者：Daniel Li）
 - [`daniel-content-writing-style`](../daniel-content-writing-style/) — 为明确以 A.A 身份发布的文章、教程、复盘或视频脚本建立证据账本并起草、改写或审稿；仅在当前核心版本获明确批准后，调用一个平台专业 Subagent 适配并由主 Agent 回审。不用于其他作者、纯选题或增长研究、摘要、发布或外部操作。（作者：Daniel Li）
 - [`daniel-new-media-ops`](../daniel-new-media-ops/) — 路由 Daniel 新媒体内容从选题、写作、视觉化、视频制作到多平台草稿与发布核验。适用于用户要求制作或分发 Daniel 品牌内容时；单纯文案润色优先直接使用 daniel-writer。（作者：Daniel Li）
 - [`daniel-self-media-top-mindset`](../daniel-self-media-top-mindset/) — 将 Daniel 的利他、真实藏露、情绪纪律、需求聚焦与商业闭环心法应用到自媒体决策。凡涉及 Daniel 个人 IP 的定位、选题、写稿、脚本、封面、跨平台改编、发布规划、增长、变现或复盘时必须先使用；不用于保证爆款、虚构经历、泄露隐私或自动发布。（作者：Daniel Li）
@@ -56,6 +64,8 @@
 - [`relay-image-gen`](../relay-image-gen/) — Multi-provider image generation with automatic priority fallback. Priority: vectronode (gpt-image-2/gpt-image-2-all) → qingyun Gemini → OpenClaw image tool → relay providers.…（作者：Daniel Li）
 - [`relay-video-gen`](../relay-video-gen/) — Multi-provider video generation with async polling and automatic model fallback Generate short videos via relay with provider priority fallback. Google Gemini Veo 3.1 (primary,…（作者：Daniel Li）
 - [`video-merge-send`](../video-merge-send/) — 合并多个分段视频为一个完整视频，并发送到飞书。使用ffmpeg拼接视频片段，支持淡入淡出转场。触发场景：用户需要合并视频片段、拼接分镜视频、视频合并后发飞书、把多个短视频合成一个、分段视频合并发送。配合 jimeng-storyboard skill 使用，完成数字人视频全流程。（作者：Daniel Li）
+- [`video-prompt-consistency`](../video-prompt-consistency/) — 多镜头视频生成的一致性提示词体系：按镜头需求选择 I2VA/FL2VA/R2VA/T2VA，输出参考素材位置与 H3 prompt，并用 lint 清除冲突与连续性断裂。适用于跨镜同一人物、品牌片、产品片的逐镜提示词设计。（作者：Daniel Li）
+- [`viral-video-teardown`](../viral-video-teardown/) — 逐帧拆解爆款参考片并量化成可执行参数表：结构、镜头、画面、数据叙事四维给出秒数、倍率、字号占屏宽、色值与判定区间；先测量后判断。适用于拆解参考片、对标爆款、找成片与参考片的差距。（作者：Daniel Li）
 - [`wechat-article-writer`](../wechat-article-writer/) — 公众号文章自动化写作流程。支持资料搜索、文章撰写、爆款标题生成、排版优化。当用户提到写公众号、微信文章、自媒体写作、爆款文章、内容创作时使用此（作者：Daniel Li）
 
 ## 🤝 Sales, CRM & Customer Success（1）
@@ -90,7 +100,7 @@
 - [`daily-gzh-content`](../daily-gzh-content/) — 公众号每日内容生产：选题→创作→素材生成→质量检查→保存→发布草稿（作者：Daniel Li、AGI Super Team contributors）
 - [`daily-xhs-content`](../daily-xhs-content/) — 你是 CCO，Daniel Li 的内容 Agent。（作者：Daniel Li、AGI Super Team contributors）
 - [`daniel-wechat-writing`](../daniel-wechat-writing/) — 微信公众号 AI 论文解读类爆款文章的写作 skill。对标新智元/机器之心/量子位， 从论文 arXiv 链接或主题出发，端到端产出可直接复制到公众号后台的成稿。 触发词："解读这篇论文"、"论文推文"、"AI论文公众号"、"arXiv 写公众号"、 "把论文改成公众号"、"paper explainer"。 适用：arXiv…（作者：Daniel Li）
-- [`daniel-xhs-writing`](../daniel-xhs-writing/) — 小红书图文写作：选题、标题、封面、正文、标签与公众号长文改写。需要把素材或长文做成可发布的小红书图文时使用；不用于保证爆火、伪造亲历、自动发布或刷量。（作者：Daniel Li）
+- [`daniel-xhs-writing`](../daniel-xhs-writing/) — 小红书图文笔记方法论：选题、标题、封面、正文、标签与公众号长文改写；含爆款六类结构、实证卡片版式与硬门。适用于写小红书图文或把长文改写成小红书图文；不用于保证爆火、伪造亲历或自动发布。（作者：Daniel Li）
 - [`douyin-creator`](../douyin-creator/) — douyin-creator（作者：Daniel Li）
 - [`douyin-publisher`](../douyin-publisher/) — 抖音图文/视频发布（OpenClaw Browser 自动化）：登录检测→内容校验→上传页导航→填标题/正文→上传封面+素材→暂存离开。（作者：Daniel Li）
 - [`douyin-smart-publish`](../douyin-smart-publish/) — 抖音创作者平台智能发布（视频/图文）：内容适配→上传→填描述/#话题→封面→存草稿→截图回传确认。默认只存草稿；只有在 Daniel 明确确认后才允许点击发布。覆盖标题(≤55字)、描述(建议≤200字)、#话题标签(3-5个)、封面设置、定时发布、可见性、合拍/下载开关。Playwright 自动化。触发：'发抖音'、'抖音发布'、'douyin…（作者：Daniel Li）
@@ -105,11 +115,17 @@
 - [`xhs-smart-publisher`](../xhs-smart-publisher/) — 小红书智能发布：内容适配→排版→Playwright自动发布/存草稿。覆盖标题公式(≤20字+emoji+数字)、正文排版(空行分段+emoji点缀)、标签策略(热门+长尾3-8个)、封面规格(3:4竖版1080×1440)、CES算法优化。支持图文笔记和轮播。触发：'发小红书'、'小红书发布'、'xhs（作者：Daniel Li）
 - [`xhs-writing-coach`](../xhs-writing-coach/) — Coach and generate Xiaohongshu (小红书/RedNote/XHS) note writing. Use when the user wants help writing XHS notes (标题/正文/标签/评论引导/封面文案), improving engagement, or turning raw points…（作者：Daniel Li）
 
-## 🧰 Specialized Domains & Utilities（3）
+## 🧰 Specialized Domains & Utilities（9）
 
+- [`character-three-view`](../character-three-view/) — 生成横向 16:9 三格角色卡：左格正面无头身体、中格背面无头身体、右格唯一正面大头照；三格共用中性灰影棚底、无分隔线、两个身体同比例同高度。用于角色设定、换人参考图、多角度一致性。Use when: 角色三视图、三视图、角色卡、角色设定图、turnaround、character sheet、character reference card.（作者：Daniel Li）
+- [`geo-citation-loop`](../geo-citation-loop/) — GEO 引用闭环：在豆包、千问、DeepSeek、Kimi、元宝等中文 AI 平台实测行业提问，拆解引用源与答案形态，产出可被引用的页面并复测品牌是否进入候选。适用于 GEO、AI 搜索引用、生成式引擎优化、答案位诊断。（作者：Daniel Li）
+- [`high-end-voiceover`](../high-end-voiceover/) — 高品位中文配音工作流：先测「声音 DNA」，再按场景选音色与 TTS 模式，写逐句表演谱， 用 IndexTTS2 分段生成，过「人味后期链」，最后用客观指标 + 盲听质检。 适用于猫狗漫剧、第一人称动物旁白、短剧旁白、有声故事、情感口播。 触发词：配音、声音克隆、音色、旁白、TTS、人味、情感配音、IndexTTS2、声音 DNA、配音调优。（作者：Daniel Li）
 - [`jimeng-digital-human`](../jimeng-digital-human/) — 即梦AI数字人视频生成全流程自动化。通过浏览器自动化操控 jimeng.jianying.com 数字人界面，完成角色上传、音色选择、台词填入、视频生成和下载。触发场景：用户需要生成数字人视频、即梦数字人、AI数字人口播视频、数字人视频制作。依赖 jimeng-login skill 处理登录。（作者：Daniel Li）
 - [`jimeng-login`](../jimeng-login/) — 即梦AI平台(jimeng.jianying.com)浏览器登录。当需要操作即梦数字人、视频生成等功能前检测到未登录时触发。处理协议同意、抖音OAuth扫码、登录态持久化。（作者：Daniel Li）
+- [`obsidian-kb-curator`](../obsidian-kb-curator/) — 审计并整理本地 Obsidian 知识库：发现孤立节点、断链与重复笔记，修复索引、分类与图谱颜色，提高人与 AI 的可导航性。适用于清理知识图谱、补索引、修孤儿笔记或给大仓库分类。（作者：Daniel Li）
 - [`operating-cadence-and-flow`](../operating-cadence-and-flow/) — 把已确认的战略或经营目标转成端到端价值流、责任接口、产能约束、运营节奏和异常恢复机制。用于跨团队交付卡顿、责任不清、等待返工过多、运营指标失效、重复流程需要标准化；不用于重新选择公司战略、替专业角色设计方案、一次性简单任务或独立批准完成声明。（作者：Daniel Li、AGI Super Team contributors）
+- [`repro-and-root-cause`](../repro-and-root-cause/) — 复现问题并验证根源，追求一次性解决：先问清真实场景，用最小探针在真机/真实数据上复现，第一性原理逐层定位，奥卡姆剃刀只改产生问题的那一处，改后同一探针复测。用户报 bug、说「复现」「根因」「为什么」「grill me」或要求排查线上问题时适用。（作者：Daniel Li）
+- [`software-copyright-application`](../software-copyright-application/) — 基于冻结源码和真实版本证据规划中国软件著作权申请组合，并按用户操作说明书模板制作、核验申报工作稿；适用于多平台、多模块或多版本的软著选型、制稿、交存选材与补正复盘。（作者：Daniel Li）
 
 ## 收录规则
 

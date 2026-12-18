@@ -64,7 +64,7 @@
 
 ```bash
 # 核提示原文
-git show "<tag>:website/yongxian/admin.html" | grep -n "<提示原文>"
+git show "<tag>:website/<site>/admin.html" | grep -n "<提示原文>"
 
 # 干净导出
 TMP=$(mktemp -d /tmp/copyright.XXXXXX)
