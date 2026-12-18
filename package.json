@@ -1,7 +1,7 @@
 {
   "name": "agi-super-team",
   "version": "1.8.0",
-  "description": "Evidence-backed AI team packs with preview-first installation and repository contracts",
+  "description": "Evidence-backed team packs of Agents + Skills for 22 local AI coding clients, with preview-first installation",
   "license": "MIT",
   "repository": {
     "type": "git",
