@@ -1,0 +1,51 @@
+{
+  "title": "琵琶行 · 钩子 A/B",
+  "bpm": 96,
+  "duration": 15,
+  "width": 1920,
+  "height": 1080,
+  "showBeatGrid": true,
+  "variants": [
+    {
+      "id": "A",
+      "label": "物件动作型",
+      "mode": "lock",
+      "accent": "#E4442A",
+      "stamp": "1200 年前 / 一份被锁住的声音",
+      "lines": [
+        { "start": 3, "end": 6, "text": "你当年背过的《琵琶行》", "keyword": "《琵琶行》" },
+        { "start": 6, "end": 9, "text": "其实是一份声音设计说明书", "keyword": "声音设计" },
+        { "start": 9, "end": 12, "text": "它锁着 7 个声音", "keyword": "7" },
+        { "start": 12, "end": 15, "text": "1200 多年来，没人全部打开", "keyword": "没人" }
+      ]
+    },
+    {
+      "id": "B",
+      "label": "反常识断言型",
+      "mode": "wave",
+      "accent": "#E4442A",
+      "stamp": "16 年语文课 / 可能都背错了",
+      "lines": [
+        { "start": 1.5, "end": 4.5, "text": "你背了 16 年的《琵琶行》", "keyword": "16 年" },
+        { "start": 4.5, "end": 7.5, "text": "可能一直背错了重点", "keyword": "背错" },
+        { "start": 7.5, "end": 10.5, "text": "它不是写琵琶女有多惨", "keyword": "不是" },
+        { "start": 10.5, "end": 13.5, "text": "它是一份声音设计说明书", "keyword": "声音设计" },
+        { "start": 13.5, "end": 15, "text": "第 3 个技巧，现在大片还在用", "keyword": "第 3 个" }
+      ]
+    },
+    {
+      "id": "C",
+      "label": "数字清单型",
+      "mode": "locks",
+      "accent": "#E4442A",
+      "stamp": "7 个声音 / 7 把锁",
+      "lines": [
+        { "start": 1.5, "end": 4.5, "text": "《琵琶行》里锁着 7 个声音", "keyword": "7 个" },
+        { "start": 4.5, "end": 7.5, "text": "1200 年来，没人全部打开", "keyword": "没人" },
+        { "start": 7.5, "end": 10.5, "text": "今天，我们一把一把开", "keyword": "一把一把" },
+        { "start": 10.5, "end": 13.5, "text": "第一个，你现在就能用", "keyword": "第一个" },
+        { "start": 13.5, "end": 15, "text": "让声音先让人等", "keyword": "等" }
+      ]
+    }
+  ]
+}

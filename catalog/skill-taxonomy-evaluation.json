@@ -44,7 +44,7 @@
     "validationAllCategoriesRepresented": true,
     "validationMacroF1AtLeast75": true
   },
-  "goldSetSha256": "54e70325e9a9f942ecdd89796ae32a2de5bfa62efdf48efa0e00972ce26e121b",
+  "goldSetSha256": "1d278605f1ee078d67499f3b82b5f016e235c2f69a97c32700e7b615734c248f",
   "humanApproved": false,
   "metrics": {
     "accuracy": 0.9642857142857143,

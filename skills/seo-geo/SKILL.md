@@ -1,23 +1,21 @@
 ---
 name: seo-geo
-description: SEO & GEO (Generative Engine Optimization) for websites. Analyze keywords, generate schema markup, optimize for AI search engines (ChatGPT, Perplexity, Gemini, Copilot, Claude) and traditional search (Google, Bing). Use when user wants to improve search visibility, search optimization, search ranking, AI visibility, ChatGPT ranking, Google AI Overview, indexing, JSON-LD, meta tags, or keyword research.
+description: "Traditional SEO toolkit: keyword research, schema, meta tags, technical audit, and Google/Bing visibility. GEO moved to geo-citation-loop. Use when doing technical SEO work."
 ---
 
-# SEO/GEO Optimization Skill
+# SEO Toolkit (GEO moved)
 
-Comprehensive SEO and GEO (Generative Engine Optimization) for websites. Optimize for both traditional search engines (Google, Bing) and AI search engines (ChatGPT, Perplexity, Gemini, Copilot, Claude).
+Traditional SEO for websites: keywords, schema, meta tags, audit, indexing. For GEO strategy, use `geo-citation-loop`.
 
 ## Quick Reference
 
-**GEO = Generative Engine Optimization** - Optimizing content to be cited by AI search engines.
-
-**Key Insight:** AI search engines don't rank pages - they **cite sources**. Being cited is the new "ranking #1".
+**GEO moved:** strategy, evidence and content templates now live in `geo-citation-loop`. 30-second version: conclusion-first +18.8%; retrieval explains 32% vs page 2.8%; third-party mentions 80.9% vs self-promo 19.1%.
 
 ## Workflow
 
 ### Step 1: Website Audit
 
-Get the target URL and analyze current SEO/GEO status.
+Get the target URL and analyze current SEO status.
 
 **Basic SEO Audit (Free):**
 ```bash
@@ -79,25 +77,22 @@ WebSearch: "site:{competitor.com} {keyword}"
 - Long-tail keyword opportunities
 - International keyword conflicts (e.g., "OPC" = industrial automation in English markets)
 
-### Step 3: GEO Optimization (AI Search Engines)
+### Step 3: AI Search（GEO 策略见 `geo-citation-loop`）
 
-Apply the **9 Princeton GEO Methods** (see [references/geo-research.md](./references/geo-research.md)):
+**GEO 策略已拆分。** 唯一入口是工作区技能 `geo-citation-loop`（证据台账：`references/evidence.md`）。本 skill 只保留传统 SEO 执行；GEO 的方法、内容模板、合规与测量都在那边。
 
-| Method | Visibility Boost | How to Apply |
-|--------|-----------------|--------------|
-| **Cite Sources** | +40% | Add authoritative citations and references |
-| **Statistics Addition** | +37% | Include specific numbers and data points |
-| **Quotation Addition** | +30% | Add expert quotes with attribution |
-| **Authoritative Tone** | +25% | Use confident, expert language |
-| **Easy-to-understand** | +20% | Simplify complex concepts |
-| **Technical Terms** | +18% | Include domain-specific terminology |
-| **Unique Words** | +15% | Increase vocabulary diversity |
-| **Fluency Optimization** | +15-30% | Improve readability and flow |
-| ~~Keyword Stuffing~~ | **-10%** | **AVOID - hurts visibility** |
+30 秒版：
 
-**Best Combination:** Fluency + Statistics = Maximum boost
+| 结论 | 证据 | 判决 |
+|---|---|---|
+| 结论前置 + 分层要点 | 中文受控 +18.79%（《软件学报》2026，4 平台） | ✅ 唯一强结构证据 |
+| 榜单页被引最多 | Wix/Peec 105.7 万引用：21.9%；商业意图 40.9% | ✅ 相关，非因果 |
+| 被检索到最重要 | 76.1% 被引页在 Google 前 10；检索 32% vs 页面 2.8% | ✅ 第一杠杆 |
+| 第三方 > 自证 | 自证榜单 19.1%，第三方 80.9% | ✅ 强 |
 
-**Generate FAQPage Schema** (+40% AI visibility):
+> 对比表受控 -1.4%（不显著）；FAQ 同站 -1.9%、schema 无效。别把结构当引用开关。
+
+**FAQPage JSON-LD（可选，只为一致性，不是 GEO 杠杆）**：Google 2026-05-07 已停用 rich result。
 ```json
 {
   "@context": "https://schema.org",
@@ -179,59 +174,31 @@ open "https://www.bing.com/search?q=site:{domain}"
 
 **Generate Report:**
 ```markdown
-## SEO/GEO Optimization Report
+## SEO Optimization Report
 
 ### Current Status
 - Meta Tags: ✅/❌
 - Schema Markup: ✅/❌
-- AI Bot Access: ✅/❌
 - Mobile Friendly: ✅/❌
 - Page Speed: X seconds
+- Indexed & ranking for target query: ✅/❌
 
 ### Recommendations
 1. [Priority 1 action]
 2. [Priority 2 action]
 3. [Priority 3 action]
 
-### GEO Optimizations Applied
-- [ ] FAQPage schema added
-- [ ] Statistics included
-- [ ] Citations added
-- [ ] Answer-first structure
+### AI Search Notes（完整见 `geo-citation-loop`）
+- [ ] Answer-first structure（中文受控 +18.8%）
+- [ ] Target page indexed and ranking（第一杠杆）
+- [ ] Third-party mentions（比自证更有效）
 ```
 
 ## Platform-Specific Optimization
 
-See [references/platform-algorithms.md](./references/platform-algorithms.md) for detailed ranking factors.
+AI 平台（ChatGPT / Perplexity / Google AI Overview / Copilot / Claude）的引用偏好与证据强度，统一见工作区技能 `geo-citation-loop` 的 `references/engines.md` 与 `evidence.md`。本 skill 不再维护第二份，避免两处数字冲突。
 
-### ChatGPT
-- Focus on **branded domain authority** (cited 11% more than third-party)
-- Update content within **30 days** (3.2x more citations)
-- Build **backlinks** (>350K referring domains = 8.4 avg citations)
-- Match content style to ChatGPT's response format
-
-### Perplexity
-- Allow **PerplexityBot** in robots.txt
-- Use **FAQ Schema** (higher citation rate)
-- Host **PDF documents** (prioritized for citation)
-- Focus on **semantic relevance** over keywords
-
-### Google AI Overview (SGE)
-- Optimize for **E-E-A-T** (Experience, Expertise, Authority, Trust)
-- Use **structured data** (Schema markup)
-- Build **topical authority** (content clusters + internal linking)
-- Include **authoritative citations** (+132% visibility)
-
-### Microsoft Copilot / Bing
-- Ensure **Bing indexing** (required for citation)
-- Optimize for **Microsoft ecosystem** (LinkedIn, GitHub mentions help)
-- Page speed **< 2 seconds**
-- Clear **entity definitions**
-
-### Claude AI
-- Ensure **Brave Search indexing** (Claude uses Brave, not Google)
-- High **factual density** (data-rich content preferred)
-- Clear **structural clarity** (easy to extract)
+传统索引要求（Bingbot/Googlebot 抓取、sitemap、IndexNow、真 404）按 `seo-serp-geo-verify` 执行。
 
 ## Skill Dependencies
 
@@ -243,8 +210,23 @@ This skill works best with:
 ## References
 
 - [references/platform-algorithms.md](./references/platform-algorithms.md) - Detailed ranking factors for each platform
-- [references/geo-research.md](./references/geo-research.md) - Princeton GEO research (9 methods)
+- [references/geo-research.md](./references/geo-research.md) - GEO 30-second summary（完整策略见 `geo-citation-loop`）
 - [references/schema-templates.md](./references/schema-templates.md) - JSON-LD templates
 - [references/seo-checklist.md](./references/seo-checklist.md) - Complete SEO audit checklist
 - [references/tools-and-apis.md](./references/tools-and-apis.md) - Tools and API reference
 - [examples/opc-skills-case-study.md](./examples/opc-skills-case-study.md) - Real-world optimization example
+
+## Scripts and additional references
+
+- `references/google-docs-summary.md` — condensed Google Search docs
+- `scripts/autocomplete_ideas.py` — keyword autocomplete ideas
+- `scripts/backlinks.py` — backlink overview
+- `scripts/competitor_gap.py` — competitor keyword gap
+- `scripts/credential.py` — DataForSEO credential setup
+- `scripts/dataforseo_api.py` — DataForSEO API client
+- `scripts/domain_overview.py` — domain traffic overview
+- `scripts/keyword_research.py` — keyword research
+- `scripts/related_keywords.py` — related keyword lookup
+- `scripts/seo_audit.py` — technical SEO audit
+- `scripts/serp_analysis.py` — SERP analysis
+- `scripts/test_scripts_syntax.py` — syntax smoke test

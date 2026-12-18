@@ -37,21 +37,21 @@
       "title": "Security, Privacy & Legal"
     },
     {
-      "count": 24,
+      "count": 25,
       "description": "Shape product requirements, interfaces, design systems, and user experience.",
       "emoji": "🎨",
       "id": "product-design-ux",
       "title": "Product, Design & UX"
     },
     {
-      "count": 51,
+      "count": 52,
       "description": "Acquire audiences through positioning, campaigns, search, ads, and social growth.",
       "emoji": "📈",
       "id": "marketing-seo-growth",
       "title": "Marketing, SEO & Growth"
     },
     {
-      "count": 95,
+      "count": 99,
       "description": "Create, edit, repurpose, and publish writing, images, audio, and video.",
       "emoji": "✍️",
       "id": "content-media-publishing",
@@ -93,14 +93,14 @@
       "title": "Chinese Platform Workflows"
     },
     {
-      "count": 52,
+      "count": 57,
       "description": "Domain-specific helpers and cross-functional tools that need a dedicated review path.",
       "emoji": "🧰",
       "id": "general-utilities",
       "title": "Specialized Domains & Utilities"
     }
   ],
-  "inventoryCount": 869,
+  "inventoryCount": 880,
   "inventorySemantics": "tracked physical top-level directories with SKILL.md",
   "schemaVersion": 2,
   "skills": [
@@ -5251,6 +5251,60 @@
       "used_by": []
     },
     {
+      "assignments": [],
+      "category_id": "content-media-publishing",
+      "classification": "slug:writer;metadata:frontmatter",
+      "classification_details": {
+        "matched_signals": [
+          "writer"
+        ],
+        "method": "slug",
+        "resolution_status": "rule-match",
+        "review_state": "unreviewed",
+        "runner_ups": [],
+        "winner": {
+          "category_id": "content-media-publishing",
+          "match_count": 1,
+          "matched_signals": [
+            "writer"
+          ],
+          "priority": 100,
+          "tie_detected": false
+        }
+      },
+      "curation": {
+        "runtime_evidence": "pending",
+        "status": "unscored"
+      },
+      "description": "解析 BunnyCheck AIGC 检测报告（PDF 红/黑块、概率/字数标记），映射到软著说明书母稿章节段落，生成删除/改写优先级清单并校验改写后事实锚点；用于软件著作权说明书的报告驱动降 AIGC 重写闭环。",
+      "description_status": "source-text",
+      "path": "skills/bunnycheck-report-rewriter/SKILL.md",
+      "portability_class": "catalog-only",
+      "provenance": {
+        "authors": [
+          "Daniel Li"
+        ],
+        "creation_commit": "e29fc1a5ea95997c0dd4e474192424bac9c9eb71",
+        "declared_hints": [
+          "Daniel Li 确认该 Skill 为其原创；从个人知识库同步至本仓库。"
+        ],
+        "evidence": [
+          "skills/bunnycheck-report-rewriter/SKILL.md",
+          "commit:e29fc1a5ea95997c0dd4e474192424bac9c9eb71"
+        ],
+        "license": {
+          "evidence": "LICENSE",
+          "spdx": "MIT"
+        },
+        "origin_kind": "project-original",
+        "review_state": "reviewed"
+      },
+      "review_signals": [],
+      "skill_id": "bunnycheck-report-rewriter",
+      "support_level": "catalog",
+      "used_by": []
+    },
+    {
       "assignments": [
         {
           "agent": "CDO",
@@ -5799,6 +5853,56 @@
       },
       "review_signals": [],
       "skill_id": "channel-truth-run",
+      "support_level": "catalog",
+      "used_by": []
+    },
+    {
+      "assignments": [],
+      "category_id": "general-utilities",
+      "classification": "fallback;metadata:frontmatter",
+      "classification_details": {
+        "matched_signals": [],
+        "method": "fallback",
+        "resolution_status": "fallback",
+        "review_state": "unreviewed",
+        "runner_ups": [],
+        "winner": {
+          "category_id": "general-utilities",
+          "match_count": 0,
+          "matched_signals": [],
+          "priority": 0,
+          "tie_detected": false
+        }
+      },
+      "curation": {
+        "runtime_evidence": "pending",
+        "status": "unscored"
+      },
+      "description": "生成横向 16:9 三格角色卡：左格正面无头身体、中格背面无头身体、右格唯一正面大头照；三格共用中性灰影棚底、无分隔线、两个身体同比例同高度。用于角色设定、换人参考图、多角度一致性。Use when: 角色三视图、三视图、角色卡、角色设定图、turnaround、character sheet、character reference card.",
+      "description_status": "source-text",
+      "path": "skills/character-three-view/SKILL.md",
+      "portability_class": "catalog-only",
+      "provenance": {
+        "authors": [
+          "Daniel Li"
+        ],
+        "creation_commit": "e29fc1a5ea95997c0dd4e474192424bac9c9eb71",
+        "declared_hints": [
+          "Daniel Li 确认该 Skill 为其原创；从个人知识库同步至本仓库。"
+        ],
+        "evidence": [
+          "skills/character-three-view/SKILL.md",
+          "commit:e29fc1a5ea95997c0dd4e474192424bac9c9eb71"
+        ],
+        "license": {
+          "evidence": "LICENSE",
+          "spdx": "MIT"
+        },
+        "origin_kind": "project-original",
+        "review_state": "reviewed"
+      },
+      "review_signals": [],
+      "skill_id": "character-three-view",
       "support_level": "catalog",
       "used_by": []
     },
@@ -6689,6 +6793,70 @@
       },
       "review_signals": [],
       "skill_id": "code-material-gen",
+      "support_level": "catalog",
+      "used_by": []
+    },
+    {
+      "assignments": [],
+      "category_id": "product-design-ux",
+      "classification": "slug:(?:^|-)product(?:-|$)|\\bproduct\\b;metadata:frontmatter",
+      "classification_details": {
+        "matched_signals": [
+          "(?:^|-)product(?:-|$)|\\bproduct\\b"
+        ],
+        "method": "slug",
+        "resolution_status": "priority-tie",
+        "review_state": "unreviewed",
+        "runner_ups": [
+          {
+            "category_id": "software-engineering",
+            "match_count": 1,
+            "matched_signals": [
+              "(?:^|-)code(?:-|$)|\\bcode\\b"
+            ],
+            "priority": 80,
+            "tied_for_first": true
+          }
+        ],
+        "winner": {
+          "category_id": "product-design-ux",
+          "match_count": 1,
+          "matched_signals": [
+            "(?:^|-)product(?:-|$)|\\bproduct\\b"
+          ],
+          "priority": 90,
+          "tie_detected": true
+        }
+      },
+      "curation": {
+        "runtime_evidence": "pending",
+        "status": "unscored"
+      },
+      "description": "用代码复刻「高端产品宣传片」质感：单光源暗场 + 金属产品 + 玻璃 HUD + 居中白字幕 + 橙色数据。当用户要做 code-to-video 产品片、参考 AgentBox/Apple 风格、需要可改的 Three.js/HTML 模板，或问这类片子为什么显贵、怎么用代码实现时使用。不用于实拍、AI 视频生成或纯剪辑。",
+      "description_status": "source-text",
+      "path": "skills/code-product-promo/SKILL.md",
+      "portability_class": "catalog-only",
+      "provenance": {
+        "authors": [
+          "Daniel Li"
+        ],
+        "creation_commit": "e29fc1a5ea95997c0dd4e474192424bac9c9eb71",
+        "declared_hints": [
+          "Daniel Li 确认该 Skill 为其原创；从个人知识库同步至本仓库。"
+        ],
+        "evidence": [
+          "skills/code-product-promo/SKILL.md",
+          "commit:e29fc1a5ea95997c0dd4e474192424bac9c9eb71"
+        ],
+        "license": {
+          "evidence": "LICENSE",
+          "spdx": "MIT"
+        },
+        "origin_kind": "project-original",
+        "review_state": "reviewed"
+      },
+      "review_signals": [],
+      "skill_id": "code-product-promo",
       "support_level": "catalog",
       "used_by": []
     },
@@ -9823,7 +9991,7 @@
         "runtime_evidence": "pending",
         "status": "unscored"
       },
-      "description": "Drive a native GUI app (macOS, Windows, Linux) via the cua-driver CLI (default) or MCP server — snapshot its accessibility tree, click/type/scroll by element_index or pixel…",
+      "description": "Drive native GUI apps via cua-driver CLI or MCP: snapshot accessibility tree, act by element token or coordinates, verify from fresh state. Use when automating a real app.",
       "description_status": "source-text",
       "path": "skills/cua-driver/SKILL.md",
       "portability_class": "catalog-only",
@@ -10471,6 +10639,70 @@
     {
       "assignments": [],
       "category_id": "content-media-publishing",
+      "classification": "slug:publish;metadata:frontmatter",
+      "classification_details": {
+        "matched_signals": [
+          "publish"
+        ],
+        "method": "slug",
+        "resolution_status": "priority-tie",
+        "review_state": "unreviewed",
+        "runner_ups": [
+          {
+            "category_id": "apps-workflow-automation",
+            "match_count": 1,
+            "matched_signals": [
+              "browser"
+            ],
+            "priority": 70,
+            "tied_for_first": true
+          }
+        ],
+        "winner": {
+          "category_id": "content-media-publishing",
+          "match_count": 1,
+          "matched_signals": [
+            "publish"
+          ],
+          "priority": 100,
+          "tie_detected": true
+        }
+      },
+      "curation": {
+        "runtime_evidence": "pending",
+        "status": "unscored"
+      },
+      "description": "统一浏览器发布器：用 cua-driver 操作真实有头浏览器，在官方创作者后台完成上传、填写与存草稿，经确认后发布并核验。覆盖抖音、小红书、B站、快手、视频号、公众号、知乎、YouTube/TikTok 等。触发：发抖音、发小红书、发B站、多平台发布、publish、存草稿。",
+      "description_status": "source-text",
+      "path": "skills/daniel-browser-publisher/SKILL.md",
+      "portability_class": "catalog-only",
+      "provenance": {
+        "authors": [
+          "Daniel Li"
+        ],
+        "creation_commit": "e29fc1a5ea95997c0dd4e474192424bac9c9eb71",
+        "declared_hints": [
+          "Daniel Li 确认该 Skill 为其原创；从个人知识库同步至本仓库。"
+        ],
+        "evidence": [
+          "skills/daniel-browser-publisher/SKILL.md",
+          "commit:e29fc1a5ea95997c0dd4e474192424bac9c9eb71"
+        ],
+        "license": {
+          "evidence": "LICENSE",
+          "spdx": "MIT"
+        },
+        "origin_kind": "project-original",
+        "review_state": "reviewed"
+      },
+      "review_signals": [],
+      "skill_id": "daniel-browser-publisher",
+      "support_level": "catalog",
+      "used_by": []
+    },
+    {
+      "assignments": [],
+      "category_id": "content-media-publishing",
       "classification": "slug:content,writing;metadata:frontmatter",
       "classification_details": {
         "matched_signals": [
@@ -10713,7 +10945,7 @@
           "spdx": "MIT"
         },
         "origin_kind": "project-original",
-        "review_state": "stale"
+        "review_state": "reviewed"
       },
       "review_signals": [],
       "skill_id": "daniel-wechat-writing",
@@ -10855,40 +11087,30 @@
         }
       ],
       "category_id": "chinese-platform-workflows",
-      "classification": "slug:xhs;metadata:frontmatter",
+      "classification": "outcome:(?:\\b(?:douyin|xiaohongshu|wechat|weixin|weibo|juejin|feishu|zsxq|binance square)\\b|小红书|微信|微博|抖音|飞书|知识星球).{0,20}(?:publish|post|发布|运营|增长);metadata:frontmatter",
       "classification_details": {
         "matched_signals": [
-          "xhs"
+          "(?:\\b(?:douyin|xiaohongshu|wechat|weixin|weibo|juejin|feishu|zsxq|binance square)\\b|小红书|微信|微博|抖音|飞书|知识星球).{0,20}(?:publish|post|发布|运营|增长)"
         ],
-        "method": "slug",
-        "resolution_status": "priority-tie",
+        "method": "outcome",
+        "resolution_status": "rule-match",
         "review_state": "unreviewed",
-        "runner_ups": [
-          {
-            "category_id": "content-media-publishing",
-            "match_count": 1,
-            "matched_signals": [
-              "writing"
-            ],
-            "priority": 100,
-            "tied_for_first": true
-          }
-        ],
+        "runner_ups": [],
         "winner": {
           "category_id": "chinese-platform-workflows",
           "match_count": 1,
           "matched_signals": [
-            "xhs"
+            "(?:\\b(?:douyin|xiaohongshu|wechat|weixin|weibo|juejin|feishu|zsxq|binance square)\\b|小红书|微信|微博|抖音|飞书|知识星球).{0,20}(?:publish|post|发布|运营|增长)"
           ],
           "priority": 130,
-          "tie_detected": true
+          "tie_detected": false
         }
       },
       "curation": {
         "runtime_evidence": "pending",
         "status": "unscored"
       },
-      "description": "小红书图文写作：选题、标题、封面、正文、标签与公众号长文改写。需要把素材或长文做成可发布的小红书图文时使用；不用于保证爆火、伪造亲历、自动发布或刷量。",
+      "description": "小红书图文笔记方法论：选题、标题、封面、正文、标签与公众号长文改写；含爆款六类结构、实证卡片版式与硬门。适用于写小红书图文或把长文改写成小红书图文；不用于保证爆火、伪造亲历或自动发布。",
       "description_status": "source-text",
       "path": "skills/daniel-xhs-writing/SKILL.md",
       "portability_class": "portable-optional",
@@ -10908,7 +11130,7 @@
           "spdx": "MIT"
         },
         "origin_kind": "project-original",
-        "review_state": "stale"
+        "review_state": "reviewed"
       },
       "review_signals": [],
       "skill_id": "daniel-xhs-writing",
@@ -15508,6 +15730,56 @@
     },
     {
       "assignments": [],
+      "category_id": "general-utilities",
+      "classification": "fallback;metadata:frontmatter",
+      "classification_details": {
+        "matched_signals": [],
+        "method": "fallback",
+        "resolution_status": "fallback",
+        "review_state": "unreviewed",
+        "runner_ups": [],
+        "winner": {
+          "category_id": "general-utilities",
+          "match_count": 0,
+          "matched_signals": [],
+          "priority": 0,
+          "tie_detected": false
+        }
+      },
+      "curation": {
+        "runtime_evidence": "pending",
+        "status": "unscored"
+      },
+      "description": "GEO 引用闭环：在豆包、千问、DeepSeek、Kimi、元宝等中文 AI 平台实测行业提问，拆解引用源与答案形态，产出可被引用的页面并复测品牌是否进入候选。适用于 GEO、AI 搜索引用、生成式引擎优化、答案位诊断。",
+      "description_status": "source-text",
+      "path": "skills/geo-citation-loop/SKILL.md",
+      "portability_class": "catalog-only",
+      "provenance": {
+        "authors": [
+          "Daniel Li"
+        ],
+        "creation_commit": "e29fc1a5ea95997c0dd4e474192424bac9c9eb71",
+        "declared_hints": [
+          "Daniel Li 确认该 Skill 为其原创；从个人知识库同步至本仓库。"
+        ],
+        "evidence": [
+          "skills/geo-citation-loop/SKILL.md",
+          "commit:e29fc1a5ea95997c0dd4e474192424bac9c9eb71"
+        ],
+        "license": {
+          "evidence": "LICENSE",
+          "spdx": "MIT"
+        },
+        "origin_kind": "project-original",
+        "review_state": "reviewed"
+      },
+      "review_signals": [],
+      "skill_id": "geo-citation-loop",
+      "support_level": "catalog",
+      "used_by": []
+    },
+    {
+      "assignments": [],
       "category_id": "marketing-seo-growth",
       "classification": "slug:geo-content;metadata:frontmatter",
       "classification_details": {
@@ -16543,6 +16815,56 @@
       },
       "review_signals": [],
       "skill_id": "hft-quant-expert",
+      "support_level": "catalog",
+      "used_by": []
+    },
+    {
+      "assignments": [],
+      "category_id": "general-utilities",
+      "classification": "fallback;metadata:frontmatter",
+      "classification_details": {
+        "matched_signals": [],
+        "method": "fallback",
+        "resolution_status": "fallback",
+        "review_state": "unreviewed",
+        "runner_ups": [],
+        "winner": {
+          "category_id": "general-utilities",
+          "match_count": 0,
+          "matched_signals": [],
+          "priority": 0,
+          "tie_detected": false
+        }
+      },
+      "curation": {
+        "runtime_evidence": "pending",
+        "status": "unscored"
+      },
+      "description": "高品位中文配音工作流：先测「声音 DNA」，再按场景选音色与 TTS 模式，写逐句表演谱， 用 IndexTTS2 分段生成，过「人味后期链」，最后用客观指标 + 盲听质检。 适用于猫狗漫剧、第一人称动物旁白、短剧旁白、有声故事、情感口播。 触发词：配音、声音克隆、音色、旁白、TTS、人味、情感配音、IndexTTS2、声音 DNA、配音调优。",
+      "description_status": "source-text",
+      "path": "skills/high-end-voiceover/SKILL.md",
+      "portability_class": "catalog-only",
+      "provenance": {
+        "authors": [
+          "Daniel Li"
+        ],
+        "creation_commit": "e29fc1a5ea95997c0dd4e474192424bac9c9eb71",
+        "declared_hints": [
+          "Daniel Li 确认该 Skill 为其原创；从个人知识库同步至本仓库。"
+        ],
+        "evidence": [
+          "skills/high-end-voiceover/SKILL.md",
+          "commit:e29fc1a5ea95997c0dd4e474192424bac9c9eb71"
+        ],
+        "license": {
+          "evidence": "LICENSE",
+          "spdx": "MIT"
+        },
+        "origin_kind": "project-original",
+        "review_state": "reviewed"
+      },
+      "review_signals": [],
+      "skill_id": "high-end-voiceover",
       "support_level": "catalog",
       "used_by": []
     },
@@ -22182,6 +22504,56 @@
     },
     {
       "assignments": [],
+      "category_id": "general-utilities",
+      "classification": "fallback;metadata:frontmatter",
+      "classification_details": {
+        "matched_signals": [],
+        "method": "fallback",
+        "resolution_status": "fallback",
+        "review_state": "unreviewed",
+        "runner_ups": [],
+        "winner": {
+          "category_id": "general-utilities",
+          "match_count": 0,
+          "matched_signals": [],
+          "priority": 0,
+          "tie_detected": false
+        }
+      },
+      "curation": {
+        "runtime_evidence": "pending",
+        "status": "unscored"
+      },
+      "description": "审计并整理本地 Obsidian 知识库：发现孤立节点、断链与重复笔记，修复索引、分类与图谱颜色，提高人与 AI 的可导航性。适用于清理知识图谱、补索引、修孤儿笔记或给大仓库分类。",
+      "description_status": "source-text",
+      "path": "skills/obsidian-kb-curator/SKILL.md",
+      "portability_class": "catalog-only",
+      "provenance": {
+        "authors": [
+          "Daniel Li"
+        ],
+        "creation_commit": "e29fc1a5ea95997c0dd4e474192424bac9c9eb71",
+        "declared_hints": [
+          "Daniel Li 确认该 Skill 为其原创；从个人知识库同步至本仓库。"
+        ],
+        "evidence": [
+          "skills/obsidian-kb-curator/SKILL.md",
+          "commit:e29fc1a5ea95997c0dd4e474192424bac9c9eb71"
+        ],
+        "license": {
+          "evidence": "LICENSE",
+          "spdx": "MIT"
+        },
+        "origin_kind": "project-original",
+        "review_state": "reviewed"
+      },
+      "review_signals": [],
+      "skill_id": "obsidian-kb-curator",
+      "support_level": "catalog",
+      "used_by": []
+    },
+    {
+      "assignments": [],
       "category_id": "business-operations-strategy",
       "classification": "slug:\\bokr\\b,(?:^|-)okrs?(?:-|$);metadata:frontmatter",
       "classification_details": {
@@ -26295,8 +26667,23 @@
       "path": "skills/repro-and-root-cause/SKILL.md",
       "portability_class": "catalog-only",
       "provenance": {
-        "origin_kind": "unknown",
-        "review_state": "unreviewed"
+        "authors": [
+          "Daniel Li"
+        ],
+        "creation_commit": "e29fc1a5ea95997c0dd4e474192424bac9c9eb71",
+        "declared_hints": [
+          "Daniel Li 确认该 Skill 为其原创；从个人知识库同步至本仓库。"
+        ],
+        "evidence": [
+          "skills/repro-and-root-cause/SKILL.md",
+          "commit:e29fc1a5ea95997c0dd4e474192424bac9c9eb71"
+        ],
+        "license": {
+          "evidence": "LICENSE",
+          "spdx": "MIT"
+        },
+        "origin_kind": "project-original",
+        "review_state": "reviewed"
       },
       "review_signals": [],
       "skill_id": "repro-and-root-cause",
@@ -28131,7 +28518,7 @@
         "runtime_evidence": "pending",
         "status": "unscored"
       },
-      "description": "SEO & GEO (Generative Engine Optimization) for websites. Analyze keywords, generate schema markup, optimize for AI search engines (ChatGPT, Perplexity, Gemini, Copilot, Claude)…",
+      "description": "Traditional SEO toolkit: keyword research, schema, meta tags, technical audit, and Google/Bing visibility. GEO moved to geo-citation-loop. Use when doing technical SEO work.",
       "description_status": "source-text",
       "path": "skills/seo-geo/SKILL.md",
       "portability_class": "portable-optional",
@@ -29426,6 +29813,56 @@
       },
       "review_signals": [],
       "skill_id": "software-architecture-design",
+      "support_level": "catalog",
+      "used_by": []
+    },
+    {
+      "assignments": [],
+      "category_id": "general-utilities",
+      "classification": "fallback;metadata:frontmatter",
+      "classification_details": {
+        "matched_signals": [],
+        "method": "fallback",
+        "resolution_status": "fallback",
+        "review_state": "unreviewed",
+        "runner_ups": [],
+        "winner": {
+          "category_id": "general-utilities",
+          "match_count": 0,
+          "matched_signals": [],
+          "priority": 0,
+          "tie_detected": false
+        }
+      },
+      "curation": {
+        "runtime_evidence": "pending",
+        "status": "unscored"
+      },
+      "description": "基于冻结源码和真实版本证据规划中国软件著作权申请组合，并按用户操作说明书模板制作、核验申报工作稿；适用于多平台、多模块或多版本的软著选型、制稿、交存选材与补正复盘。",
+      "description_status": "source-text",
+      "path": "skills/software-copyright-application/SKILL.md",
+      "portability_class": "catalog-only",
+      "provenance": {
+        "authors": [
+          "Daniel Li"
+        ],
+        "creation_commit": "e29fc1a5ea95997c0dd4e474192424bac9c9eb71",
+        "declared_hints": [
+          "Daniel Li 确认该 Skill 为其原创；从个人知识库同步至本仓库。"
+        ],
+        "evidence": [
+          "skills/software-copyright-application/SKILL.md",
+          "commit:e29fc1a5ea95997c0dd4e474192424bac9c9eb71"
+        ],
+        "license": {
+          "evidence": "LICENSE",
+          "spdx": "MIT"
+        },
+        "origin_kind": "project-original",
+        "review_state": "reviewed"
+      },
+      "review_signals": [],
+      "skill_id": "software-copyright-application",
       "support_level": "catalog",
       "used_by": []
     },
@@ -35751,8 +36188,23 @@
       "path": "skills/vibe-knowledge-award/SKILL.md",
       "portability_class": "portable-optional",
       "provenance": {
-        "origin_kind": "unknown",
-        "review_state": "unreviewed"
+        "authors": [
+          "Daniel Li"
+        ],
+        "creation_commit": "e29fc1a5ea95997c0dd4e474192424bac9c9eb71",
+        "declared_hints": [
+          "Daniel Li 确认该 Skill 为其原创；从个人知识库同步至本仓库。"
+        ],
+        "evidence": [
+          "skills/vibe-knowledge-award/SKILL.md",
+          "commit:e29fc1a5ea95997c0dd4e474192424bac9c9eb71"
+        ],
+        "license": {
+          "evidence": "LICENSE",
+          "spdx": "MIT"
+        },
+        "origin_kind": "project-original",
+        "review_state": "reviewed"
       },
       "review_signals": [],
       "skill_id": "vibe-knowledge-award",
@@ -36122,6 +36574,70 @@
     {
       "assignments": [],
       "category_id": "content-media-publishing",
+      "classification": "slug:video;metadata:frontmatter",
+      "classification_details": {
+        "matched_signals": [
+          "video"
+        ],
+        "method": "slug",
+        "resolution_status": "priority-tie",
+        "review_state": "unreviewed",
+        "runner_ups": [
+          {
+            "category_id": "ai-agents-orchestration",
+            "match_count": 1,
+            "matched_signals": [
+              "prompt"
+            ],
+            "priority": 75,
+            "tied_for_first": true
+          }
+        ],
+        "winner": {
+          "category_id": "content-media-publishing",
+          "match_count": 1,
+          "matched_signals": [
+            "video"
+          ],
+          "priority": 100,
+          "tie_detected": true
+        }
+      },
+      "curation": {
+        "runtime_evidence": "pending",
+        "status": "unscored"
+      },
+      "description": "多镜头视频生成的一致性提示词体系：按镜头需求选择 I2VA/FL2VA/R2VA/T2VA，输出参考素材位置与 H3 prompt，并用 lint 清除冲突与连续性断裂。适用于跨镜同一人物、品牌片、产品片的逐镜提示词设计。",
+      "description_status": "source-text",
+      "path": "skills/video-prompt-consistency/SKILL.md",
+      "portability_class": "catalog-only",
+      "provenance": {
+        "authors": [
+          "Daniel Li"
+        ],
+        "creation_commit": "e29fc1a5ea95997c0dd4e474192424bac9c9eb71",
+        "declared_hints": [
+          "Daniel Li 确认该 Skill 为其原创；从个人知识库同步至本仓库。"
+        ],
+        "evidence": [
+          "skills/video-prompt-consistency/SKILL.md",
+          "commit:e29fc1a5ea95997c0dd4e474192424bac9c9eb71"
+        ],
+        "license": {
+          "evidence": "LICENSE",
+          "spdx": "MIT"
+        },
+        "origin_kind": "project-original",
+        "review_state": "reviewed"
+      },
+      "review_signals": [],
+      "skill_id": "video-prompt-consistency",
+      "support_level": "catalog",
+      "used_by": []
+    },
+    {
+      "assignments": [],
+      "category_id": "content-media-publishing",
       "classification": "outcome:(?:write|create|produce|edit).{0,28}(?:video|script|storyboard|article|newsletter|content|media);metadata:frontmatter",
       "classification_details": {
         "matched_signals": [
@@ -36404,6 +36920,70 @@
       "used_by": []
     },
     {
+      "assignments": [],
+      "category_id": "marketing-seo-growth",
+      "classification": "slug:(?:^|-)viral-(?:content|campaign|growth)(?:-|$)|\\bviral (?:content|campaign|growth)\\b;metadata:frontmatter",
+      "classification_details": {
+        "matched_signals": [
+          "(?:^|-)viral-(?:content|campaign|growth)(?:-|$)|\\bviral (?:content|campaign|growth)\\b"
+        ],
+        "method": "slug",
+        "resolution_status": "priority-tie",
+        "review_state": "unreviewed",
+        "runner_ups": [
+          {
+            "category_id": "content-media-publishing",
+            "match_count": 1,
+            "matched_signals": [
+              "content"
+            ],
+            "priority": 100,
+            "tied_for_first": true
+          }
+        ],
+        "winner": {
+          "category_id": "marketing-seo-growth",
+          "match_count": 1,
+          "matched_signals": [
+            "(?:^|-)viral-(?:content|campaign|growth)(?:-|$)|\\bviral (?:content|campaign|growth)\\b"
+          ],
+          "priority": 105,
+          "tie_detected": true
+        }
+      },
+      "curation": {
+        "runtime_evidence": "pending",
+        "status": "unscored"
+      },
+      "description": "爆款内容拆解：输入视频/图文链接、文件或博主主页，完成素材获取、抽帧、转写、7 维分析、数据评级与评论洞察，输出可复用的选题/脚本/仿拍方案。适用于抖音、小红书、B站、快手；公众号/视频号/知乎按平台限制处理。",
+      "description_status": "source-text",
+      "path": "skills/viral-content-breakdown/SKILL.md",
+      "portability_class": "catalog-only",
+      "provenance": {
+        "authors": [
+          "Daniel Li"
+        ],
+        "creation_commit": "e29fc1a5ea95997c0dd4e474192424bac9c9eb71",
+        "declared_hints": [
+          "Daniel Li 确认该 Skill 为其原创；从个人知识库同步至本仓库。"
+        ],
+        "evidence": [
+          "skills/viral-content-breakdown/SKILL.md",
+          "commit:e29fc1a5ea95997c0dd4e474192424bac9c9eb71"
+        ],
+        "license": {
+          "evidence": "LICENSE",
+          "spdx": "MIT"
+        },
+        "origin_kind": "project-original",
+        "review_state": "reviewed"
+      },
+      "review_signals": [],
+      "skill_id": "viral-content-breakdown",
+      "support_level": "catalog",
+      "used_by": []
+    },
+    {
       "assignments": [
         {
           "agent": "CCO",
@@ -36448,6 +37028,60 @@
       "used_by": [
         "CCO"
       ]
+    },
+    {
+      "assignments": [],
+      "category_id": "content-media-publishing",
+      "classification": "slug:video;metadata:frontmatter",
+      "classification_details": {
+        "matched_signals": [
+          "video"
+        ],
+        "method": "slug",
+        "resolution_status": "rule-match",
+        "review_state": "unreviewed",
+        "runner_ups": [],
+        "winner": {
+          "category_id": "content-media-publishing",
+          "match_count": 1,
+          "matched_signals": [
+            "video"
+          ],
+          "priority": 100,
+          "tie_detected": false
+        }
+      },
+      "curation": {
+        "runtime_evidence": "pending",
+        "status": "unscored"
+      },
+      "description": "逐帧拆解爆款参考片并量化成可执行参数表：结构、镜头、画面、数据叙事四维给出秒数、倍率、字号占屏宽、色值与判定区间；先测量后判断。适用于拆解参考片、对标爆款、找成片与参考片的差距。",
+      "description_status": "source-text",
+      "path": "skills/viral-video-teardown/SKILL.md",
+      "portability_class": "catalog-only",
+      "provenance": {
+        "authors": [
+          "Daniel Li"
+        ],
+        "creation_commit": "e29fc1a5ea95997c0dd4e474192424bac9c9eb71",
+        "declared_hints": [
+          "Daniel Li 确认该 Skill 为其原创；从个人知识库同步至本仓库。"
+        ],
+        "evidence": [
+          "skills/viral-video-teardown/SKILL.md",
+          "commit:e29fc1a5ea95997c0dd4e474192424bac9c9eb71"
+        ],
+        "license": {
+          "evidence": "LICENSE",
+          "spdx": "MIT"
+        },
+        "origin_kind": "project-original",
+        "review_state": "reviewed"
+      },
+      "review_signals": [],
+      "skill_id": "viral-video-teardown",
+      "support_level": "catalog",
+      "used_by": []
     },
     {
       "assignments": [],

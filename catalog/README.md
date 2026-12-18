@@ -38,10 +38,10 @@ Choose a reviewed origin boundary before browsing by outcome. Provenance and cur
 
 | Origin | Meaning | Entries |
 |---|---|---:|
-| [Project original](#project-original-skills) | Digest-backed first-party work with reviewed authorship. | 65 |
+| [Project original](#project-original-skills) | Digest-backed first-party work with reviewed authorship. | 78 |
 | [Adapted](#adapted-skills) | Modified from a named source with the adaptation recorded. | 0 |
 | [Collected](#collected-skills) | Preserved from a named source with provenance recorded. | 0 |
-| [Unknown origin](#unknown-origin-skills) | Source review is incomplete; inspect before use. | 804 |
+| [Unknown origin](#unknown-origin-skills) | Source review is incomplete; inspect before use. | 802 |
 
 <a id="project-original-skills"></a>
 ### Project original
@@ -61,7 +61,10 @@ Digest-backed first-party work with reviewed authorship.
 | [`bb-scalper`](../skills/bb-scalper/) | 💹 Finance, Trading & Markets | Project original · reviewed | Unscored | Pending |
 | [`binance-square`](../skills/binance-square/) | 💹 Finance, Trading & Markets | Project original · stale review | Unscored | Pending |
 | [`btc-5min-scalper`](../skills/btc-5min-scalper/) | 💹 Finance, Trading & Markets | Project original · reviewed | Unscored | Pending |
+| [`bunnycheck-report-rewriter`](../skills/bunnycheck-report-rewriter/) | ✍️ Content, Media & Publishing | Project original · reviewed | Unscored | Pending |
+| [`character-three-view`](../skills/character-three-view/) | 🧰 Specialized Domains & Utilities | Project original · reviewed | Unscored | Pending |
 | [`chip-peak-and-screening-methods`](../skills/chip-peak-and-screening-methods/) | 💹 Finance, Trading & Markets | Project original · stale review | Unscored | Pending |
+| [`code-product-promo`](../skills/code-product-promo/) | 🎨 Product, Design & UX | Project original · reviewed | Unscored | Pending |
 | [`content-cover-gen`](../skills/content-cover-gen/) | ✍️ Content, Media & Publishing | Project original · reviewed | Unscored | Pending |
 | [`content-illustration-strategy`](../skills/content-illustration-strategy/) | ✍️ Content, Media & Publishing | Project original · reviewed | Unscored | Pending |
 | [`content-typography`](../skills/content-typography/) | ✍️ Content, Media & Publishing | Project original · reviewed | 80/100 · Selected | Pending |
@@ -71,13 +74,14 @@ Digest-backed first-party work with reviewed authorship.
 | [`daily-xhs-content`](../skills/daily-xhs-content/) | 🇨🇳 Chinese Platform Workflows | Project original · reviewed | Unscored | Pending |
 | [`daniel-aesthetic-director`](../skills/daniel-aesthetic-director/) | ✍️ Content, Media & Publishing | Project original · reviewed | Unscored | Pending |
 | [`daniel-auto-publish`](../skills/daniel-auto-publish/) | ✍️ Content, Media & Publishing | Project original · reviewed | Unscored | Pending |
+| [`daniel-browser-publisher`](../skills/daniel-browser-publisher/) | ✍️ Content, Media & Publishing | Project original · reviewed | Unscored | Pending |
 | [`daniel-content-writing-style`](../skills/daniel-content-writing-style/) | ✍️ Content, Media & Publishing | Project original · reviewed | Unscored | Pending |
 | [`daniel-new-media-ops`](../skills/daniel-new-media-ops/) | ✍️ Content, Media & Publishing | Project original · stale review | Unscored | Pending |
 | [`daniel-self-media-top-mindset`](../skills/daniel-self-media-top-mindset/) | ✍️ Content, Media & Publishing | Project original · reviewed | Unscored | Pending |
-| [`daniel-wechat-writing`](../skills/daniel-wechat-writing/) | 🇨🇳 Chinese Platform Workflows | Project original · stale review | Unscored | Pending |
+| [`daniel-wechat-writing`](../skills/daniel-wechat-writing/) | 🇨🇳 Chinese Platform Workflows | Project original · reviewed | Unscored | Pending |
 | [`daniel-writer`](../skills/daniel-writer/) | ✍️ Content, Media & Publishing | Project original · stale review | Unscored | Pending |
 | [`daniel-x-writer`](../skills/daniel-x-writer/) | ✍️ Content, Media & Publishing | Project original · reviewed | Unscored | Pending |
-| [`daniel-xhs-writing`](../skills/daniel-xhs-writing/) | 🇨🇳 Chinese Platform Workflows | Project original · stale review | Unscored | Pending |
+| [`daniel-xhs-writing`](../skills/daniel-xhs-writing/) | 🇨🇳 Chinese Platform Workflows | Project original · reviewed | Unscored | Pending |
 | [`data-contract-quality-governance`](../skills/data-contract-quality-governance/) | 🛡️ Security, Privacy & Legal | Project original · reviewed | 78/100 · Selected | Pending |
 | [`douyin-creator`](../skills/douyin-creator/) | 🇨🇳 Chinese Platform Workflows | Project original · reviewed | Unscored | Pending |
 | [`douyin-publisher`](../skills/douyin-publisher/) | 🇨🇳 Chinese Platform Workflows | Project original · reviewed | Unscored | Pending |
@@ -86,6 +90,8 @@ Digest-backed first-party work with reviewed authorship.
 | [`editorial-content-system`](../skills/editorial-content-system/) | ✍️ Content, Media & Publishing | Project original · reviewed | 82/100 · Selected | Prompt Tested |
 | [`executive-decision-system`](../skills/executive-decision-system/) | 🧭 Business Operations & Strategy | Project original · reviewed | 78/100 · Selected | Pending |
 | [`financial-planning-and-analysis`](../skills/financial-planning-and-analysis/) | 💹 Finance, Trading & Markets | Project original · reviewed | 78/100 · Selected | Pending |
+| [`geo-citation-loop`](../skills/geo-citation-loop/) | 🧰 Specialized Domains & Utilities | Project original · reviewed | Unscored | Pending |
+| [`high-end-voiceover`](../skills/high-end-voiceover/) | 🧰 Specialized Domains & Utilities | Project original · reviewed | Unscored | Pending |
 | [`incident-command-and-review`](../skills/incident-command-and-review/) | ☁️ Cloud, DevOps & Reliability | Project original · reviewed | 78/100 · Selected | Pending |
 | [`independent-assurance-gate`](../skills/independent-assurance-gate/) | 🧭 Business Operations & Strategy | Project original · reviewed | 78/100 · Selected | Pending |
 | [`jimeng-digital-human`](../skills/jimeng-digital-human/) | 🧰 Specialized Domains & Utilities | Project original · reviewed | Unscored | Pending |
@@ -94,16 +100,23 @@ Digest-backed first-party work with reviewed authorship.
 | [`legal-issue-spotting`](../skills/legal-issue-spotting/) | 🛡️ Security, Privacy & Legal | Project original · reviewed | 78/100 · Selected | Pending |
 | [`main-force-prelaunch-pattern`](../skills/main-force-prelaunch-pattern/) | 💹 Finance, Trading & Markets | Project original · reviewed | Unscored | Pending |
 | [`meta-cognition`](../skills/meta-cognition/) | 🤖 AI Agents & Orchestration | Project original · reviewed | Unscored | Pending |
+| [`obsidian-kb-curator`](../skills/obsidian-kb-curator/) | 🧰 Specialized Domains & Utilities | Project original · reviewed | Unscored | Pending |
 | [`operating-cadence-and-flow`](../skills/operating-cadence-and-flow/) | 🧰 Specialized Domains & Utilities | Project original · reviewed | 78/100 · Selected | Pending |
 | [`orchestrate-agi-super-team`](../skills/orchestrate-agi-super-team/) | 🤖 AI Agents & Orchestration | Project original · stale review | Stale · score hidden | Pending |
 | [`positioning-growth-experiment-system`](../skills/positioning-growth-experiment-system/) | 📈 Marketing, SEO & Growth | Project original · reviewed | 82/100 · Selected | Prompt Tested |
 | [`product-discovery-portfolio-governance`](../skills/product-discovery-portfolio-governance/) | 💹 Finance, Trading & Markets | Project original · reviewed | 82/100 · Selected | Prompt Tested |
 | [`relay-image-gen`](../skills/relay-image-gen/) | ✍️ Content, Media & Publishing | Project original · stale review | Unscored | Pending |
 | [`relay-video-gen`](../skills/relay-video-gen/) | ✍️ Content, Media & Publishing | Project original · stale review | Unscored | Pending |
+| [`repro-and-root-cause`](../skills/repro-and-root-cause/) | 🧰 Specialized Domains & Utilities | Project original · reviewed | Unscored | Pending |
 | [`research-evidence-synthesis`](../skills/research-evidence-synthesis/) | 📊 Data, Analytics & Research | Project original · reviewed | 78/100 · Selected | Pending |
 | [`revenue-opportunity-governance`](../skills/revenue-opportunity-governance/) | 🤝 Sales, CRM & Customer Success | Project original · reviewed | 82/100 · Selected | Prompt Tested |
+| [`software-copyright-application`](../skills/software-copyright-application/) | 🧰 Specialized Domains & Utilities | Project original · reviewed | Unscored | Pending |
 | [`sre-reliability-governance`](../skills/sre-reliability-governance/) | ☁️ Cloud, DevOps & Reliability | Project original · reviewed | 78/100 · Selected | Pending |
+| [`vibe-knowledge-award`](../skills/vibe-knowledge-award/) | 📊 Data, Analytics & Research | Project original · reviewed | Unscored | Pending |
 | [`video-merge-send`](../skills/video-merge-send/) | ✍️ Content, Media & Publishing | Project original · reviewed | Unscored | Pending |
+| [`video-prompt-consistency`](../skills/video-prompt-consistency/) | ✍️ Content, Media & Publishing | Project original · reviewed | Unscored | Pending |
+| [`viral-content-breakdown`](../skills/viral-content-breakdown/) | 📈 Marketing, SEO & Growth | Project original · reviewed | Unscored | Pending |
+| [`viral-video-teardown`](../skills/viral-video-teardown/) | ✍️ Content, Media & Publishing | Project original · reviewed | Unscored | Pending |
 | [`wechat-ai-radar`](../skills/wechat-ai-radar/) | 🇨🇳 Chinese Platform Workflows | Project original · reviewed | Unscored | Pending |
 | [`wechat-article-writer`](../skills/wechat-article-writer/) | ✍️ Content, Media & Publishing | Project original · reviewed | Unscored | Pending |
 | [`wechat-channel`](../skills/wechat-channel/) | 🇨🇳 Chinese Platform Workflows | Project original · reviewed | Unscored | Pending |
@@ -135,11 +148,11 @@ No entries currently meet this provenance contract.
 
 Source review is incomplete; inspect before use.
 
-804 entries are awaiting source review. Use the [machine-readable index](./skill-index.json) or browse by outcome below; they are not promoted as curated recommendations.
+802 entries are awaiting source review. Use the [machine-readable index](./skill-index.json) or browse by outcome below; they are not promoted as curated recommendations.
 
 ## 🗂️ Browse by outcome
 
-This revision contains 869 canonical catalog entries. The number is generated here rather than used as a product claim.
+This revision contains 880 canonical catalog entries. The number is generated here rather than used as a product claim.
 
 | Category | Use it for | Entries |
 |---|---|---:|
@@ -148,15 +161,15 @@ This revision contains 869 canonical catalog entries. The number is generated he
 | [☁️ Cloud, DevOps & Reliability](#cloud-devops-reliability) | Deploy, observe, troubleshoot, and operate cloud and local infrastructure. | 35 |
 | [📊 Data, Analytics & Research](#data-analytics-research) | Collect evidence, search sources, analyze data, and communicate findings. | 82 |
 | [🛡️ Security, Privacy & Legal](#security-privacy-legal) | Review security, privacy, compliance, permissions, contracts, and legal risk. | 34 |
-| [🎨 Product, Design & UX](#product-design-ux) | Shape product requirements, interfaces, design systems, and user experience. | 24 |
-| [📈 Marketing, SEO & Growth](#marketing-seo-growth) | Acquire audiences through positioning, campaigns, search, ads, and social growth. | 51 |
-| [✍️ Content, Media & Publishing](#content-media-publishing) | Create, edit, repurpose, and publish writing, images, audio, and video. | 95 |
+| [🎨 Product, Design & UX](#product-design-ux) | Shape product requirements, interfaces, design systems, and user experience. | 25 |
+| [📈 Marketing, SEO & Growth](#marketing-seo-growth) | Acquire audiences through positioning, campaigns, search, ads, and social growth. | 52 |
+| [✍️ Content, Media & Publishing](#content-media-publishing) | Create, edit, repurpose, and publish writing, images, audio, and video. | 99 |
 | [🤝 Sales, CRM & Customer Success](#sales-crm-customer-success) | Find, win, onboard, support, and retain customers with accountable workflows. | 40 |
 | [💹 Finance, Trading & Markets](#finance-trading-markets) | Analyze markets, backtest strategies, track portfolios, and review financial risk. | 81 |
 | [🧭 Business Operations & Strategy](#business-operations-strategy) | Plan work, make decisions, manage teams, and improve operating systems. | 75 |
 | [⚙️ Apps & Workflow Automation](#apps-workflow-automation) | Connect everyday apps, browsers, messaging systems, and repeatable workflows. | 90 |
 | [🇨🇳 Chinese Platform Workflows](#chinese-platform-workflows) | Create, analyze, and publish for major Chinese-language platforms and channels. | 43 |
-| [🧰 Specialized Domains & Utilities](#general-utilities) | Domain-specific helpers and cross-functional tools that need a dedicated review path. | 52 |
+| [🧰 Specialized Domains & Utilities](#general-utilities) | Domain-specific helpers and cross-functional tools that need a dedicated review path. | 57 |
 
 <a id="ai-agents-orchestration"></a>
 ## 🤖 AI Agents & Orchestration
@@ -468,7 +481,7 @@ Collect evidence, search sources, analyze data, and communicate findings.
 | [`telegram-scrape`](../skills/telegram-scrape/) | Search Telegram channels, read posts, ad contacts | Unknown · unreviewed | Unscored | Catalog only |
 | [`telegram-scraper-run`](../skills/telegram-scraper-run/) | Automatic Telegram scraping | Unknown · unreviewed | Unscored | Catalog only |
 | [`vcf-annotator`](../skills/vcf-annotator/) | Annotate VCF variants with VEP, ClinVar, gnomAD frequencies, and ancestry-aware context. Generates prioritised variant reports. | Unknown · unreviewed | Unscored | Catalog only |
-| [`vibe-knowledge-award`](../skills/vibe-knowledge-award/) | 抖音「Vibe 知识大赏」知识科普短视频创作：用 AI 写代码 + Remotion/HyperFrames 生成动画短片，覆盖选题、脚本、分镜、渲染与发布门。不用于实拍口播、产品带货、剧情短剧或纯混剪。 | Unknown · unreviewed | Unscored | Portable optional assignment · structure checked · CCO |
+| [`vibe-knowledge-award`](../skills/vibe-knowledge-award/) | 抖音「Vibe 知识大赏」知识科普短视频创作：用 AI 写代码 + Remotion/HyperFrames 生成动画短片，覆盖选题、脚本、分镜、渲染与发布门。不用于实拍口播、产品带货、剧情短剧或纯混剪。 | Project original · reviewed | Unscored | Portable optional assignment · structure checked · CCO |
 | [`web-scraping-automation`](../skills/web-scraping-automation/) | 自动化爬取网站数据和 API 接口。当用户需要抓取网页内容、调用 API、解析数据或创建爬虫脚本时使用此技能。 | Unknown · unreviewed | Unscored | Catalog only |
 | [`web-search`](../skills/web-search/) | 网络搜索与网页内容获取。当用户需要搜索互联网信息、获取网页内容、查找实时数据、进行 websearch 时使用此技能。支持多种搜索工具：WebFetch、Firecrawl skill、Tavily skill。 | Unknown · unreviewed | Unscored | Harness-specific assignment · generic installer skips · CEO, CRO |
 | [`xlsx`](../skills/xlsx/) | Comprehensive spreadsheet creation, editing, and analysis with support for formulas, formatting, data analysis, and visualization. When Claude needs to work with spreadsheets… | Unknown · unreviewed | Unscored | Catalog only |
@@ -527,6 +540,7 @@ Shape product requirements, interfaces, design systems, and user experience.
 | [`afrexai-prd-engine`](../skills/afrexai-prd-engine/) | Complete product requirements methodology: from idea to spec to shipped feature. Not just a JSON template — a full system for writing PRDs that developers actually follow and… | Unknown · unreviewed | Unscored | Catalog only |
 | [`automate-windows-accessibility`](../skills/automate-windows-accessibility/) | Build and validate Windows UI automation with UIA, Win32 input, and CDP evidence. Use for accessibility elements, DPI, Chrome sessions, stale state, or downloads. | Unknown · unreviewed | Unscored | Catalog only |
 | [`canvas-design`](../skills/canvas-design/) | Create beautiful visual art in .png and .pdf documents using design philosophy. You should use this skill when the user asks to create a poster, piece of art, design, or other… | Unknown · unreviewed | Unscored | Catalog only |
+| [`code-product-promo`](../skills/code-product-promo/) | 用代码复刻「高端产品宣传片」质感：单光源暗场 + 金属产品 + 玻璃 HUD + 居中白字幕 + 橙色数据。当用户要做 code-to-video 产品片、参考 AgentBox/Apple 风格、需要可改的 Three.js/HTML 模板，或问这类片子为什么显贵、怎么用代码实现时使用。不用于实拍、AI 视频生成或纯剪辑。 | Project original · reviewed | Unscored | Catalog only |
 | [`design-thinking`](../skills/design-thinking/) | Design Thinking methodology for human-centered innovation. Covers the 5-phase IDEO/Stanford d.school approach (Empathize, Define, Ideate, Prototype, Test) with workshop… | Unknown · unreviewed | Unscored | Portable optional assignment · structure checked · CPO |
 | [`feature-requirements-clarification`](../skills/feature-requirements-clarification/) | 在任何创意性工作前必须使用：创建功能、构建组件、增加能力或修改行为。通过自然对话挖掘需求，产出高质量验收标准（AC），为后续 TDD 开发提供测试依据。当用户说'我想做一个XX功能'、'帮我想想XX怎么做'、'我需要加一个XX'等模糊需求描述时触发。 | Unknown · unreviewed | Unscored | Portable required assignment · structure checked · CPO |
 | [`figma-automation`](../skills/figma-automation/) | Automate Figma tasks via Rube MCP (Composio): files, components, design tokens, comments, exports. Always search tools first for current schemas. | Unknown · unreviewed | Unscored | Harness-specific assignment · generic installer skips · CPO |
@@ -594,7 +608,7 @@ Acquire audiences through positioning, campaigns, search, ads, and social growth
 | [`roi-analysis`](../skills/roi-analysis/) | Use when calculating marketing ROI on Xiaohongshu, measuring campaign return on investment, analyzing cost per acquisition, evaluating marketing spend efficiency, or proving… | Unknown · unreviewed | Unscored | Catalog only |
 | [`seo-audit`](../skills/seo-audit/) | Diagnose and audit SEO issues affecting crawlability, indexation, rankings, and organic performance. Use when the user asks for an SEO audit, technical SEO review, ranking… | Unknown · unreviewed | Unscored | Portable required assignment · structure checked · CMO |
 | [`seo-competitor-analysis`](../skills/seo-competitor-analysis/) | Deep SEO competitor analysis — keyword mapping, backlink profiling, content strategy audit, SERP share analysis, and technical SEO comparison. Use when user asks to 'analyze… | Unknown · unreviewed | Unscored | Catalog only |
-| [`seo-geo`](../skills/seo-geo/) | SEO &amp; GEO (Generative Engine Optimization) for websites. Analyze keywords, generate schema markup, optimize for AI search engines (ChatGPT, Perplexity, Gemini, Copilot, Claude)… | Unknown · unreviewed | Unscored | Portable optional assignment · structure checked · CMO |
+| [`seo-geo`](../skills/seo-geo/) | Traditional SEO toolkit: keyword research, schema, meta tags, technical audit, and Google/Bing visibility. GEO moved to geo-citation-loop. Use when doing technical SEO work. | Unknown · unreviewed | Unscored | Portable optional assignment · structure checked · CMO |
 | [`seo-meta-optimizer`](../skills/seo-meta-optimizer/) | Creates optimized meta titles, descriptions, and URL suggestions based on character limits and best practices. Generates compelling, keyword-rich metadata. Use PROACTIVELY for… | Unknown · unreviewed | Unscored | Catalog only |
 | [`seo-strategy`](../skills/seo-strategy/) | Build and execute an SEO strategy for organic search traffic. Use when planning keyword targeting, optimizing content for search engines, building backlinks, improving site… | Unknown · unreviewed | Unscored | Catalog only |
 | [`serp-analysis`](../skills/serp-analysis/) | Analyze Google SERP (Search Engine Results Pages) — featured snippets, PAA (People Also Ask), AI Overview, knowledge panels, local packs. Detect AI Overview trigger conditions… | Unknown · unreviewed | Unscored | Catalog only |
@@ -606,6 +620,7 @@ Acquire audiences through positioning, campaigns, search, ads, and social growth
 | [`tiktok-marketing`](../skills/tiktok-marketing/) | TikTok content strategy, video creation workflows, posting optimization, and analytics. Based on n8n automation templates. | Unknown · unreviewed | Unscored | Catalog only |
 | [`traffic-acquisition`](../skills/traffic-acquisition/) | Use when driving traffic to Xiaohongshu account from external sources, acquiring new followers beyond organic discovery, implementing multi-platform growth strategy, or scaling… | Unknown · unreviewed | Unscored | Portable required assignment · structure checked · CMO |
 | [`video-marketing`](../skills/video-marketing/) | When the user wants to plan video marketing, create video scripts, or optimize for short-form or long-form video. Also use when the user mentions "video marketing," "video… | Unknown · unreviewed | Unscored | Portable optional assignment · structure checked · CCO |
+| [`viral-content-breakdown`](../skills/viral-content-breakdown/) | 爆款内容拆解：输入视频/图文链接、文件或博主主页，完成素材获取、抽帧、转写、7 维分析、数据评级与评论洞察，输出可复用的选题/脚本/仿拍方案。适用于抖音、小红书、B站、快手；公众号/视频号/知乎按平台限制处理。 | Project original · reviewed | Unscored | Catalog only |
 
 <a id="content-media-publishing"></a>
 ## ✍️ Content, Media & Publishing
@@ -623,6 +638,7 @@ Create, edit, repurpose, and publish writing, images, audio, and video.
 | [`article-material-collect`](../skills/article-material-collect/) | 上层编排 Skill，通过 **Brave Search 发现 → 智能选择浏览器截图** 完成结构化素材采集。 文章素材收集编排Skill。为MediaClaw内容生产提供结构化的多平台素材采集workflow。 强制使用OpenClaw Browser截图实际文章页面，支持GitHub/Reddit/X/Medium/知乎等。 用法: (1)… | Unknown · unreviewed | Unscored | Catalog only |
 | [`article-to-infographic`](../skills/article-to-infographic/) | 长文/测评文章 → 知识视觉笔记套图（3-5张）。自动提炼核心逻辑、规划分镜、生成高阶图像Prompt（4模块结构）。支持手写笔记/思维导图/架构图/对比矩阵四种风格。Use when: 文章转知识笔记、知识笔记图片、思维导图、视觉笔记、长文转图、知识卡片、文章可视化、article to infographic、knowledge… | Unknown · unreviewed | Unscored | Harness-specific assignment · generic installer skips · CCO |
 | [`atlas-video-gen`](../skills/atlas-video-gen/) | Generate one Veo 3.1 Lite video through Atlas Cloud. Use when text-to-video needs an Atlas route, explicit paid-request confirmation, bounded polling, and a local MP4. | Unknown · unreviewed | Unscored | Catalog only |
+| [`bunnycheck-report-rewriter`](../skills/bunnycheck-report-rewriter/) | 解析 BunnyCheck AIGC 检测报告（PDF 红/黑块、概率/字数标记），映射到软著说明书母稿章节段落，生成删除/改写优先级清单并校验改写后事实锚点；用于软件著作权说明书的报告驱动降 AIGC 重写闭环。 | Project original · reviewed | Unscored | Catalog only |
 | [`cinematic-video-gen`](../skills/cinematic-video-gen/) | AI视频生成质量增强引擎。解决AI视频角色僵硬、表情空白、动作机械的问题。通过高级prompt工程+角色卡+运镜指令+表情库，让AI视频角色活起来。触发词：视频质量、角色僵硬、灵动、表情、动作、cinematic video、视频生成增强、MV视频、角色动画 | Unknown · unreviewed | Unscored | Catalog only |
 | [`code-to-image`](../skills/code-to-image/) | 最强免费生图方案：用前端代码(HTML/CSS/JS/Canvas/SVG)设计画面，通过 Playwright 渲染为任意分辨率高清 PNG。 零API成本、无限分辨率、中文100%准确、代码可复用、Git可追踪。 配合 frontend-design / canvas-design / frontend-design-ultimate 产出 HTML… | Unknown · unreviewed | Unscored | Catalog only |
 | [`content-cover-gen`](../skills/content-cover-gen/) | 内容驱动封面生成:从文章标题/核心观点自动生成视觉隐喻提示词,调用 relay-image-gen 出图。 每张封面3秒内传达文章核心观点,杜绝通用背景。 支持小红书(3:4)、抖音(9:16)、公众号(16:9)、知识星球(1:1)、掘金(16:9)。 触发:'生成封面'、'封面生成'、'cover'、'thumbnail'、'封面图'、'缩略图'。 | Project original · reviewed | Unscored | Harness-specific assignment · generic installer skips · CCO |
@@ -643,6 +659,7 @@ Create, edit, repurpose, and publish writing, images, audio, and video.
 | [`cross-platform-poster`](../skills/cross-platform-poster/) | Publish one piece of content across MoltX, Twitter/X, Discord, and Telegram | Project original · reviewed | Unscored | Catalog only |
 | [`daniel-aesthetic-director`](../skills/daniel-aesthetic-director/) | 将主题、内容或品牌意图转化为有审美依据、可执行、可迭代的视觉方向与生成式图像提示词。适用于选择艺术/摄影/设计/东方美学/3D 风格，分析参考图，设计封面、海报、品牌视觉、产品图、插画或概念图，为 Midjourney、SDXL、GPT Image、即梦等模型生成提示词，以及解决“画面好看但不对题”“风格堆砌”“多张图不统一”等问题。 | Project original · reviewed | Unscored | Catalog only |
 | [`daniel-auto-publish`](../skills/daniel-auto-publish/) | 通过用户自有的真实浏览器和 Computer Use，安全辅助抖音、小红书、快手、微信视频号、哔哩哔哩、YouTube、TikTok 与百家号的视频、图文或公众号文章发布。用于选择图文排版模板、生成并预览图片卡片或微信… | Project original · reviewed | Unscored | Portable optional assignment · structure checked · CCO |
+| [`daniel-browser-publisher`](../skills/daniel-browser-publisher/) | 统一浏览器发布器：用 cua-driver 操作真实有头浏览器，在官方创作者后台完成上传、填写与存草稿，经确认后发布并核验。覆盖抖音、小红书、B站、快手、视频号、公众号、知乎、YouTube/TikTok 等。触发：发抖音、发小红书、发B站、多平台发布、publish、存草稿。 | Project original · reviewed | Unscored | Catalog only |
 | [`daniel-content-writing-style`](../skills/daniel-content-writing-style/) | 为明确以 A.A 身份发布的文章、教程、复盘或视频脚本建立证据账本并起草、改写或审稿；仅在当前核心版本获明确批准后，调用一个平台专业 Subagent 适配并由主 Agent 回审。不用于其他作者、纯选题或增长研究、摘要、发布或外部操作。 | Project original · reviewed | Unscored | Catalog only |
 | [`daniel-new-media-ops`](../skills/daniel-new-media-ops/) | 路由 Daniel 新媒体内容从选题、写作、视觉化、视频制作到多平台草稿与发布核验。适用于用户要求制作或分发 Daniel 品牌内容时；单纯文案润色优先直接使用 daniel-writer。 | Project original · stale review | Unscored | Portable optional assignment · structure checked · CCO |
 | [`daniel-self-media-top-mindset`](../skills/daniel-self-media-top-mindset/) | 将 Daniel 的利他、真实藏露、情绪纪律、需求聚焦与商业闭环心法应用到自媒体决策。凡涉及 Daniel 个人 IP 的定位、选题、写稿、脚本、封面、跨平台改编、发布规划、增长、变现或复盘时必须先使用；不用于保证爆款、虚构经历、泄露隐私或自动发布。 | Project original · reviewed | Unscored | Portable optional assignment · structure checked · CCO |
@@ -694,6 +711,7 @@ Create, edit, repurpose, and publish writing, images, audio, and video.
 | [`video-generation`](../skills/video-generation/) | Use this skill when the user requests to generate, create, or imagine videos. Supports structured prompts and reference image for guided generation. | Unknown · unreviewed | Unscored | Catalog only |
 | [`video-lyrics-subtitle`](../skills/video-lyrics-subtitle/) | Video lyrics subtitle generator — create synchronized subtitle files for music videos | Unknown · unreviewed | Unscored | Catalog only |
 | [`video-merge-send`](../skills/video-merge-send/) | 合并多个分段视频为一个完整视频，并发送到飞书。使用ffmpeg拼接视频片段，支持淡入淡出转场。触发场景：用户需要合并视频片段、拼接分镜视频、视频合并后发飞书、把多个短视频合成一个、分段视频合并发送。配合 jimeng-storyboard skill 使用，完成数字人视频全流程。 | Project original · reviewed | Unscored | Catalog only |
+| [`video-prompt-consistency`](../skills/video-prompt-consistency/) | 多镜头视频生成的一致性提示词体系：按镜头需求选择 I2VA/FL2VA/R2VA/T2VA，输出参考素材位置与 H3 prompt，并用 lint 清除冲突与连续性断裂。适用于跨镜同一人物、品牌片、产品片的逐镜提示词设计。 | Project original · reviewed | Unscored | Catalog only |
 | [`video-script`](../skills/video-script/) | Create video scripts and publishing materials for YouTubers/UP主. Use when user wants to prepare a video, write a script (口播稿), generate video title, description, tags, or chapter… | Unknown · unreviewed | Unscored | Catalog only |
 | [`video-subtitles`](../skills/video-subtitles/) | Generate SRT subtitles from video/audio with translation support. Transcribes Hebrew (ivrit.ai) and English (whisper), translates between languages, burns subtitles into video.… | Unknown · unreviewed | Unscored | Catalog only |
 | [`video-transcriber`](../skills/video-transcriber/) | 视频转写工作流，支持B站和YouTube视频。自动判断有字幕/无字幕，有字幕则获取字幕，无字幕则下载音频+whisper转写。触发场景：(1) 用户要求总结视频内容 (2) 用户要求获取视频字幕 (3) 用户要求转写视频 (4) 处理B站/YouTube视频 | Unknown · unreviewed | Unscored | Harness-specific assignment · generic installer skips · CCO |
@@ -701,6 +719,7 @@ Create, edit, repurpose, and publish writing, images, audio, and video.
 | [`videocut-oral`](../skills/videocut-oral/) | 口播视频转录和口误识别。生成审查稿和删除任务清单。触发词：剪口播、处理视频、识别口误 | Unknown · unreviewed | Unscored | Catalog only |
 | [`videocut-setup`](../skills/videocut-setup/) | 环境准备。安装依赖、配置 API Key、验证环境。触发词：安装、环境准备、初始化 | Unknown · unreviewed | Unscored | Catalog only |
 | [`videocut-subtitle`](../skills/videocut-subtitle/) | 字幕生成与烧录。火山引擎转录→词典纠错→审核→烧录。触发词：加字幕、生成字幕、字幕 | Unknown · unreviewed | Unscored | Catalog only |
+| [`viral-video-teardown`](../skills/viral-video-teardown/) | 逐帧拆解爆款参考片并量化成可执行参数表：结构、镜头、画面、数据叙事四维给出秒数、倍率、字号占屏宽、色值与判定区间；先测量后判断。适用于拆解参考片、对标爆款、找成片与参考片的差距。 | Project original · reviewed | Unscored | Catalog only |
 | [`virtual-singer-mv-script`](../skills/virtual-singer-mv-script/) | Virtual singer MV script generator — audio analysis to video storyboard pipeline | Unknown · unreviewed | Unscored | Catalog only |
 | [`web-content-capture`](../skills/web-content-capture/) | 为内容生产提供**网页截图和素材采集**能力。所有内容生成类 skill 在素材阶段应调用本 skill。 网页内容截图与素材采集。优先使用OpenClaw browser（保持登录态），备选Playwright（公开页面）。 用法: (1) 文章调研时采集GitHub/Reddit/X等平台截图 (2) 获取社交媒体讨论素材 (3)… | Unknown · unreviewed | Unscored | Catalog only |
 | [`wechat-article-writer`](../skills/wechat-article-writer/) | 公众号文章自动化写作流程。支持资料搜索、文章撰写、爆款标题生成、排版优化。当用户提到写公众号、微信文章、自媒体写作、爆款文章、内容创作时使用此 | Project original · reviewed | Unscored | Catalog only |
@@ -959,7 +978,7 @@ Connect everyday apps, browsers, messaging systems, and repeatable workflows.
 | [`coda-automation`](../skills/coda-automation/) | Automate Coda tasks via Rube MCP (Composio): manage docs, pages, tables, rows, formulas, permissions, and publishing. Always search tools first for current schemas. | Unknown · unreviewed | Unscored | Catalog only |
 | [`confluence-automation`](../skills/confluence-automation/) | Automate Confluence page creation, content search, space management, labels, and hierarchy navigation via Rube MCP (Composio). Always search tools first for current schemas. | Unknown · unreviewed | Unscored | Catalog only |
 | [`convertkit-automation`](../skills/convertkit-automation/) | Automate ConvertKit (Kit) tasks via Rube MCP (Composio): manage subscribers, tags, broadcasts, and broadcast stats. Always search tools first for current schemas. | Unknown · unreviewed | Unscored | Catalog only |
-| [`cua-driver`](../skills/cua-driver/) | Drive a native GUI app (macOS, Windows, Linux) via the cua-driver CLI (default) or MCP server — snapshot its accessibility tree, click/type/scroll by element_index or pixel… | Unknown · unreviewed | Unscored | Catalog only |
+| [`cua-driver`](../skills/cua-driver/) | Drive native GUI apps via cua-driver CLI or MCP: snapshot accessibility tree, act by element token or coordinates, verify from fresh state. Use when automating a real app. | Unknown · unreviewed | Unscored | Catalog only |
 | [`discord-automation`](../skills/discord-automation/) | Automate Discord tasks via Rube MCP (Composio): messages, channels, roles, webhooks, reactions. Always search tools first for current schemas. | Unknown · unreviewed | Unscored | Catalog only |
 | [`docusign-automation`](../skills/docusign-automation/) | Automate DocuSign tasks via Rube MCP (Composio): templates, envelopes, signatures, document management. Always search tools first for current schemas. | Unknown · unreviewed | Unscored | Catalog only |
 | [`dropbox-automation`](../skills/dropbox-automation/) | Automate Dropbox file management, sharing, search, uploads, downloads, and folder operations via Rube MCP (Composio). Always search tools first for current schemas. | Unknown · unreviewed | Unscored | Catalog only |
@@ -1040,8 +1059,8 @@ Create, analyze, and publish for major Chinese-language platforms and channels.
 | [`daily-douyin-content`](../skills/daily-douyin-content/) | 你是 CCO，Daniel Li 的内容 Agent。 | Project original · reviewed | Unscored | Catalog only |
 | [`daily-gzh-content`](../skills/daily-gzh-content/) | 公众号每日内容生产：选题→创作→素材生成→质量检查→保存→发布草稿 | Project original · reviewed | Unscored | Catalog only |
 | [`daily-xhs-content`](../skills/daily-xhs-content/) | 你是 CCO，Daniel Li 的内容 Agent。 | Project original · reviewed | Unscored | Catalog only |
-| [`daniel-wechat-writing`](../skills/daniel-wechat-writing/) | 微信公众号 AI 论文解读类爆款文章的写作 skill。对标新智元/机器之心/量子位， 从论文 arXiv 链接或主题出发，端到端产出可直接复制到公众号后台的成稿。 触发词："解读这篇论文"、"论文推文"、"AI论文公众号"、"arXiv 写公众号"、 "把论文改成公众号"、"paper explainer"。 适用：arXiv… | Project original · stale review | Unscored | Portable optional assignment · structure checked · CCO |
-| [`daniel-xhs-writing`](../skills/daniel-xhs-writing/) | 小红书图文写作：选题、标题、封面、正文、标签与公众号长文改写。需要把素材或长文做成可发布的小红书图文时使用；不用于保证爆火、伪造亲历、自动发布或刷量。 | Project original · stale review | Unscored | Portable optional assignment · structure checked · CCO |
+| [`daniel-wechat-writing`](../skills/daniel-wechat-writing/) | 微信公众号 AI 论文解读类爆款文章的写作 skill。对标新智元/机器之心/量子位， 从论文 arXiv 链接或主题出发，端到端产出可直接复制到公众号后台的成稿。 触发词："解读这篇论文"、"论文推文"、"AI论文公众号"、"arXiv 写公众号"、 "把论文改成公众号"、"paper explainer"。 适用：arXiv… | Project original · reviewed | Unscored | Portable optional assignment · structure checked · CCO |
+| [`daniel-xhs-writing`](../skills/daniel-xhs-writing/) | 小红书图文笔记方法论：选题、标题、封面、正文、标签与公众号长文改写；含爆款六类结构、实证卡片版式与硬门。适用于写小红书图文或把长文改写成小红书图文；不用于保证爆火、伪造亲历或自动发布。 | Project original · reviewed | Unscored | Portable optional assignment · structure checked · CCO |
 | [`douyin-creator`](../skills/douyin-creator/) | Description needs review; inspect source. | Project original · reviewed | Unscored | Catalog only |
 | [`douyin-hot-trend`](../skills/douyin-hot-trend/) | 获取抖音热榜/热搜榜数据，包含热门视频、挑战赛、音乐等多领域热门内容，并输出标题、热度值、跳转链接及封面图（如有）。 | Unknown · unreviewed | Unscored | Catalog only |
 | [`douyin-publisher`](../skills/douyin-publisher/) | 抖音图文/视频发布（OpenClaw Browser 自动化）：登录检测→内容校验→上传页导航→填标题/正文→上传封面+素材→暂存离开。 | Project original · reviewed | Unscored | Catalog only · review: credentials, external-write |
@@ -1094,6 +1113,7 @@ Domain-specific helpers and cross-functional tools that need a dedicated review 
 | [`bat-cat`](../skills/bat-cat/) | A cat clone with syntax highlighting, line numbers, and Git integration - a modern replacement for cat. | Unknown · unreviewed | Unscored | Catalog only |
 | [`bazi-fortune`](../skills/bazi-fortune/) | 八字四柱命理分析工具，属于 fortune-telling-skills 运势测算套件。基于子平真诠体系， 通过出生年月日时推算四柱八字、十神关系、五行旺衰、大运流年，揭示命局格局和人生走向。 排盘为确定性计算 + LLM 综合解读，无外部 API 依赖。 触发词：八字、四柱、命理、生辰八字、bazi、八字排盘、五行、命局分析。… | Unknown · unreviewed | Unscored | Catalog only |
 | [`channel-truth-run`](../skills/channel-truth-run/) | Automatic channel and contact synchronization | Unknown · unreviewed | Unscored | Catalog only |
+| [`character-three-view`](../skills/character-three-view/) | 生成横向 16:9 三格角色卡：左格正面无头身体、中格背面无头身体、右格唯一正面大头照；三格共用中性灰影棚底、无分隔线、两个身体同比例同高度。用于角色设定、换人参考图、多角度一致性。Use when: 角色三视图、三视图、角色卡、角色设定图、turnaround、character sheet、character reference card. | Project original · reviewed | Unscored | Catalog only |
 | [`claw-metagenomics`](../skills/claw-metagenomics/) | Shotgun metagenomics profiling — taxonomy, resistome, and functional pathways | Unknown · unreviewed | Unscored | Catalog only |
 | [`coin-vp-scanner`](../skills/coin-vp-scanner/) | 量价能高杠杆短线突破扫描 — 扫币安全市场 USDT 永续，只报放量+强实体+收盘破 1h 结构位+趋势同向的结构突破信号。Use when 扫币/量价/突破信号/短线币。 | Unknown · unreviewed | Unscored | Catalog only |
 | [`composio-sdk`](../skills/composio-sdk/) | Build AI agents and apps with Composio - access 200+ external tools with Tool Router or direct execution | Unknown · unreviewed | Unscored | Catalog only |
@@ -1102,8 +1122,10 @@ Domain-specific helpers and cross-functional tools that need a dedicated review 
 | [`erc-8004`](../skills/erc-8004/) | Register AI agents on Ethereum mainnet using ERC-8004 (Trustless Agents). Use when the user wants to register their agent identity on-chain, create an agent profile, claim an… | Unknown · unreviewed | Unscored | Catalog only |
 | [`executing-plans`](../skills/executing-plans/) | Use when you have a written implementation plan to execute in a separate session with review checkpoints | Unknown · unreviewed | Unscored | Catalog only |
 | [`file-organizer`](../skills/file-organizer/) | Intelligently organizes your files and folders across your computer by understanding context, finding duplicates, suggesting better structures, and automating cleanup tasks.… | Unknown · unreviewed | Unscored | Catalog only |
+| [`geo-citation-loop`](../skills/geo-citation-loop/) | GEO 引用闭环：在豆包、千问、DeepSeek、Kimi、元宝等中文 AI 平台实测行业提问，拆解引用源与答案形态，产出可被引用的页面并复测品牌是否进入候选。适用于 GEO、AI 搜索引用、生成式引擎优化、答案位诊断。 | Project original · reviewed | Unscored | Catalog only |
 | [`google-auth`](../skills/google-auth/) | Google OAuth setup, refresh tokens | Unknown · unreviewed | Unscored | Catalog only |
 | [`healthcare-monitor`](../skills/healthcare-monitor/) | 医疗行业企业融资监控系统。实时监控医疗健康企业的工商变更，识别融资信号，自动推送告警。支持天眼查/企查查数据采集、AI融资判断、多渠道推送。 | Unknown · unreviewed | Unscored | Catalog only |
+| [`high-end-voiceover`](../skills/high-end-voiceover/) | 高品位中文配音工作流：先测「声音 DNA」，再按场景选音色与 TTS 模式，写逐句表演谱， 用 IndexTTS2 分段生成，过「人味后期链」，最后用客观指标 + 盲听质检。 适用于猫狗漫剧、第一人称动物旁白、短剧旁白、有声故事、情感口播。 触发词：配音、声音克隆、音色、旁白、TTS、人味、情感配音、IndexTTS2、声音 DNA、配音调优。 | Project original · reviewed | Unscored | Catalog only |
 | [`hookify-rules`](../skills/hookify-rules/) | This skill should be used when the user asks to create a hookify rule, write a hook rule, configure hookify, add a hookify rule, or needs guidance on hookify rule syntax and… | Unknown · unreviewed | Unscored | Catalog only |
 | [`jimeng-digital-human`](../skills/jimeng-digital-human/) | 即梦AI数字人视频生成全流程自动化。通过浏览器自动化操控 jimeng.jianying.com 数字人界面，完成角色上传、音色选择、台词填入、视频生成和下载。触发场景：用户需要生成数字人视频、即梦数字人、AI数字人口播视频、数字人视频制作。依赖 jimeng-login skill 处理登录。 | Project original · reviewed | Unscored | Catalog only |
 | [`jimeng-login`](../skills/jimeng-login/) | 即梦AI平台(jimeng.jianying.com)浏览器登录。当需要操作即梦数字人、视频生成等功能前检测到未登录时触发。处理协议同意、抖音OAuth扫码、登录态持久化。 | Project original · reviewed | Unscored | Catalog only |
@@ -1114,6 +1136,7 @@ Domain-specific helpers and cross-functional tools that need a dedicated review 
 | [`mcstatus`](../skills/mcstatus/) | 生成 Agent 与 Cron 的模型配置状态报告，展示主模型、fallback 链和任务分配情况。 | Unknown · unreviewed | Unscored | Catalog only |
 | [`multimodal-gen`](../skills/multimodal-gen/) | 多模态内容生成（图片、视频）。当用户需要生成图片、生成图像、生成视频、AI绘画、AI作图、画一张图、做个视频、文生图、文生视频时使用此技能。自动调用 multimodal-agent 进行生成。 | Unknown · unreviewed | Unscored | Catalog only |
 | [`nutrigx_advisor`](../skills/nutrigx_advisor/) | Nutrigenomics advisor — personalized nutrition guidance based on genetic profiles | Unknown · unreviewed | Unscored | Catalog only |
+| [`obsidian-kb-curator`](../skills/obsidian-kb-curator/) | 审计并整理本地 Obsidian 知识库：发现孤立节点、断链与重复笔记，修复索引、分类与图谱颜色，提高人与 AI 的可导航性。适用于清理知识图谱、补索引、修孤儿笔记或给大仓库分类。 | Project original · reviewed | Unscored | Catalog only |
 | [`openhr`](../skills/openhr/) | Boss直聘全流程AI自动化招聘智能体。自动登录、筛选候选人、个性化打招呼、智能聊天跟进、简历解析、飞书同步。触发词：启动招聘、自动打招呼、boss greet、openhr、简历解析、上传飞书。 | Unknown · unreviewed | Unscored | Catalog only · review: credentials, external-write, personal-data |
 | [`operating-cadence-and-flow`](../skills/operating-cadence-and-flow/) | 把已确认的战略或经营目标转成端到端价值流、责任接口、产能约束、运营节奏和异常恢复机制。用于跨团队交付卡顿、责任不清、等待返工过多、运营指标失效、重复流程需要标准化；不用于重新选择公司战略、替专业角色设计方案、一次性简单任务或独立批准完成声明。 | Project original · reviewed | 78/100 · Selected | Portable required assignment · structure checked · COO |
 | [`polyclaw`](../skills/polyclaw/) | Description needs review; inspect source. | Unknown · unreviewed | Unscored | Catalog only |
@@ -1121,11 +1144,12 @@ Domain-specific helpers and cross-functional tools that need a dedicated review 
 | [`raffle-winner-picker`](../skills/raffle-winner-picker/) | Picks random winners from lists, spreadsheets, or Google Sheets for giveaways, raffles, and contests. Ensures fair, unbiased selection with transparency. | Unknown · unreviewed | Unscored | Catalog only |
 | [`ralph`](../skills/ralph/) | Use when the user explicitly asks to use Ralph mode for persistent plan-execute-check-retry loops that keep going until the target outcome is achieved. | Unknown · unreviewed | Unscored | Catalog only |
 | [`remote-ollama-gpu-scheduler`](../skills/remote-ollama-gpu-scheduler/) | 调度远程 Ollama GPU 资源执行批量 embedding 或推理任务，提升多机环境下的算力利用率。 | Unknown · unreviewed | Unscored | Catalog only |
-| [`repro-and-root-cause`](../skills/repro-and-root-cause/) | 复现问题并验证根源，追求一次性解决：先问清真实场景，用最小探针在真机/真实数据上复现，第一性原理逐层定位，奥卡姆剃刀只改产生问题的那一处，改后同一探针复测。用户报 bug、说「复现」「根因」「为什么」「grill me」或要求排查线上问题时适用。 | Unknown · unreviewed | Unscored | Catalog only |
+| [`repro-and-root-cause`](../skills/repro-and-root-cause/) | 复现问题并验证根源，追求一次性解决：先问清真实场景，用最小探针在真机/真实数据上复现，第一性原理逐层定位，奥卡姆剃刀只改产生问题的那一处，改后同一探针复测。用户报 bug、说「复现」「根因」「为什么」「grill me」或要求排查线上问题时适用。 | Project original · reviewed | Unscored | Catalog only |
 | [`ship-tauri-python-sidecar`](../skills/ship-tauri-python-sidecar/) | Build and release Tauri apps with a Python sidecar. Use for WebView shells, PyInstaller bundles, version sync, installers, CI releases, lifecycle bugs, signing, or updates. | Unknown · unreviewed | Unscored | Catalog only |
 | [`shrimp-coach`](../skills/shrimp-coach/) | 训练垂直领域 agent 的教练型 skill，用于按宪章、手册和复盘机制持续提升 agent 能力。 | Unknown · unreviewed | Unscored | Catalog only |
 | [`silicon-performance-reviewer`](../skills/silicon-performance-reviewer/) | Quarterly Silicon Agent performance evaluation with ByteDance-style calibration, forced distribution ranking, dual-track (technical/management) assessment, and automated score… | Unknown · unreviewed | Unscored | Catalog only |
 | [`skillforge`](../skills/skillforge/) | Intelligent skill router and creator. Analyzes ANY input to recommend existing skills, improve them, or create new ones. Uses deep iterative analysis with 11 thinking models,… | Unknown · unreviewed | Unscored | Catalog only |
+| [`software-copyright-application`](../skills/software-copyright-application/) | 基于冻结源码和真实版本证据规划中国软件著作权申请组合，并按用户操作说明书模板制作、核验申报工作稿；适用于多平台、多模块或多版本的软著选型、制稿、交存选材与补正复盘。 | Project original · reviewed | Unscored | Catalog only |
 | [`sp-collision-zone-thinking`](../skills/sp-collision-zone-thinking/) | Force unrelated concepts together to discover emergent properties - "What if we treated X like Y?" | Unknown · unreviewed | Unscored | Catalog only |
 | [`sp-executing-plans`](../skills/sp-executing-plans/) | Execute detailed plans in batches with review checkpoints | Unknown · unreviewed | Unscored | Catalog only |
 | [`sp-inversion-exercise`](../skills/sp-inversion-exercise/) | Flip core assumptions to reveal hidden constraints and alternative approaches - "what if the opposite were true?" | Unknown · unreviewed | Unscored | Catalog only |

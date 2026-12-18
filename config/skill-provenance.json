@@ -1141,7 +1141,7 @@
         "spdx": "MIT",
         "evidence": "LICENSE"
       },
-      "local_tree_digest": "sha256:cf86f266f6cb015da0045a480b701c182b42a14934ec4699eb6430a8a142879d"
+      "local_tree_digest": "sha256:d0f29610c00441d6a1ff079021781ab487a8aca9445e96060c19e6956dee21b6"
     },
     {
       "skill_id": "daniel-writer",
@@ -1188,7 +1188,7 @@
         "spdx": "MIT",
         "evidence": "LICENSE"
       },
-      "local_tree_digest": "sha256:1ba9f61e327c1932174ecdd8e3fe4303bb373f690258ec99d4d1b0485cb00f39"
+      "local_tree_digest": "sha256:aff53f57b183a442361ba8caf1f7174e36b4481ff546fa6705b950311184a7c4"
     },
     {
       "skill_id": "douyin-creator",
@@ -1478,6 +1478,279 @@
         "evidence": "LICENSE"
       },
       "local_tree_digest": "sha256:1e65e1f9bfcd3e9648201b93cbddcf2af64eb21367e32e0bba7af2efff84bb15"
+    },
+    {
+      "skill_id": "viral-content-breakdown",
+      "origin_kind": "project-original",
+      "review_state": "reviewed",
+      "authors": [
+        "Daniel Li"
+      ],
+      "creation_commit": "e29fc1a5ea95997c0dd4e474192424bac9c9eb71",
+      "license": {
+        "spdx": "MIT",
+        "evidence": "LICENSE"
+      },
+      "local_tree_digest": "sha256:fff4d405e83684ca527f39f623fefa3ef006a02673ba8f74f4f69fcb33d08262",
+      "declared_hints": [
+        "Daniel Li 确认该 Skill 为其原创；从个人知识库同步至本仓库。"
+      ],
+      "evidence": [
+        "skills/viral-content-breakdown/SKILL.md",
+        "commit:e29fc1a5ea95997c0dd4e474192424bac9c9eb71"
+      ]
+    },
+    {
+      "skill_id": "code-product-promo",
+      "origin_kind": "project-original",
+      "review_state": "reviewed",
+      "authors": [
+        "Daniel Li"
+      ],
+      "creation_commit": "e29fc1a5ea95997c0dd4e474192424bac9c9eb71",
+      "license": {
+        "spdx": "MIT",
+        "evidence": "LICENSE"
+      },
+      "local_tree_digest": "sha256:33add97e48b02628addecf467b26530675f00584a2648db7e7a750393008957d",
+      "declared_hints": [
+        "Daniel Li 确认该 Skill 为其原创；从个人知识库同步至本仓库。"
+      ],
+      "evidence": [
+        "skills/code-product-promo/SKILL.md",
+        "commit:e29fc1a5ea95997c0dd4e474192424bac9c9eb71"
+      ]
+    },
+    {
+      "skill_id": "character-three-view",
+      "origin_kind": "project-original",
+      "review_state": "reviewed",
+      "authors": [
+        "Daniel Li"
+      ],
+      "creation_commit": "e29fc1a5ea95997c0dd4e474192424bac9c9eb71",
+      "license": {
+        "spdx": "MIT",
+        "evidence": "LICENSE"
+      },
+      "local_tree_digest": "sha256:82181df1a0fbdd96086daeb3b1b2d04513250bd63ce25ad9577e8d49cb99e370",
+      "declared_hints": [
+        "Daniel Li 确认该 Skill 为其原创；从个人知识库同步至本仓库。"
+      ],
+      "evidence": [
+        "skills/character-three-view/SKILL.md",
+        "commit:e29fc1a5ea95997c0dd4e474192424bac9c9eb71"
+      ]
+    },
+    {
+      "skill_id": "viral-video-teardown",
+      "origin_kind": "project-original",
+      "review_state": "reviewed",
+      "authors": [
+        "Daniel Li"
+      ],
+      "creation_commit": "e29fc1a5ea95997c0dd4e474192424bac9c9eb71",
+      "license": {
+        "spdx": "MIT",
+        "evidence": "LICENSE"
+      },
+      "local_tree_digest": "sha256:3be9255628553e383bf0c29dc841cf0ba88575901fc427eb2b8a61999a21c6c3",
+      "declared_hints": [
+        "Daniel Li 确认该 Skill 为其原创；从个人知识库同步至本仓库。"
+      ],
+      "evidence": [
+        "skills/viral-video-teardown/SKILL.md",
+        "commit:e29fc1a5ea95997c0dd4e474192424bac9c9eb71"
+      ]
+    },
+    {
+      "skill_id": "video-prompt-consistency",
+      "origin_kind": "project-original",
+      "review_state": "reviewed",
+      "authors": [
+        "Daniel Li"
+      ],
+      "creation_commit": "e29fc1a5ea95997c0dd4e474192424bac9c9eb71",
+      "license": {
+        "spdx": "MIT",
+        "evidence": "LICENSE"
+      },
+      "local_tree_digest": "sha256:7f8aebfd1a48ad865f5d313cdf7d67b0f905a9a9900ade47352470bcb3c0e1fe",
+      "declared_hints": [
+        "Daniel Li 确认该 Skill 为其原创；从个人知识库同步至本仓库。"
+      ],
+      "evidence": [
+        "skills/video-prompt-consistency/SKILL.md",
+        "commit:e29fc1a5ea95997c0dd4e474192424bac9c9eb71"
+      ]
+    },
+    {
+      "skill_id": "geo-citation-loop",
+      "origin_kind": "project-original",
+      "review_state": "reviewed",
+      "authors": [
+        "Daniel Li"
+      ],
+      "creation_commit": "e29fc1a5ea95997c0dd4e474192424bac9c9eb71",
+      "license": {
+        "spdx": "MIT",
+        "evidence": "LICENSE"
+      },
+      "local_tree_digest": "sha256:604ed71dacd765fe38f23e97a334820a4c765ed882b2fb2fd8db1ef5d0ae7a67",
+      "declared_hints": [
+        "Daniel Li 确认该 Skill 为其原创；从个人知识库同步至本仓库。"
+      ],
+      "evidence": [
+        "skills/geo-citation-loop/SKILL.md",
+        "commit:e29fc1a5ea95997c0dd4e474192424bac9c9eb71"
+      ]
+    },
+    {
+      "skill_id": "obsidian-kb-curator",
+      "origin_kind": "project-original",
+      "review_state": "reviewed",
+      "authors": [
+        "Daniel Li"
+      ],
+      "creation_commit": "e29fc1a5ea95997c0dd4e474192424bac9c9eb71",
+      "license": {
+        "spdx": "MIT",
+        "evidence": "LICENSE"
+      },
+      "local_tree_digest": "sha256:2266b734bb87c4967ca168c1cba37c631b1e32de83444f887f627bb123e4958a",
+      "declared_hints": [
+        "Daniel Li 确认该 Skill 为其原创；从个人知识库同步至本仓库。"
+      ],
+      "evidence": [
+        "skills/obsidian-kb-curator/SKILL.md",
+        "commit:e29fc1a5ea95997c0dd4e474192424bac9c9eb71"
+      ]
+    },
+    {
+      "skill_id": "software-copyright-application",
+      "origin_kind": "project-original",
+      "review_state": "reviewed",
+      "authors": [
+        "Daniel Li"
+      ],
+      "creation_commit": "e29fc1a5ea95997c0dd4e474192424bac9c9eb71",
+      "license": {
+        "spdx": "MIT",
+        "evidence": "LICENSE"
+      },
+      "local_tree_digest": "sha256:2d4f2e054eac0a577f3cb6819b86dce9dcc0363c5f8de941b24847235a92ced0",
+      "declared_hints": [
+        "Daniel Li 确认该 Skill 为其原创；从个人知识库同步至本仓库。"
+      ],
+      "evidence": [
+        "skills/software-copyright-application/SKILL.md",
+        "commit:e29fc1a5ea95997c0dd4e474192424bac9c9eb71"
+      ]
+    },
+    {
+      "skill_id": "bunnycheck-report-rewriter",
+      "origin_kind": "project-original",
+      "review_state": "reviewed",
+      "authors": [
+        "Daniel Li"
+      ],
+      "creation_commit": "e29fc1a5ea95997c0dd4e474192424bac9c9eb71",
+      "license": {
+        "spdx": "MIT",
+        "evidence": "LICENSE"
+      },
+      "local_tree_digest": "sha256:f77cada8d48f33fd927dd2c176dc7d103b483874308ae7be6782b93bcab07928",
+      "declared_hints": [
+        "Daniel Li 确认该 Skill 为其原创；从个人知识库同步至本仓库。"
+      ],
+      "evidence": [
+        "skills/bunnycheck-report-rewriter/SKILL.md",
+        "commit:e29fc1a5ea95997c0dd4e474192424bac9c9eb71"
+      ]
+    },
+    {
+      "skill_id": "high-end-voiceover",
+      "origin_kind": "project-original",
+      "review_state": "reviewed",
+      "authors": [
+        "Daniel Li"
+      ],
+      "creation_commit": "e29fc1a5ea95997c0dd4e474192424bac9c9eb71",
+      "license": {
+        "spdx": "MIT",
+        "evidence": "LICENSE"
+      },
+      "local_tree_digest": "sha256:cd41bed074de709126dfbd4e5f5c977710fc58eb5d48882980e0f315a53caa2e",
+      "declared_hints": [
+        "Daniel Li 确认该 Skill 为其原创；从个人知识库同步至本仓库。"
+      ],
+      "evidence": [
+        "skills/high-end-voiceover/SKILL.md",
+        "commit:e29fc1a5ea95997c0dd4e474192424bac9c9eb71"
+      ]
+    },
+    {
+      "skill_id": "daniel-browser-publisher",
+      "origin_kind": "project-original",
+      "review_state": "reviewed",
+      "authors": [
+        "Daniel Li"
+      ],
+      "creation_commit": "e29fc1a5ea95997c0dd4e474192424bac9c9eb71",
+      "license": {
+        "spdx": "MIT",
+        "evidence": "LICENSE"
+      },
+      "local_tree_digest": "sha256:ada9d96dc136ecb18667a008da98762f3083973df4cf64167240c4b88c487a77",
+      "declared_hints": [
+        "Daniel Li 确认该 Skill 为其原创；从个人知识库同步至本仓库。"
+      ],
+      "evidence": [
+        "skills/daniel-browser-publisher/SKILL.md",
+        "commit:e29fc1a5ea95997c0dd4e474192424bac9c9eb71"
+      ]
+    },
+    {
+      "skill_id": "vibe-knowledge-award",
+      "origin_kind": "project-original",
+      "review_state": "reviewed",
+      "authors": [
+        "Daniel Li"
+      ],
+      "creation_commit": "e29fc1a5ea95997c0dd4e474192424bac9c9eb71",
+      "license": {
+        "spdx": "MIT",
+        "evidence": "LICENSE"
+      },
+      "local_tree_digest": "sha256:2fe4ba586e4d4f631297d02dbd5de844d66be3806e0c4102243ec3c691d8331a",
+      "declared_hints": [
+        "Daniel Li 确认该 Skill 为其原创；从个人知识库同步至本仓库。"
+      ],
+      "evidence": [
+        "skills/vibe-knowledge-award/SKILL.md",
+        "commit:e29fc1a5ea95997c0dd4e474192424bac9c9eb71"
+      ]
+    },
+    {
+      "skill_id": "repro-and-root-cause",
+      "origin_kind": "project-original",
+      "review_state": "reviewed",
+      "authors": [
+        "Daniel Li"
+      ],
+      "creation_commit": "e29fc1a5ea95997c0dd4e474192424bac9c9eb71",
+      "license": {
+        "spdx": "MIT",
+        "evidence": "LICENSE"
+      },
+      "local_tree_digest": "sha256:122ca899f830a2057c18e3c451e8f08ac35b9ed52e317e8c99bbadade5ced38e",
+      "declared_hints": [
+        "Daniel Li 确认该 Skill 为其原创；从个人知识库同步至本仓库。"
+      ],
+      "evidence": [
+        "skills/repro-and-root-cause/SKILL.md",
+        "commit:e29fc1a5ea95997c0dd4e474192424bac9c9eb71"
+      ]
     }
   ]
 }

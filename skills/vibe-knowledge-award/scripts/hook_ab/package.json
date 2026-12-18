@@ -1,0 +1,9 @@
+{
+  "name": "vibe-hook-ab",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Render 3 x 15s hook variants with subtitles, click track and beat grid.",
+  "dependencies": {
+    "playwright": "^1.60.0"
+  }
+}

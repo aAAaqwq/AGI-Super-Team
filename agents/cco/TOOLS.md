@@ -40,7 +40,7 @@
 - [`daniel-writer`](../../skills/daniel-writer/) — 项目原创 · 尚未评分 · 运行证据：待验证
 - [`daniel-xhs-writing`](../../skills/daniel-xhs-writing/) — 项目原创 · 尚未评分 · 运行证据：待验证
 - [`real-browser-social-publisher`](../../skills/real-browser-social-publisher/) — 来源待核 · 尚未评分 · 运行证据：待验证
-- [`vibe-knowledge-award`](../../skills/vibe-knowledge-award/) — 来源待核 · 尚未评分 · 运行证据：待验证
+- [`vibe-knowledge-award`](../../skills/vibe-knowledge-award/) — 项目原创 · 尚未评分 · 运行证据：待验证
 - [`video-benchmark-breakdown`](../../skills/video-benchmark-breakdown/) — 来源待核 · 尚未评分 · 运行证据：待验证
 - [`viral-product-demo`](../../skills/viral-product-demo/) — 来源待核 · 尚未评分 · 运行证据：待验证
 - [`wechat-article-analysis`](../../skills/wechat-article-analysis/) — 来源待核 · 尚未评分 · 运行证据：待验证

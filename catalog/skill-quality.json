@@ -2,23 +2,23 @@
   "schemaVersion": 1,
   "scope": "deterministic-structural-evidence-not-semantic-verification",
   "summary": {
-    "inventoryCount": 869,
-    "structureInvalid": 156,
-    "disclosureWarnings": 592,
-    "executionReviewRequired": 177,
+    "inventoryCount": 880,
+    "structureInvalid": 155,
+    "disclosureWarnings": 590,
+    "executionReviewRequired": 176,
     "issueCounts": {
       "description-missing-trigger": 269,
-      "description-over-180": 321,
+      "description-over-180": 319,
       "invalid-frontmatter-yaml": 16,
       "link-outside-repository": 5,
       "missing-frontmatter": 36,
-      "name-folder-mismatch": 71,
-      "over-500-lines": 56,
+      "name-folder-mismatch": 70,
+      "over-500-lines": 55,
       "personal-absolute-path": 52,
-      "scripts-without-test-evidence": 176,
+      "scripts-without-test-evidence": 175,
       "unmentioned-assets": 10,
-      "unmentioned-references": 54,
-      "unmentioned-scripts": 77,
+      "unmentioned-references": 53,
+      "unmentioned-scripts": 76,
       "unresolved-local-link": 33
     }
   },
@@ -1733,18 +1733,6 @@
       "issues": [
         "description-over-180",
         "scripts-without-test-evidence"
-      ]
-    },
-    {
-      "skill_id": "cua-driver",
-      "path": "skills/cua-driver/SKILL.md",
-      "structure_status": "invalid",
-      "disclosure_status": "warn",
-      "execution_status": "not-applicable",
-      "issues": [
-        "description-over-180",
-        "name-folder-mismatch",
-        "over-500-lines"
       ]
     },
     {
@@ -4931,19 +4919,6 @@
       "execution_status": "not-applicable",
       "issues": [
         "description-missing-trigger"
-      ]
-    },
-    {
-      "skill_id": "seo-geo",
-      "path": "skills/seo-geo/SKILL.md",
-      "structure_status": "pass",
-      "disclosure_status": "warn",
-      "execution_status": "review-required",
-      "issues": [
-        "description-over-180",
-        "scripts-without-test-evidence",
-        "unmentioned-references",
-        "unmentioned-scripts"
       ]
     },
     {
