@@ -4,7 +4,9 @@ Ready-to-use JSON-LD structured data templates for SEO and GEO optimization.
 
 ---
 
-## 1. FAQPage Schema (+40% AI Visibility)
+## 1. FAQPage Schema (optional; not a GEO lever)
+
+> Google deprecated FAQ rich results on 2026-05-07; a 2.33M-page SE Ranking study found no AI-citation lift. Use only if you already have visible FAQ text and want schema consistency.
 
 **Best for:** FAQ sections, knowledge base pages, product pages with Q&A.
 

@@ -99,7 +99,7 @@ Complete checklist for auditing and optimizing websites for both traditional SEO
 
 ### P2 - Recommended - GEO Enhanced
 
-- [ ] **P2** FAQPage schema on FAQ sections (+40% AI visibility)
+- [ ] **P3** FAQPage schema on FAQ sections（Google 2026-05 已停用 rich result；无实测 AI 引用提升，只为一致性保留）
 - [ ] **P2** BreadcrumbList schema for navigation
 - [ ] **P2** SpeakableSpecification for voice search
 - [ ] **P2** datePublished and dateModified included
@@ -111,27 +111,12 @@ Complete checklist for auditing and optimizing websites for both traditional SEO
 
 ## GEO Optimization (AI Search)
 
-### P1 - Important - Princeton GEO Methods
+> **GEO 策略已拆分到工作区技能 `geo-citation-loop`。** 本清单不重复方法表。30 秒版：结论前置 +18.79%（唯一强结构证据）；检索解释 32% vs 页面 2.8%；第三方提及 80.9% > 自证 19.1%。对比表与 FAQ 是弱证据；FAQPage schema 无效（Google 2026-05 已停用）。
 
-- [ ] **P1** Content includes authoritative citations (+40%)
-- [ ] **P1** Statistics and data points included (+37%)
-- [ ] **P1** Expert quotes with attribution (+30%)
-- [ ] **P1** NO keyword stuffing (causes -10%)
-
-### P2 - Recommended - GEO Enhancement
-
-- [ ] **P2** Authoritative, confident tone (+25%)
-- [ ] **P2** Content is accessible/easy to understand (+20%)
-- [ ] **P2** Appropriate technical terminology (+18%)
-- [ ] **P2** Diverse vocabulary throughout (+15%)
-- [ ] **P2** High fluency and readability (+15-30%)
-
-### Content Structure for AI
+### Content Structure for AI（保留最小集）
 
 - [ ] "Answer-first" format (direct answer at top)
 - [ ] Clear, extractable paragraphs
-- [ ] FAQ format for common questions
-- [ ] Tables for comparison data
 - [ ] Lists for step-by-step processes
 
 ### AI Bot Access
@@ -243,7 +228,7 @@ curl "https://www.googleapis.com/pagespeedonline/v5/runPagespeed?url=https://exa
 | **Critical** | HTTPS enabled | Trust + ranking |
 | **High** | Core Web Vitals | UX + ranking |
 | **High** | Mobile-friendly | 60%+ traffic |
-| **High** | FAQPage schema | +40% AI visibility |
+| **Low** | FAQPage schema | No measured AI-citation lift; Google deprecated rich results |
 | **Medium** | Meta descriptions | CTR improvement |
 | **Medium** | Internal linking | Authority distribution |
 | **Low** | Social meta tags | Share appearance |

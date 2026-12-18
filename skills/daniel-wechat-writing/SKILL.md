@@ -1,4 +1,7 @@
 ---
+tags:
+  - 工作
+  - 技能
 name: daniel-wechat-writing
 description: >
   微信公众号 AI 论文解读类爆款文章的写作 skill。对标新智元/机器之心/量子位，
@@ -41,7 +44,7 @@ description: >
 ### 阶段说明
 
 **阶段1：选题**
-- 五维检查：受众价值、证据、反证、单一实验、Daniel 判断
+- 先过创作启动五问（对观众有什么用 / 靠什么变现 / 前两秒或前100字留人 / 发布后数据复盘 / 对标拆解）；再补证据与反证检查
 - 给至多 3 个角度，等 Daniel 选
 - 不直接开写
 
@@ -115,11 +118,11 @@ description: >
 | 阶段 | 用什么 skill |
 |---|---|
 | 选题研究 | content-research-writer / wechat-article-analysis |
-| 标题优化 | doubao-headlines-calendar / doubao-human-signal |
-| 封面配图 | content-illustration-strategy / vectronode-image |
-| 真人声/去AI味 | doubao-human-signal |
-| 多平台改写 | doubao-multiplatform-rewrite |
-| 发草稿箱 | doubao-wechat-writing |
+| 标题优化 | content-ops-toolkit / daniel-writer |
+| 封面配图 | content-illustration-strategy / relayrouter-image |
+| 真人声/去AI味 | daniel-writer |
+| 多平台改写 | daniel-writer / daniel-xhs-writing |
+| 发草稿箱 | daniel-browser-publisher |
 
 ---
 
@@ -425,7 +428,7 @@ Step 9  自检清单
 1. 先确定主题的"视觉冲突"：这篇文章的核心反差是什么？
 2. 调用 gpt-image-2 生成：
    ```bash
-   python3 $HOME/新媒体运营/skills/vectronode-image/scripts/vectronode_image.py generate \
+   python3 <relayrouter-image-skill>/scripts/relayrouter_image.py generate \
      --prompt "电影感公众号封面，深蓝黑色调，高对比度。[视觉冲突描述]。左侧留白叠加超大白色粗体中文标题：[主标题第一行]。第二行：[主标题第二行]。其中\"[关键词1]\"用[颜色]，\"[关键词2]\"用[颜色]。左上角小字：DanielAI编程实验室。文字清晰锐利无乱码，电影感，类似新智元爆款封面。" \
      --output /tmp/article/cover.png \
      --size 1536x1024 \
@@ -476,7 +479,7 @@ AI 写稿时常见错误：
 
 写稿时，每生成一张正文配图，必须立刻在 markdown 对应位置插入：
 ```markdown
-图片占位：本地图片路径.jpg
+![图片说明](https://example.com/fig1.jpg)
 ```
 
 脚本 `wechat_mp_api_publish.py` 会自动：

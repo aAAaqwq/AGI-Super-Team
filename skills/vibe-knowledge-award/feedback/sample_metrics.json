@@ -1,0 +1,28 @@
+{
+  "work": "琵琶行·声音设计说明书",
+  "platform": "douyin",
+  "published_at": "2026-10-28",
+  "views": 120000,
+  "likes": 8000,
+  "comments": 420,
+  "shares": 900,
+  "favorites": 3000,
+  "completion_rate": 0.28,
+  "avg_watch_seconds": 50,
+  "drop_off_points": [
+    { "second": 12, "note": "钩子结束后" },
+    { "second": 104, "note": "第五章留白" }
+  ],
+  "comments_text": [
+    "原来大弦小弦是这个意思",
+    "第5章留白太狠了",
+    "标题有点夸张",
+    "求七把锁的模板",
+    "3分钟太长了",
+    "这个比AI生成的强",
+    "声音设计这个词用得好",
+    "没看懂第4章",
+    "想转给学生看",
+    "音乐在哪找"
+  ]
+}
