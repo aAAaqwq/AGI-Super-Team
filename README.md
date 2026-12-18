@@ -104,6 +104,19 @@ The root README stays curated. Use the generated catalog when you need the compl
 | [🛡️ Security, Privacy & Legal](./catalog/#security-privacy-legal) | [🎨 Product, Design & UX](./catalog/#product-design-ux) | [💹 Finance, Trading & Markets](./catalog/#finance-trading-markets) |
 | [🧰 Specialized Domains & Utilities](./catalog/#general-utilities) | [🇨🇳 Chinese Platform Workflows](./catalog/#chinese-platform-workflows) | |
 
+Explore the repository by depth:
+
+| Path | Best for |
+|---|---|
+| [Skills overview](./skills/) | Support levels, bounded starting points, and discovery guidance |
+| [Generated skill catalog](./catalog/) | Every canonical physical skill grouped by task outcome |
+| [Agents](./agents/) | Persona, identity, workflow, and tool guidance |
+| [Practical guides](./docs/guides/) | Codex, Claude Code, compatibility, team choice, and workflow boundaries |
+| [Cookbooks](./cookbook/) | Longer material for content, prompts, research, and quantitative workflows |
+| [Architecture map](./ARCHITECTURE.md) | Sources of truth, generated outputs, public entry points, and change ownership |
+| [Team / Agent / Skill linking model](./docs/guides/team-agent-skill-architecture.md) | Team selection, Manager routing, Skill assignment, Adapter compilation, and runtime delegation |
+| [Shared language](./CONTEXT.md) | Module, Interface, Adapter, evidence, and product terminology |
+
 To compare reviewed external skill sources before installing one, see [`agent-skill-repository-index`](./skills/agent-skill-repository-index/).
 
 <a id="coding-agent-quick-start"></a>
@@ -276,8 +289,6 @@ flowchart LR
 ```
 
 Sources of truth: [`config/team-manifest.json`](./config/team-manifest.json) owns Agents, kits, and Skill assignments; [`config/repository-architecture.json`](./config/repository-architecture.json) owns Modules, path owners, generated lineage, and Adapter status; [`scripts/repository_model.py`](./scripts/repository_model.py) is the shared inventory model used by validation and generation. [`agents/`](./agents/) and [`skills/`](./skills/) are authored inputs; [`catalog/`](./catalog/) is generated output and never an inventory source; [`config/external-skill-sources.json`](./config/external-skill-sources.json) records tombstones for removed machine-local links, including unresolved provenance fields. README text and generated catalog files are not inventory sources.
-
-Repository map: [Skills](./skills/) · [Generated catalog](./catalog/) · [Agents](./agents/) · [Practical guides](./docs/guides/) · [Cookbooks](./cookbook/) · [Architecture map](./ARCHITECTURE.md) · [Team / Agent / Skill model](./docs/guides/team-agent-skill-architecture.md) · [Shared language](./CONTEXT.md) · [Decision records](./docs/adr/) · [Tests](./tests/).
 
 ## 🧠 Team topology
 

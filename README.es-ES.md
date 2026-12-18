@@ -104,6 +104,19 @@ El README raíz permanece curado. Usa el catálogo generado cuando necesites el 
 | [🛡️ Seguridad, Privacidad y Legal](./catalog/#security-privacy-legal) | [🎨 Producto, Diseño y UX](./catalog/#product-design-ux) | [💹 Finanzas, Trading y Mercados](./catalog/#finance-trading-markets) |
 | [🧰 Dominios Especializados y Utilidades](./catalog/#general-utilities) | [🇨🇳 Flujos de Plataformas Chinas](./catalog/#chinese-platform-workflows) | |
 
+Explora el repositorio por profundidad:
+
+| Ruta | Ideal para |
+|---|---|
+| [Resumen de habilidades](./skills/) | Niveles de soporte, puntos de inicio acotados y orientación de descubrimiento |
+| [Catálogo de habilidades generado](./catalog/) | Cada habilidad física canónica agrupada por resultado de tarea |
+| [Agentes](./agents/) | Persona, identidad, flujo de trabajo y orientación de herramientas |
+| [Guías prácticas](./docs/guides/) | Codex, Claude Code, compatibilidad, elección de equipo y límites de flujo de trabajo |
+| [Recetarios](./cookbook/) | Materiales más largos para contenido, prompts, investigación y flujos cuantitativos |
+| [Mapa de arquitectura](./ARCHITECTURE.md) | Fuentes de verdad, salidas generadas, puntos de entrada públicos y propiedad de cambios |
+| [Modelo de conexión Team / Agent / Skill](./docs/guides/team-agent-skill-architecture.md) | Selección del Team, enrutamiento de gestores, asignación de Skills, compilación del Adapter y delegación en runtime |
+| [Lenguaje compartido](./CONTEXT.md) | Módulo, Interfaz, Adaptador, evidencia y terminología de producto |
+
 Para comparar fuentes externas revisadas antes de instalar una Skill, consulta [`agent-skill-repository-index`](./skills/agent-skill-repository-index/).
 
 <a id="coding-agent-quick-start"></a>
@@ -276,8 +289,6 @@ flowchart LR
 ```
 
 Fuentes de verdad: [`config/team-manifest.json`](./config/team-manifest.json) posee Agents, kits y asignaciones de Skills; [`config/repository-architecture.json`](./config/repository-architecture.json) posee Módulos, propietarios de rutas, linaje generado y estado del Adaptador; [`scripts/repository_model.py`](./scripts/repository_model.py) es el modelo de inventario compartido por validación y generación. [`agents/`](./agents/) y [`skills/`](./skills/) son entradas autoradas; [`catalog/`](./catalog/) es salida generada y nunca una fuente de inventario; [`config/external-skill-sources.json`](./config/external-skill-sources.json) registra tumbas para enlaces locales de máquina eliminados, incluidos campos de procedencia sin resolver. El texto del README y los archivos de catálogo generados no son fuentes de inventario.
-
-Mapa del repositorio: [Habilidades](./skills/) · [Catálogo generado](./catalog/) · [Agentes](./agents/) · [Guías prácticas](./docs/guides/) · [Recetarios](./cookbook/) · [Mapa de arquitectura](./ARCHITECTURE.md) · [Modelo Team / Agent / Skill](./docs/guides/team-agent-skill-architecture.md) · [Lenguaje compartido](./CONTEXT.md) · [Registros de decisiones](./docs/adr/) · [Pruebas](./tests/).
 
 ## 🧠 Topología del equipo
 

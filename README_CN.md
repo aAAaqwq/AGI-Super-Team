@@ -104,6 +104,19 @@ Skills 与 Subagents 是 C-suite 下的两条并行能力支路，不是 `Subage
 | [🛡️ 安全、隐私与法律](./catalog/#security-privacy-legal) | [🎨 产品、设计与 UX](./catalog/#product-design-ux) | [💹 金融、交易与市场](./catalog/#finance-trading-markets) |
 | [🧰 专业领域与通用工具](./catalog/#general-utilities) | [🇨🇳 中文平台工作流](./catalog/#chinese-platform-workflows) | |
 
+按所需深度继续探索：
+
+| 入口 | 最适合 |
+|---|---|
+| [Skills 概览](./skills/) | 支持等级、范围明确的起点和发现方式 |
+| [自动生成的技能目录](./catalog/) | 按任务成果组织全部权威实体技能 |
+| [Agents](./agents/) | 人格、身份、工作流和工具指南 |
+| [实用指南](./docs/guides/) | Codex、Claude Code、兼容性、团队选择和工作边界 |
+| [专题手册](./cookbook/) | 内容、提示词、研究和量化工作流的深入材料 |
+| [架构地图](./ARCHITECTURE.md) | 事实来源、生成产物、公开入口和变更责任 |
+| [Team / Agent / Skill 连接原理](./docs/guides/team-agent-skill-architecture.md) | Team 选人、Manager 路由、Skill 分配、Adapter 编译与运行时委派 |
+| [统一术语](./CONTEXT.md) | Module、Interface、Adapter、证据与产品术语 |
+
 安装前想比较并筛选经过审核的外部 Skill 来源，见 [`agent-skill-repository-index`](./skills/agent-skill-repository-index/)。
 
 <a id="coding-agent-quick-start"></a>
@@ -276,8 +289,6 @@ flowchart LR
 ```
 
 事实来源：[`config/team-manifest.json`](./config/team-manifest.json) 负责 Agents、团队包与 Skill 分配；[`config/repository-architecture.json`](./config/repository-architecture.json) 负责 Modules、路径责任、生成 lineage 与 Adapter 状态；[`scripts/repository_model.py`](./scripts/repository_model.py) 是验证与生成共用的库存模型。[`agents/`](./agents/) 与 [`skills/`](./skills/) 是人工编写的输入；[`catalog/`](./catalog/) 是自动生成输出，永远不是库存事实源；[`config/external-skill-sources.json`](./config/external-skill-sources.json) 记录已删除机器本地链接的 tombstones，也包括尚未解析的来源字段。README 文案和自动生成目录都不是库存事实源。
-
-仓库地图：[Skills](./skills/) · [自动生成的技能目录](./catalog/) · [Agents](./agents/) · [实用指南](./docs/guides/) · [专题手册](./cookbook/) · [架构地图](./ARCHITECTURE.md) · [Team / Agent / Skill 连接原理](./docs/guides/team-agent-skill-architecture.md) · [统一术语](./CONTEXT.md) · [决策记录](./docs/adr/) · [测试](./tests/)。
 
 ## 🧠 团队拓扑
 
