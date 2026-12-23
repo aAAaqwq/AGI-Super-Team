@@ -33,7 +33,7 @@ class FakeResponse:
 def _args(**overrides):
     values = dict(
         prompt="A lighthouse at sunrise",
-        model="fal-ai/veo3.1/lite",
+        model="google/veo-3.1-lite",
         ratio="16:9",
         duration=4,
         resolution="720p",
@@ -44,11 +44,11 @@ def _args(**overrides):
 
 
 class UberLLMVideoGenTests(unittest.TestCase):
-    def test_payload_uses_uberllm_video_fields(self):
+    def test_payload_uses_martllm_video_fields(self):
         self.assertEqual(
             uberllm_video_gen.build_payload(_args(max_cost=0.2)),
             {
-                "model": "fal-ai/veo3.1/lite",
+                "model": "google/veo-3.1-lite",
                 "prompt": "A lighthouse at sunrise",
                 "aspect_ratio": "16:9",
                 "duration_seconds": 4,
@@ -71,7 +71,7 @@ class UberLLMVideoGenTests(unittest.TestCase):
         self.assertEqual(urlopen.call_count, 1)
         request = urlopen.call_args.args[0]
         self.assertEqual(request.get_method(), "POST")
-        self.assertEqual(request.full_url, "https://api.uberllm.dev/v1/video/generations")
+        self.assertEqual(request.full_url, "https://api.martllm.com/v1/video/generations")
         self.assertTrue(request.get_header("Idempotency-key"))
         self.assertNotIn("secret", request.data.decode("utf-8"))
 
@@ -93,7 +93,7 @@ class UberLLMVideoGenTests(unittest.TestCase):
             {
                 "id": "job-123",
                 "status": "succeeded",
-                "results": [{"url": "https://api.uberllm.dev/v1/media/artifacts/job-123/0"}],
+                "results": [{"url": "https://api.martllm.com/v1/media/artifacts/job-123/0"}],
             },
         ]
         ticks = iter([0.0, 0.0, 1.0, 2.0])
@@ -118,16 +118,16 @@ class UberLLMVideoGenTests(unittest.TestCase):
             "status": "failed",
             "error": {"message": "prompt refused", "retryable": False},
         }
-        with self.assertRaisesRegex(uberllm_video_gen.UberLLMVideoError, "prompt refused"):
+        with self.assertRaisesRegex(uberllm_video_gen.MartLLMVideoError, "prompt refused"):
             uberllm_video_gen.poll_job("secret", "job-123", poll_interval=1, timeout=10)
 
     @mock.patch.object(uberllm_video_gen.urllib.request, "urlopen")
-    def test_download_sends_key_only_to_uberllm(self, urlopen):
+    def test_download_sends_key_only_to_martllm(self, urlopen):
         urlopen.return_value = FakeResponse(b"\x00\x00\x00\x18ftypmp42")
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / "out.mp4"
             uberllm_video_gen.download_video(
-                "https://api.uberllm.dev/v1/media/artifacts/job-123/0", target, "secret"
+                "https://api.martllm.com/v1/media/artifacts/job-123/0", target, "secret"
             )
             self.assertEqual(
                 urlopen.call_args.args[0].get_header("Authorization"), "Bearer secret"
@@ -140,7 +140,7 @@ class UberLLMVideoGenTests(unittest.TestCase):
     def test_quote_wins_over_yes_and_never_submits(self, quote_job, submit_job):
         quote_job.return_value = {"object": "quote", "valid": True, "cost_usd": 0.1}
         with mock.patch.dict(
-            uberllm_video_gen.os.environ, {"UBERLLM_API_KEY": "secret"}
+            uberllm_video_gen.os.environ, {"MARTLLM_API_KEY": "secret"}
         ):
             exit_code = uberllm_video_gen.main(
                 ["A lighthouse at sunrise", "--output", "out.mp4", "--quote", "--yes"]
@@ -149,6 +149,21 @@ class UberLLMVideoGenTests(unittest.TestCase):
         self.assertEqual(exit_code, 0)
         quote_job.assert_called_once()
         submit_job.assert_not_called()
+
+    def test_api_key_prefers_martllm_and_keeps_old_name(self):
+        with mock.patch.dict(
+            uberllm_video_gen.os.environ,
+            {"MARTLLM_API_KEY": "new", "UBERLLM_API_KEY": "old"},
+            clear=True,
+        ):
+            self.assertEqual(uberllm_video_gen._api_key(), "new")
+        with mock.patch.dict(
+            uberllm_video_gen.os.environ, {"UBERLLM_API_KEY": "old"}, clear=True
+        ):
+            self.assertEqual(uberllm_video_gen._api_key(), "old")
+        with mock.patch.dict(uberllm_video_gen.os.environ, {}, clear=True):
+            with self.assertRaisesRegex(uberllm_video_gen.MartLLMVideoError, "MARTLLM_API_KEY"):
+                uberllm_video_gen._api_key()
 
     def test_preview_does_not_read_credentials_or_use_network(self):
         with mock.patch.dict(uberllm_video_gen.os.environ, {}, clear=True), mock.patch.object(
