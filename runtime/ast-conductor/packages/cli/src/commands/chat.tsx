@@ -1,0 +1,302 @@
+import { homedir } from 'node:os'
+import { parseArgs } from 'node:util'
+import { render } from 'ink'
+import { createConductor, type Conductor, type ConductorRouter } from '@ast/conductor'
+import { RunStore } from '@ast/conductor/run/store'
+import { DshExecutor } from '@ast/executors/dsh'
+import { MockExecutor } from '@ast/executors/mock'
+import { AST_ERROR_CODES, type RuntimeManifest } from '@ast/contracts'
+import { loadAstModelConfig } from '@ast/runtime-dsh/provider-config'
+import { ApprovalBroker, ApprovalScriptedExecutor, type ScriptedApprovalTrigger } from '../approval/bridge.js'
+import { CliError, formatErrorLine, parsePositiveIntOption } from '../errors.js'
+import { DEFAULT_PROFILE_NAME } from '../paths.js'
+import { buildLiveChatClient, buildMockDecision, buildMockScripts } from './run.js'
+import { loadWorkspaceContext, resolveRunRoot } from '../workspace.js'
+import { SessionStore, resolveSessionsRoot, type ChatMode, type ChatSession } from '../sessions/store.js'
+import { App } from '../ui/App.js'
+
+export const CHAT_HELP = `Usage: ast chat [options]
+
+Interactive Claude Code-style chat wired to the Conductor API: streams role
+output, shows the routing hypothesis, indents tool/delegation/skill process
+lines, persists the session locally, and prompts for human approval when an
+irreversible action asks for it.
+
+Options:
+  --workspace <dir>           Project workspace (default: current directory)
+  --kit <id>                  Starter kit id override (default: project config kit)
+  --mock                      Offline mode: fixed valid route + MockExecutor (no network, no dsh)
+  --resume <session-id>       Resume a local session from <workspace>/.ast/chat-sessions/
+  --mock-approval <action>    Mock only: request approval for <action> before the primary role runs
+                              (comma-separated for multiple actions, e.g. deploy,payment)
+  --approval-timeout-ms <ms>  Human approval timeout; timeout cancels as denied (default 300000)
+  --timeout-ms <ms>           Per-run scheduler timeout
+  --manifest <path>           runtime-manifest path (default: generated/runtime-manifest.json)
+  --runs-dir <dir>            Run store root (default: <effective workspace>/.ast/runs)
+  --sessions-dir <dir>        Session store root (default: <effective workspace>/.ast/chat-sessions)
+  -h, --help                  Show this help
+
+Slash commands inside chat:
+  /route /team /skills /memory /receipt /help /quit
+
+Live mode (without --mock) requires model config in ~/.ast/config.json,
+<workspace>/.ast/config.json or AST_CONFIG (models.baseURL / apiKeyEnv /
+defaultModel), the apiKeyEnv environment variable, and a dsh profile. Live
+mode never runs unless you omit --mock explicitly. Ctrl-C cancels the active
+run (closing dsh subprocesses) and exits cleanly.
+
+Examples:
+  ast chat --workspace examples/project-overlay --mock
+  ast chat --workspace examples/project-overlay --mock --mock-approval deploy
+  ast chat --workspace examples/project-overlay --mock --resume chat-<id>`
+
+export interface ChatIo {
+  writeStdout(text: string): void
+  writeStderr(text: string): void
+}
+
+const defaultIo: ChatIo = {
+  writeStdout: (text) => process.stdout.write(text),
+  writeStderr: (text) => process.stderr.write(text),
+}
+
+export interface ChatDeps {
+  readonly cwd?: string
+  readonly home?: string
+  readonly env?: Readonly<Record<string, string | undefined>>
+}
+
+interface ChatFlags {
+  readonly workspace: string | undefined
+  readonly kit: string | undefined
+  readonly mock: boolean
+  readonly resume: string | undefined
+  readonly timeoutMs: number | undefined
+  readonly approvalTimeoutMs: number | undefined
+  readonly manifest: string | undefined
+  readonly runsDir: string | undefined
+  readonly sessionsDir: string | undefined
+  readonly mockApproval: readonly string[]
+  readonly help: boolean
+}
+
+export function parseChatArgs(argv: string[]): ChatFlags {
+  const parsed = parseArgs({
+    args: argv,
+    options: {
+      workspace: { type: 'string' },
+      kit: { type: 'string' },
+      mock: { type: 'boolean' },
+      resume: { type: 'string' },
+      'timeout-ms': { type: 'string' },
+      'approval-timeout-ms': { type: 'string' },
+      manifest: { type: 'string' },
+      'runs-dir': { type: 'string' },
+      'sessions-dir': { type: 'string' },
+      'mock-approval': { type: 'string' },
+      help: { type: 'boolean', short: 'h' },
+    },
+    strict: true,
+    allowPositionals: false,
+  })
+  const rawApproval = parsed.values['mock-approval']
+  const mockApproval =
+    rawApproval === undefined
+      ? []
+      : rawApproval
+          .split(',')
+          .map((part) => part.trim())
+          .filter((part) => part.length > 0)
+  return {
+    workspace: parsed.values.workspace,
+    kit: parsed.values.kit,
+    mock: parsed.values.mock === true,
+    resume: parsed.values.resume,
+    timeoutMs: parsePositiveIntOption('timeout-ms', parsed.values['timeout-ms']),
+    approvalTimeoutMs: parsePositiveIntOption('approval-timeout-ms', parsed.values['approval-timeout-ms']),
+    manifest: parsed.values.manifest,
+    runsDir: parsed.values['runs-dir'],
+    sessionsDir: parsed.values['sessions-dir'],
+    mockApproval,
+    help: parsed.values.help === true,
+  }
+}
+
+export interface ChatRuntime {
+  readonly session: ChatSession
+  readonly conductor: Conductor
+  readonly broker: ApprovalBroker
+  readonly sessionStore: SessionStore
+  readonly manifest: RuntimeManifest
+  readonly effectiveWorkspace: string
+  readonly kitId: string | undefined
+  readonly timeoutMs: number | undefined
+  readonly mode: ChatMode
+}
+
+export function buildChatRuntime(
+  flags: ChatFlags,
+  deps: ChatDeps,
+): ChatRuntime {
+  if (flags.mockApproval.length > 0 && !flags.mock) {
+    throw new CliError(AST_ERROR_CODES.AST_SCHEMA_INVALID, '--mock-approval 只能与 --mock 一起使用')
+  }
+  const cwd = deps.cwd ?? process.cwd()
+  const home = deps.home ?? homedir()
+  const env = deps.env ?? process.env
+  const context = loadWorkspaceContext({
+    cwd,
+    home,
+    ...(flags.workspace !== undefined ? { workspace: flags.workspace } : {}),
+    ...(flags.manifest !== undefined ? { manifest: flags.manifest } : {}),
+    ...(flags.kit !== undefined ? { kit: flags.kit } : {}),
+  })
+  const mode: ChatMode = flags.mock ? 'mock' : 'live'
+  const runRoot = resolveRunRoot(context, flags.runsDir)
+  const sessionsRoot = resolveSessionsRoot(context.effectiveWorkspace, flags.sessionsDir, cwd)
+  const sessionStore = new SessionStore(sessionsRoot)
+  const runStore = new RunStore(runRoot)
+
+  let resumedSession: ChatSession | undefined
+  if (flags.resume !== undefined) {
+    resumedSession = sessionStore.load(flags.resume).session
+  }
+
+  const broker = new ApprovalBroker({
+    manifest: context.manifest,
+    ...(flags.approvalTimeoutMs !== undefined ? { timeoutMs: flags.approvalTimeoutMs } : {}),
+    runStore,
+  })
+
+  let conductor: Conductor
+  if (flags.mock) {
+    const templateDecision = buildMockDecision(context.manifest, 'chat')
+    const router: ConductorRouter = {
+      route: (input) => Promise.resolve(buildMockDecision(context.manifest, input.goal)),
+    }
+    const inner = new MockExecutor({
+      id: 'mock',
+      scripts: buildMockScripts(context.manifest, templateDecision),
+      defaultScript: { text: '[mock] done' },
+    })
+    const executor =
+      flags.mockApproval.length > 0
+        ? new ApprovalScriptedExecutor(inner, {
+            broker,
+            triggers: flags.mockApproval.map(
+              (action): ScriptedApprovalTrigger => ({
+                role: templateDecision.primary,
+                action,
+                toolName: action,
+                reason: `mock 审批：${action}`,
+                irreversible: true,
+              }),
+            ),
+          })
+        : inner
+    conductor = createConductor({
+      manifest: context.manifest,
+      executor,
+      runStore,
+      workspace: context.effectiveWorkspace,
+      router,
+    })
+  } else {
+    const loadedConfig = loadAstModelConfig({
+      cwd: context.workspace,
+      home,
+      env,
+      requireCredentials: true,
+    })
+    const modelConfig = loadedConfig.config
+    const executor = new DshExecutor({
+      manifest: context.manifest,
+      profile: context.projectConfig?.execution.profile ?? DEFAULT_PROFILE_NAME,
+      modelConfig,
+      env,
+      approvalHandler: broker.approvalHandler,
+    })
+    conductor = createConductor({
+      manifest: context.manifest,
+      executor,
+      runStore,
+      workspace: context.effectiveWorkspace,
+      llm: buildLiveChatClient(modelConfig, env),
+      model: modelConfig.defaultModel,
+    })
+  }
+
+  const session = resumedSession ?? sessionStore.create({ mode })
+  if (resumedSession === undefined) sessionStore.save(session)
+
+  return {
+    session,
+    conductor,
+    broker,
+    sessionStore,
+    manifest: context.manifest,
+    effectiveWorkspace: context.effectiveWorkspace,
+    kitId: context.kitId,
+    timeoutMs: flags.timeoutMs,
+    mode,
+  }
+}
+
+export async function runChat(argv: string[], deps: ChatDeps = {}, io: ChatIo = defaultIo): Promise<number> {
+  let flags: ChatFlags
+  try {
+    flags = parseChatArgs(argv)
+  } catch (error) {
+    io.writeStderr(`${formatErrorLine(error)}\n运行 ast chat --help 查看用法\n`)
+    return 1
+  }
+  if (flags.help) {
+    io.writeStdout(`${CHAT_HELP}\n`)
+    return 0
+  }
+
+  let runtime: ChatRuntime
+  try {
+    runtime = buildChatRuntime(flags, deps)
+  } catch (error) {
+    const line = formatErrorLine(error)
+    io.writeStderr(`${line}\n`)
+    if (!flags.mock) {
+      io.writeStderr('live 模式需要模型配置；离线演练可加 --mock（不访问网络）。\n')
+    }
+    return 1
+  }
+
+  const shutdown = new AbortController()
+  const onSignal = (): void => {
+    shutdown.abort(new Error('SIGINT'))
+  }
+  process.once('SIGINT', onSignal)
+  process.once('SIGTERM', onSignal)
+
+  const app = render(
+    <App
+      session={runtime.session}
+      resumed={flags.resume !== undefined}
+      mode={runtime.mode}
+      workspace={runtime.effectiveWorkspace}
+      {...(runtime.kitId !== undefined ? { kitId: runtime.kitId } : {})}
+      {...(runtime.timeoutMs !== undefined ? { timeoutMs: runtime.timeoutMs } : {})}
+      conductor={runtime.conductor}
+      broker={runtime.broker}
+      sessionStore={runtime.sessionStore}
+      manifest={runtime.manifest}
+      shutdownSignal={shutdown.signal}
+    />,
+    { exitOnCtrlC: false },
+  )
+
+  try {
+    await app.waitUntilExit()
+  } finally {
+    shutdown.abort()
+    process.removeListener('SIGINT', onSignal)
+    process.removeListener('SIGTERM', onSignal)
+  }
+  return 0
+}

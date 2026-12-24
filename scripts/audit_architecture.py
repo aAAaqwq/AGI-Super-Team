@@ -62,6 +62,8 @@ CRITICAL_PATH_CONTRACTS: dict[str, dict[str, Any]] = {
     "docs/data/verification-receipt.json": {"role": "evidence", "module": "verification-evidence", "authority": False},
     "plugins/agi-super-team-codex": {"role": "distribution-adapter", "module": "distribution-adapters", "authority": False, "evidenceStatus": "manifest", "recommendation": "recommended"},
     "gemini-extension.json": {"role": "distribution-adapter", "module": "distribution-adapters", "authority": False, "evidenceStatus": "pending", "recommendation": "available"},
+    "runtime": {"role": "implementation", "module": "ast-conductor-runtime", "authority": False},
+    "runtime/ast-conductor": {"role": "implementation", "module": "ast-conductor-runtime", "authority": False},
 }
 SCORED_WEIGHTS = {
     "ownershipCoverage": 20,
@@ -383,7 +385,10 @@ def installed_workspace_issues(root: Path) -> list[str]:
                     continue
                 files.extend(
                     path for path in sorted(skill_root.rglob("*"))
-                    if path.is_file() and not path.is_symlink()
+                    if path.is_file()
+                    and not path.is_symlink()
+                    and "__pycache__" not in path.parts
+                    and path.suffix.lower() not in {".pyc", ".pyo"}
                 )
     forbidden_patterns = (
         re.compile(r"sessions_(?:send|spawn)"),

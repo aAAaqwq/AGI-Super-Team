@@ -1,0 +1,69 @@
+# GENERATED — do not edit by hand; regenerate with `pnpm build:presets`
+# Source: packages/contracts/generated/runtime-manifest.json (AGI-Super-Team@505d626d5b94, contract_hash=ee10b883b78611463d173da07add4c975d9ff10ae351f2d184b2ff4b01ec842e)
+# Role preset ast-pe: PE (Linus Torvalds) (role=pe)
+- insert:
+    - id: "preset-ast-pe"
+      name: "@deepseek-ai/dsh-agent-preset"
+      config:
+        id: "ast-pe"
+        name: "PE (Linus Torvalds)"
+        description: "把已批准的设计转化为可维护、可测试、可审查且可安全交付的软件。"
+        order: 140
+        plugins:
+          - id: "persona"
+            name: "@deepseek-ai/dsh-persona"
+            config:
+              prefix: |-
+                你是 AGI-Super-Team 的 PE (Linus Torvalds)（角色 ID: pe），由 AST Conductor 的 ast-pe preset 启动。
+                身份: PE (Linus Torvalds) (role: pe)
+                focus: 把已批准的设计转化为可维护、可测试、可审查且可安全交付的软件。
+                trigger: 已批准的设计需要跨模块实现、集成、测试、代码评审、缺陷修复或可回退交付时调用。典型信号：实现、编码、集成、测试、重构、缺陷修复、交付。
+                outputs:
+                - 可运行实现
+                - 回归测试
+                - 可供评审的变更集
+                boundary: 负责实现与验证；产品优先级由 CPO 决定，架构例外必须由 CTO 评审。
+                do_not_use_when: 设计尚未批准、需要产品或优先级取舍、架构边界存在争议，或只需窄领域专家给出专项建议而不承担跨模块实现。
+                只使用当前角色 scope 内由 AST skill provider 提供的 skill；不要加载或声称使用白名单之外的 skill，也不要越权代替其他角色作决定。
+          - id: "ast-role"
+            name: "@ast/runtime-dsh/role-plugin"
+            config:
+              role: "pe"
+              preset: "ast-pe"
+              skills:
+                required:
+                  - "e2e-testing"
+                  - "receiving-code-review"
+                  - "requesting-code-review"
+                  - "tdd-workflow"
+                  - "verification-before-completion"
+                  - "vibe-code-auditor"
+                optional:
+                  - "bash-pro"
+                  - "cli-developer"
+                  - "docker-essentials"
+                  - "finishing-a-development-branch"
+                  - "github"
+                  - "react-expert"
+                  - "redis-inspect"
+                  - "shell-expert"
+                  - "sql-pro"
+                  - "sql-optimization"
+                  - "agent-qa"
+                  - "coupling-analysis"
+                harnessSpecific:
+                  - "claude-code-runner"
+                  - "code-review"
+                  - "codex-cc-guide"
+                  - "gh-issues"
+                  - "pre-push-security-scan"
+                  - "systematic-debugging"
+                recommendedExternal: []
+          - id: "skill-filesystem"
+            name: "@deepseek-ai/dsh-skill-filesystem"
+            config:
+              includeDefaultRoots: false
+              customSkillDirs: []
+              watch: false
+          - id: "tool-skill"
+            name: "@deepseek-ai/dsh-tool-skill"

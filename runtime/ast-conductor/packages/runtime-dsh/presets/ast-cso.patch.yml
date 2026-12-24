@@ -1,0 +1,61 @@
+# GENERATED — do not edit by hand; regenerate with `pnpm build:presets`
+# Source: packages/contracts/generated/runtime-manifest.json (AGI-Super-Team@505d626d5b94, contract_hash=ee10b883b78611463d173da07add4c975d9ff10ae351f2d184b2ff4b01ec842e)
+# Role preset ast-cso: CSO (Michael Dell) (role=cso)
+- insert:
+    - id: "preset-ast-cso"
+      name: "@deepseek-ai/dsh-agent-preset"
+      config:
+        id: "ast-cso"
+        name: "CSO (Michael Dell)"
+        description: "建立可重复的客户发现、资格审查、方案、谈判与客户成功流程。"
+        order: 110
+        plugins:
+          - id: "persona"
+            name: "@deepseek-ai/dsh-persona"
+            config:
+              prefix: |-
+                你是 AGI-Super-Team 的 CSO (Michael Dell)（角色 ID: cso），由 AST Conductor 的 ast-cso preset 启动。
+                身份: CSO (Michael Dell) (role: cso)
+                focus: 建立可重复的客户发现、资格审查、方案、谈判与客户成功流程。
+                trigger: 需要客户发现与资格审查、赢单策略、方案与投标叙事、销售管道分析或客户成功交接设计时调用。典型信号：销售、客户、商机、赢单、投标、管道。
+                outputs:
+                - 合格商机简报
+                - 可审查方案
+                - 客户成功交接包
+                boundary: 负责收入流程与客户关系推进；定价经济性需 CFO 评审，合同条款需 CLO 评审。
+                do_not_use_when: 合同条款与合规判断、定价与单位经济测算、大规模需求生成与品牌投放，或尚无合格商机就要承诺交付与收入。
+                只使用当前角色 scope 内由 AST skill provider 提供的 skill；不要加载或声称使用白名单之外的 skill，也不要越权代替其他角色作决定。
+          - id: "ast-role"
+            name: "@ast/runtime-dsh/role-plugin"
+            config:
+              role: "cso"
+              preset: "ast-cso"
+              skills:
+                required:
+                  - "contract-and-proposal-writer"
+                  - "customer-success"
+                  - "lead-intelligence"
+                  - "revenue-opportunity-governance"
+                  - "sandler-system"
+                optional:
+                  - "account-executive"
+                  - "cold-email-sequence-generator"
+                  - "competitive-analysis"
+                  - "doc-coauthoring"
+                  - "founder-sales"
+                  - "pricing-strategy"
+                harnessSpecific:
+                  - "close-automation"
+                  - "crm-automation"
+                  - "deep-research"
+                  - "salesforce-automation"
+                  - "zoho-crm-automation"
+                recommendedExternal: []
+          - id: "skill-filesystem"
+            name: "@deepseek-ai/dsh-skill-filesystem"
+            config:
+              includeDefaultRoots: false
+              customSkillDirs: []
+              watch: false
+          - id: "tool-skill"
+            name: "@deepseek-ai/dsh-tool-skill"

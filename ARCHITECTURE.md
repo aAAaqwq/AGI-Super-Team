@@ -1,10 +1,13 @@
 # 🗺️ Repository architecture
 
-AGI Super Team is a versioned content repository with safe packaging and discovery tooling. It is not an agent runtime.
+AGI Super Team is organized as two planes:
+
+- **Asset plane (content authority).** Versioned instructions, team composition, safe packaging, discovery indexes, and verification evidence. `skills/`, `agents/`, `config/`, and `catalog/` keep the roles and sources of truth below; the asset plane is not an agent runtime.
+- **Runtime plane (implementation, preview).** `runtime/ast-conductor/` is an independent package, workspace root, and CI job with its own `ast` binary. It implements orchestration by **read-only consuming** the canonical `config/*.json` and `skills/*/SKILL.md`. It never contributes canonical `SKILL.md` entrypoints, is never a content authority, and does not change canonical skill counts, catalog discovery, or asset-plane validation. Its preview entry is documented in the root READMEs; no runtime command is available yet.
 
 Start with the shared [repository context](./CONTEXT.md). The machine-readable ownership contract is [`config/repository-architecture.json`](./config/repository-architecture.json), and consequential choices are recorded in [`docs/adr/`](./docs/adr/).
 
-## The five layers
+## The layers
 
 | Layer | Authored source | Consumer | Contract |
 |---|---|---|---|
@@ -13,6 +16,7 @@ Start with the shared [repository context](./CONTEXT.md). The machine-readable o
 | Distribution | `bin/adapters/`, `config/harness-adapters/`, curated plugin manifests | External harnesses | Presence is not compatibility evidence |
 | Verification evidence | `scripts/`, `tests/`, CI | Maintainers and release gates | Structural checks do not imply runtime outcomes |
 | Discovery and navigation | `catalog/`, `docs/`, README indexes | Humans, search, coding agents | Generated files never become source authority |
+| Runtime implementation (separate plane) | `runtime/ast-conductor/` package source | `ast` CLI, project `.ast/` overlays, runtime CI | Read-only consumer of canonical contracts; not content authority; no `SKILL.md` contribution |
 
 ```mermaid
 flowchart LR
@@ -44,6 +48,12 @@ flowchart LR
   Adapters --> AdapterReceipt["Connection + pending runtime receipt"]
   Workspace --> Harness
 
+  subgraph Runtime["Runtime plane: independent package + CI"]
+    RuntimePkg["runtime/ast-conductor/<br/>implementation (preview)"]
+  end
+  Skills -. "read-only canonical input" .-> RuntimePkg
+  Manifest -. "read-only canonical input" .-> RuntimePkg
+
   Skills --> QualityAudit["Skill quality audit"]
   QualityBaseline["config/skill-quality-baseline.json"] --> QualityAudit
   QualityAudit --> QualityReport["catalog/skill-quality.json"]
@@ -58,8 +68,18 @@ flowchart LR
 - Canonical physical skill inventory: tracked `skills/*/SKILL.md` files interpreted by [`scripts/repository_model.py`](./scripts/repository_model.py)
 - Removed machine-local link tombstones: [`config/external-skill-sources.json`](./config/external-skill-sources.json); nullable source fields are not provenance
 - Generated catalog: [`catalog/`](./catalog/) is an output, never a source
+- Runtime implementation: [`runtime/ast-conductor/`](./runtime/ast-conductor/) reads the authorities above read-only; it is never a source for skills, roster, taxonomy, catalog content, or install behavior
 
 README counts, badges, plugin manifests, and generated JSON must not override these authorities.
+
+## Asset plane and runtime plane boundaries
+
+- **Authority stays in the asset plane.** `skills/`, `agents/`, `config/`, and the generated `catalog/` keep their existing ownership; runtime code cannot rewrite or shadow them.
+- **Runtime is a separate implementation.** `runtime/ast-conductor/` has its own package, workspace, tests, and CI job. It may add orchestration, executors, memory, and CLI code; it must not add canonical `skills/`, `agents/`, or `config/team-manifest.json` files.
+- **No canonical `SKILL.md` in the runtime tree.** Example fixtures under `runtime/ast-conductor/examples/**/.ast/skills/` may contain local `SKILL.md` files, but they are never discovered by canonical skill scanning or counted in the physical skill inventory.
+- **Dependency direction is one-way.** The runtime plane reads canonical asset contracts through a pinned, hashed snapshot; asset-plane execution surfaces (`install.sh`, `config/team-manifest.json`, `config/agent-hierarchy.json`, and canonical skill/catalog scripts) must not depend on `runtime/`.
+- **Project customization lives in `<project>/.ast/`.** Local roles, skills, and overlays are declared per project; they do not create a second canonical roster in the runtime package.
+- **Registration is explicit.** The architecture contract registers `runtime` and `runtime/ast-conductor` with the `implementation` role and no authority. They are never classified as generated output, public navigation, or an authored authority.
 
 ## Module classification
 
@@ -73,8 +93,9 @@ README counts, badges, plugin manifests, and generated JSON must not override th
 | Verification evidence | `npm test`, `npm run validate:strict` | `scripts/`, `tests/`, CI | Foundational; prevents drift across public surfaces |
 | Public navigation | README routes and maintained Pages | README files, `docs/`, `cookbook/`, `assets/` | Boundary; keeps copied claims out of source authority |
 | Governance memory | context, architecture, ADRs | `CONTEXT.md`, this file, `docs/adr/` | Foundational; preserves language and decisions |
+| AST Conductor runtime | independent package interface at `runtime/ast-conductor/` with its own CI (bin `ast` planned) | `runtime/ast-conductor/` | Boundary; adds a runtime implementation outside content authority and canonical counts |
 
-The registry also records each primary path role: `authored-authority`, `authored-source`, `generated-output`, `distribution-adapter`, `implementation`, `evidence`, `public-navigation`, or `governance`.
+The registry also records each primary path role: `authored-authority`, `authored-source`, `generated-output`, `distribution-adapter`, `implementation`, `evidence`, `public-navigation`, or `governance`. The runtime tree is recorded as `implementation` with `authority: false`.
 
 ## Important seams and Adapters
 
@@ -86,6 +107,7 @@ The registry also records each primary path role: `authored-authority`, `authore
 - The four primary external Adapters consume canonical Agents and assigned physical Skills without modifying either source tree. They emit native artifacts, a connection spec, and a pending receipt contract.
 - `--connect` only performs harness-specific structural wiring. OpenClaw uses previewed `agents.list` upsert with unmanaged-Agent preservation and no bindings; Claude/Codex use filesystem discovery; Hermes remains blueprint-only.
 - `plugins/agi-super-team-codex/` is an independently curated Codex Adapter; it remains manifest-only until a matching client receipt exists.
+- `canonical config + skills → pinned read-only snapshot → runtime/ast-conductor/` is the runtime-contract Seam. Asset-plane validators, catalog builders, and the installer stay on the asset side of this Seam and never consume runtime output.
 - `CHARTER.md` and `COLLABORATION.md` are required shared generic-workspace inputs. Installed role packs use relative links to them.
 
 ## Public entry points
@@ -99,6 +121,7 @@ README.md
 │   └── catalog/README.md            complete generated inventory
 ├── agents/README.md                 generic role packs
 ├── cookbook/README.md               long-form references
+├── runtime/ast-conductor/README.md  runtime layer (independent package, preview)
 └── docs/guides/index.html           maintained editorial guides
 ```
 
@@ -115,6 +138,7 @@ Legacy root documents may remain as stable routing paths. They must not duplicat
 | One distribution Adapter | Only that harness surface is lost | Adapter boundary is local |
 | `CHARTER.md` or `COLLABORATION.md` | Installer preflight must fail with zero writes | Required shared installation Seam |
 | A runtime receipt | Source content stays valid but `Verified` disappears | Evidence is not source truth |
+| `runtime/ast-conductor/` | Asset validation, skill count, catalog, and installation remain unchanged; only the `ast` runtime and its CI disappear | Separate implementation plane; removing it must not alter content authority |
 
 ## Change map
 
@@ -126,10 +150,11 @@ Legacy root documents may remain as stable routing paths. They must not duplicat
 | Curated Codex package | `plugins/agi-super-team-codex/` and its index | Repository tests plus client receipt when available |
 | Site data or SEO | `docs/`, data builder, site contracts | `npm run test:repository` |
 | Repository boundary or path role | architecture registry, context, relevant ADR | `npm run check:architecture` |
+| Runtime layer boundary or entry | `runtime/ast-conductor/` (its own package and CI), architecture registry, root README runtime entry | `npm run check:architecture`, `npm run validate:strict` |
 
 ## Contract score boundary
 
-`npm run check:architecture` measures automated architecture-classification contracts: path ownership, authority separation, generated lineage, Adapter status, navigation, decision memory, and taxonomy debt ceilings. `npm run check:taxonomy-evaluation` separately measures agreement with the fixed reviewed Gold Set. Neither score proves Skill quality, safety, clean harness installs, fixture outcomes, or external beta evidence.
+`npm run check:architecture` measures automated architecture-classification contracts: path ownership, authority separation, generated lineage, Adapter status, navigation, decision memory, and taxonomy debt ceilings. `npm run check:taxonomy-evaluation` separately measures agreement with the fixed reviewed Gold Set. Neither score proves Skill quality, safety, clean harness installs, fixture outcomes, or external beta evidence. The runtime layer is covered by its own package tests and CI job; the asset-plane score only verifies that runtime paths are registered and isolated from content authority.
 
 ## Current deepening candidates
 

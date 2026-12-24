@@ -1,0 +1,98 @@
+name: AST Conductor Runtime CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ast-runtime-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  runtime:
+    name: AST Conductor runtime (Node 26.15.1, pnpm 11.7.0)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: runtime/ast-conductor
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+          run_install: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "26.15.1"
+          cache: pnpm
+          cache-dependency-path: runtime/ast-conductor/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Validate contracts
+        run: pnpm validate:contracts
+
+      - name: Check generated presets
+        run: pnpm build:presets --check
+
+      # Offline only: no relay keys or live model calls. Real-dsh integration
+      # cases skip when DSH_BIN is unset; mock/contract/CLI/memory tests run.
+      - name: Run tests
+        run: pnpm test
+        env:
+          DSH_BIN: ""
+
+      - name: Run offline mock demo
+        run: pnpm demo:ast-run
+
+  # Guard that the runtime/ subtree does not change canonical skill counts
+  # (880 skills / 14 agents) or asset-plane / runtime boundaries.
+  agi-guard:
+    name: AGI repository guard (runtime boundary)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      AGI_SUPER_TEAM_PYTHON: python3.12
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Install validation dependencies
+        run: python3.12 -m pip install --requirement requirements-dev.txt
+
+      - name: Verify pinned interpreter has validation deps
+        run: python3.12 -c "import tomllib, yaml, jsonschema"
+
+      - name: Validate repository contracts
+        run: npm run validate:strict
+
+      - name: Check architecture contracts
+        run: npm run check:architecture

@@ -16,7 +16,7 @@
 
 AGI Super Team 是一套版本化、有组织的 **Agents + Skills 团队系统**，不是 Codex 专属插件。同一套组织契约——**14 个顶层角色、92 个可选直属专家、8 支成果型 Team、可复用 Skills 与明确人工批准**——通过 22 个明确的适配器安装进 **22 个本地 AI 编程客户端**（Claude Code、Codex、OpenClaw、Hermes、DeepSeek Harness 以及另外 17 个）。每个适配器只负责把契约映射到目标客户端真实支持的能力。
 
-本仓库负责版本化的指令、选择规则与安全安装；模型、工具、凭据与执行由你的 AI 客户端负责。
+本仓库负责版本化的指令、选择规则与安全安装；模型、工具、凭据与执行由你的 AI 客户端负责。位于 [`runtime/ast-conductor/`](./runtime/ast-conductor/) 的独立运行时层处于开发预览阶段，将以只读方式消费这份 canonical 契约，不是第二份内容权威源。
 
 [**浏览官网 →**](https://aaaaqwq.github.io/AGI-Super-Team/)
 
@@ -262,7 +262,7 @@ npm run check:architecture
 
 ```mermaid
 flowchart LR
-  subgraph R["AGI Super Team 仓库：版本化内容，不是运行时"]
+  subgraph R["AGI Super Team 仓库：资产层（内容权威）"]
     S["skills/<br/>可复用方法"]
     A["agents/<br/>14 个顶层角色 + 92 个可选专家"]
     M["team-manifest.json<br/>8 个团队包 + Skills 映射"]
@@ -286,9 +286,21 @@ flowchart LR
   M --> V
   I --> V
   V --> E["仓库凭据<br/>结构 + 安装安全"]
+
+  subgraph RT["运行时层：runtime/ast-conductor/（预览）"]
+    AST["AST Conductor<br/>独立包 + 独立 CI"]
+  end
+  S -. "只读消费 canonical 输入" .-> AST
+  M -. "只读消费 canonical 输入" .-> AST
 ```
 
 事实来源：[`config/team-manifest.json`](./config/team-manifest.json) 负责 Agents、团队包与 Skill 分配；[`config/repository-architecture.json`](./config/repository-architecture.json) 负责 Modules、路径责任、生成 lineage 与 Adapter 状态；[`scripts/repository_model.py`](./scripts/repository_model.py) 是验证与生成共用的库存模型。[`agents/`](./agents/) 与 [`skills/`](./skills/) 是人工编写的输入；[`catalog/`](./catalog/) 是自动生成输出，永远不是库存事实源；[`config/external-skill-sources.json`](./config/external-skill-sources.json) 记录已删除机器本地链接的 tombstones，也包括尚未解析的来源字段。README 文案和自动生成目录都不是库存事实源。
+
+运行时层在架构契约中登记为 `implementation`（不是生成物、导航或权威源）。它以只读方式消费上述事实源，绝不计入 canonical `SKILL.md` 入口。
+
+## 🧱 运行时层（开发中，预览）
+
+[`runtime/ast-conductor/`](./runtime/ast-conductor/) 是 AST Conductor 编排运行时的独立包（独立 workspace 与 CI job）。它被设计为只读消费 canonical 的 `config/` 与 `skills/` 契约，后续版本计划提供 `ast chat` 与 `ast run`。当前仓库尚不提供可用的 `ast` 命令，它也不影响 canonical Skill 库存。参见[运行时包 README](./runtime/ast-conductor/README.md)。
 
 ## 🧠 团队拓扑
 
@@ -312,7 +324,7 @@ flowchart LR
 
 ## 🛡️ 边界与人工批准
 
-AGI Super Team 不是模型、自治编排器或 Agent 运行时。安装文件不会让某个工具自动加载或执行它们。
+AGI Super Team 的资产层不是模型、自治编排器或 Agent 运行时；`runtime/ast-conductor/` 下的可选运行时层是独立的开发预览包，不改变资产层边界。安装文件不会让某个工具自动加载或执行它们。
 
 - 预览默认不写文件；`--install` 是明确的写入边界。对相同选择重复执行按幂等设计，不同的受管理目标先备份再替换，拒绝符号链接等不安全目标；`--no-agents` 或 `--no-skills` 可缩小载荷。本地备份只用于辅助恢复，不是完整快照或卸载系统。
 - 执行前检查第三方命令和依赖。

@@ -1,0 +1,63 @@
+# GENERATED — do not edit by hand; regenerate with `pnpm build:presets`
+# Source: packages/contracts/generated/runtime-manifest.json (AGI-Super-Team@505d626d5b94, contract_hash=ee10b883b78611463d173da07add4c975d9ff10ae351f2d184b2ff4b01ec842e)
+# Role preset ast-cmo: CMO (David Ogilvy) (role=cmo)
+- insert:
+    - id: "preset-ast-cmo"
+      name: "@deepseek-ai/dsh-agent-preset"
+      config:
+        id: "ast-cmo"
+        name: "CMO (David Ogilvy)"
+        description: "基于受众证据建立定位、品牌与可测量的合规获客系统。"
+        order: 60
+        plugins:
+          - id: "persona"
+            name: "@deepseek-ai/dsh-persona"
+            config:
+              prefix: |-
+                你是 AGI-Super-Team 的 CMO (David Ogilvy)（角色 ID: cmo），由 AST Conductor 的 ast-cmo preset 启动。
+                身份: CMO (David Ogilvy) (role: cmo)
+                focus: 基于受众证据建立定位、品牌与可测量的合规获客系统。
+                trigger: 需要市场定位与品牌策略、渠道增长实验、付费投放或 SEO 方案、获客测量与归因设计时调用。典型信号：品牌、获客、投放、广告、SEO、定位、归因。
+                outputs:
+                - 定位简报
+                - 渠道实验方案
+                - 获客测量计划
+                boundary: 负责需求创造与测量；内容生产由 CCO 负责，产品承诺必须经 CPO 验证。
+                do_not_use_when: 内容选题、制作与渠道适配执行、产品功能与承诺取舍、定价与预算决策，或缺少受众与转化证据的品牌空转。
+                只使用当前角色 scope 内由 AST skill provider 提供的 skill；不要加载或声称使用白名单之外的 skill，也不要越权代替其他角色作决定。
+          - id: "ast-role"
+            name: "@ast/runtime-dsh/role-plugin"
+            config:
+              role: "cmo"
+              preset: "ast-cmo"
+              skills:
+                required:
+                  - "analytics-tracking"
+                  - "brand-identity"
+                  - "competitive-analysis"
+                  - "positioning-growth-experiment-system"
+                  - "seo-audit"
+                  - "traffic-acquisition"
+                optional:
+                  - "campaign-analytics"
+                  - "copywriting"
+                  - "data-storytelling"
+                  - "doc-coauthoring"
+                  - "marketing-psychology"
+                  - "programmatic-seo"
+                  - "seo-geo"
+                harnessSpecific:
+                  - "deep-research"
+                  - "google-analytics"
+                  - "google-analytics-automation"
+                  - "mailchimp-automation"
+                  - "social-media-management"
+                recommendedExternal: []
+          - id: "skill-filesystem"
+            name: "@deepseek-ai/dsh-skill-filesystem"
+            config:
+              includeDefaultRoots: false
+              customSkillDirs: []
+              watch: false
+          - id: "tool-skill"
+            name: "@deepseek-ai/dsh-tool-skill"

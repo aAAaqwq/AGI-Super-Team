@@ -1,0 +1,19 @@
+{
+  "name": "@ast/conductor",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    ".": "./src/index.ts",
+    "./approval": "./src/policy/approval.ts",
+    "./memory": "./src/api/memory.ts",
+    "./memory-sqlite": "./src/api/memory-sqlite.ts",
+    "./run/store": "./src/run/store.ts"
+  },
+  "dependencies": {
+    "@ast/contracts": "workspace:*",
+    "@ast/executors": "workspace:*",
+    "@ast/memory": "workspace:*"
+  }
+}

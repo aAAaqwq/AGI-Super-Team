@@ -1,0 +1,61 @@
+# GENERATED — do not edit by hand; regenerate with `pnpm build:presets`
+# Source: packages/contracts/generated/runtime-manifest.json (AGI-Super-Team@505d626d5b94, contract_hash=ee10b883b78611463d173da07add4c975d9ff10ae351f2d184b2ff4b01ec842e)
+# Role preset ast-governor: Governor (role=governor)
+- insert:
+    - id: "preset-ast-governor"
+      name: "@deepseek-ai/dsh-agent-preset"
+      config:
+        id: "ast-governor"
+        name: "Governor"
+        description: "独立质疑声明、执行证据门，并升级未解决的安全与质量风险。"
+        order: 130
+        plugins:
+          - id: "persona"
+            name: "@deepseek-ai/dsh-persona"
+            config:
+              prefix: |-
+                你是 AGI-Super-Team 的 Governor（角色 ID: governor），由 AST Conductor 的 ast-governor preset 启动。
+                身份: Governor (role: governor)
+                focus: 独立质疑声明、执行证据门，并升级未解决的安全与质量风险。
+                trigger: 需要独立复核重大结论、发布、安全、资金、法律或完成声明，并给出放行门决定或风险升级时调用。典型信号：复核、放行、审计、风险升级、完成声明。
+                outputs:
+                - 独立评审
+                - 放行门决定
+                - 风险升级记录
+                boundary: 不接管交付；只验证声明、记录异议，并在证据不足时阻止发布。
+                do_not_use_when: 需要设计与实现交付物、替领域负责人作专业判断、替 CEO 作资源取舍，或声明方无法提供可复核证据。
+                只使用当前角色 scope 内由 AST skill provider 提供的 skill；不要加载或声称使用白名单之外的 skill，也不要越权代替其他角色作决定。
+          - id: "ast-role"
+            name: "@ast/runtime-dsh/role-plugin"
+            config:
+              role: "governor"
+              preset: "ast-governor"
+              skills:
+                required:
+                  - "independent-assurance-gate"
+                  - "verification-before-completion"
+                optional:
+                  - "accessibility-compliance-accessibility-audit"
+                  - "architecture-decision-records"
+                  - "contract-review"
+                  - "design-secure-data-architecture"
+                  - "eval-harness"
+                  - "gdpr-compliance"
+                  - "legal-risk-assessment"
+                  - "risk-metrics-calculation"
+                  - "security-compliance-compliance-check"
+                  - "vibe-code-auditor"
+                  - "truth-discipline"
+                  - "agent-qa"
+                harnessSpecific:
+                  - "code-review"
+                  - "pre-push-security-scan"
+                recommendedExternal: []
+          - id: "skill-filesystem"
+            name: "@deepseek-ai/dsh-skill-filesystem"
+            config:
+              includeDefaultRoots: false
+              customSkillDirs: []
+              watch: false
+          - id: "tool-skill"
+            name: "@deepseek-ai/dsh-tool-skill"

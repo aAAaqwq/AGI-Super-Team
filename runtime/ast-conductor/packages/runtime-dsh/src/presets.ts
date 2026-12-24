@@ -1,0 +1,406 @@
+/**
+ * Role agent preset generator for @ast/runtime-dsh.
+ *
+ * One `ast-<role>` dsh agent-preset declaration per canonical AGI role, derived
+ * only from the generated runtime-manifest. Generated files live under
+ * packages/runtime-dsh/presets/ and are applied by the bundle's
+ * `dsh.bundle.patch` list (see package.json). Regeneration is deterministic and
+ * idempotent; nothing here writes SKILL.md or the AGI source tree.
+ */
+
+import { existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs'
+import { basename, dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { validateRuntimeManifest, type Role, type RuntimeManifest } from '@ast/contracts'
+import {
+  AST_PRESET_PREFIX,
+  SUBAGENT_PROVIDER,
+  SUBAGENT_TOOL_NAME,
+  SUBAGENT_TOOL_PACKAGE,
+  buildRoleDelegationPolicy,
+  type RoleDelegationPolicy,
+} from './subagent-bridge.js'
+
+const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const RUNTIME_ROOT = resolve(PACKAGE_ROOT, '..', '..')
+
+export const PRESET_GENERATED_HEADER = 'GENERATED — do not edit by hand; regenerate with `pnpm build:presets`'
+export const PRESET_PREFIX = AST_PRESET_PREFIX
+export const ROLE_PLUGIN_PACKAGE = '@ast/runtime-dsh/role-plugin'
+export const AGENT_PRESET_PACKAGE = '@deepseek-ai/dsh-agent-preset'
+export const TOOL_SUBAGENT_PACKAGE = SUBAGENT_TOOL_PACKAGE
+export const DEFAULT_MANIFEST_PATH = join(
+  RUNTIME_ROOT,
+  'packages',
+  'contracts',
+  'generated',
+  'runtime-manifest.json',
+)
+export const DEFAULT_PRESETS_DIR = join(PACKAGE_ROOT, 'presets')
+export const PRESET_FILE_PATTERN = /^ast-[a-z0-9-]+\.patch\.yml$/
+
+const ROLE_ID_RE = /^[a-z0-9][a-z0-9-]*$/
+
+export interface RolePresetSkills {
+  readonly required: readonly string[]
+  readonly optional: readonly string[]
+  readonly harnessSpecific: readonly string[]
+  readonly recommendedExternal: readonly string[]
+}
+
+export interface RolePreset {
+  readonly roleId: string
+  readonly presetId: string
+  readonly order: number
+  readonly name: string
+  readonly description: string
+  readonly persona: string
+  readonly skills: RolePresetSkills
+  readonly delegation: RoleDelegationPolicy
+  /** Path relative to packages/runtime-dsh, e.g. presets/ast-ceo.patch.yml */
+  readonly relativePath: string
+  readonly content: string
+}
+
+export interface WritePresetsOptions {
+  readonly manifestPath?: string
+  readonly outDir?: string
+  readonly manifest?: RuntimeManifest
+}
+
+export interface WritePresetsResult {
+  readonly manifestPath: string | null
+  readonly outDir: string
+  readonly contractHash: string
+  readonly presets: readonly RolePreset[]
+  readonly written: readonly string[]
+  readonly unchanged: readonly string[]
+  readonly removed: readonly string[]
+}
+
+type YamlValue = string | number | boolean | null | readonly YamlValue[] | { readonly [key: string]: YamlValue }
+
+function isRecord(value: unknown): value is Record<string, YamlValue> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function isYamlArray(value: YamlValue): value is readonly YamlValue[] {
+  return Array.isArray(value)
+}
+
+const YAML_KEY_RE = /^[A-Za-z_][A-Za-z0-9_.-]*$/
+
+function emitScalar(value: string | number | boolean | null): string {
+  if (value === null) return 'null'
+  if (typeof value === 'string') return JSON.stringify(value)
+  return String(value)
+}
+
+function emitBlockLines(text: string, indent: number): string[] {
+  const pad = ' '.repeat(indent)
+  const lines = text.split('\n')
+  if (lines.length > 0 && lines[lines.length - 1] === '') lines.pop()
+  return lines.map((line) => (line.length === 0 ? '' : `${pad}${line}`))
+}
+
+function emitObject(object: Record<string, YamlValue>, indent: number): string[] {
+  const pad = ' '.repeat(indent)
+  const lines: string[] = []
+  for (const [key, value] of Object.entries(object)) {
+    if (value === undefined) continue
+    const keyText = YAML_KEY_RE.test(key) ? key : JSON.stringify(key)
+    if (typeof value === 'string' && value.includes('\n')) {
+      lines.push(`${pad}${keyText}: |-`)
+      lines.push(...emitBlockLines(value, indent + 2))
+    } else if (isYamlArray(value)) {
+      if (value.length === 0) {
+        lines.push(`${pad}${keyText}: []`)
+      } else {
+        lines.push(`${pad}${keyText}:`)
+        lines.push(...emitArray(value, indent + 2))
+      }
+    } else if (isRecord(value)) {
+      if (Object.keys(value).length === 0) {
+        lines.push(`${pad}${keyText}: {}`)
+      } else {
+        lines.push(`${pad}${keyText}:`)
+        lines.push(...emitObject(value, indent + 2))
+      }
+    } else {
+      lines.push(`${pad}${keyText}: ${emitScalar(value)}`)
+    }
+  }
+  return lines
+}
+
+function emitArray(items: readonly YamlValue[], indent: number): string[] {
+  const pad = ' '.repeat(indent)
+  const lines: string[] = []
+  for (const item of items) {
+    if (isYamlArray(item)) {
+      if (item.length === 0) {
+        lines.push(`${pad}- []`)
+      } else {
+        lines.push(`${pad}-`)
+        lines.push(...emitArray(item, indent + 2))
+      }
+    } else if (isRecord(item)) {
+      if (Object.keys(item).length === 0) {
+        lines.push(`${pad}- {}`)
+      } else {
+        const objectLines = emitObject(item, indent + 2)
+        const first = objectLines[0]
+        if (first === undefined) continue
+        objectLines[0] = `${pad}- ${first.slice(indent + 2)}`
+        lines.push(...objectLines)
+      }
+    } else if (typeof item === 'string' && item.includes('\n')) {
+      lines.push(`${pad}- |-`)
+      lines.push(...emitBlockLines(item, indent + 2))
+    } else {
+      lines.push(`${pad}- ${emitScalar(item)}`)
+    }
+  }
+  return lines
+}
+
+/** Deterministic YAML block serializer for the preset data shapes (no external dependency). */
+export function toYaml(value: YamlValue): string {
+  if (isYamlArray(value)) return `${emitArray(value, 0).join('\n')}\n`
+  if (isRecord(value)) return `${emitObject(value, 0).join('\n')}\n`
+  return `${emitScalar(value)}\n`
+}
+
+function assertRoleId(roleId: string): void {
+  if (!ROLE_ID_RE.test(roleId)) {
+    throw new Error(`invalid canonical role id for preset generation: ${JSON.stringify(roleId)}`)
+  }
+}
+
+export function presetIdForRole(roleId: string): string {
+  assertRoleId(roleId)
+  return `${PRESET_PREFIX}${roleId}`
+}
+
+export function presetFilenameForRole(roleId: string): string {
+  return `${presetIdForRole(roleId)}.patch.yml`
+}
+
+export function buildRolePersona(role: Role, presetId: string = presetIdForRole(role.id)): string {
+  const outputs = role.outputs.map((output) => `- ${output}`).join('\n')
+  return [
+    `你是 AGI-Super-Team 的 ${role.name}（角色 ID: ${role.id}），由 AST Conductor 的 ${presetId} preset 启动。`,
+    `身份: ${role.name} (role: ${role.id})`,
+    `focus: ${role.focus}`,
+    `trigger: ${role.trigger}`,
+    `outputs:\n${outputs}`,
+    `boundary: ${role.boundary}`,
+    `do_not_use_when: ${role.do_not_use_when}`,
+    '只使用当前角色 scope 内由 AST skill provider 提供的 skill；不要加载或声称使用白名单之外的 skill，也不要越权代替其他角色作决定。',
+  ].join('\n')
+}
+
+function orderedCanonicalRoles(manifest: RuntimeManifest): Role[] {
+  const canonical = manifest.roles
+    .filter((role) => role.origin === 'canonical')
+    .slice()
+    .sort((left, right) => left.id.localeCompare(right.id))
+  const rosterIds = [...manifest.roster.ids].sort()
+  if (canonical.length !== rosterIds.length) {
+    throw new Error(
+      `canonical role count (${canonical.length}) does not match roster ids (${rosterIds.length}); regenerate runtime-manifest with pnpm sync:agi`,
+    )
+  }
+  for (let index = 0; index < rosterIds.length; index += 1) {
+    const role = canonical[index]
+    const rosterId = rosterIds[index]
+    if (role === undefined || rosterId === undefined || role.id !== rosterId) {
+      throw new Error(
+        `canonical roles do not match manifest roster at index ${index}: role=${role?.id ?? '(missing)'} roster=${rosterId ?? '(missing)'}`,
+      )
+    }
+  }
+  return canonical
+}
+
+function presetOrder(index: number): number {
+  return 10 + index * 10
+}
+
+function buildPreset(manifest: RuntimeManifest, role: Role, index: number): RolePreset {
+  const presetId = presetIdForRole(role.id)
+  const order = presetOrder(index)
+  const persona = buildRolePersona(role, presetId)
+  const delegation = buildRoleDelegationPolicy(manifest, role.id)
+  const skills: RolePresetSkills = {
+    required: [...role.skills.required],
+    optional: [...role.skills.optional],
+    harnessSpecific: [...role.skills.harness_specific],
+    recommendedExternal: [...role.skills.recommended_external],
+  }
+  const plugins: YamlValue[] = [
+    {
+      id: 'persona',
+      name: '@deepseek-ai/dsh-persona',
+      config: { prefix: persona },
+    },
+    {
+      id: 'ast-role',
+      name: ROLE_PLUGIN_PACKAGE,
+      config: {
+        role: role.id,
+        preset: presetId,
+        skills: {
+          required: skills.required,
+          optional: skills.optional,
+          harnessSpecific: skills.harnessSpecific,
+          recommendedExternal: skills.recommendedExternal,
+        },
+      },
+    },
+    {
+      id: 'skill-filesystem',
+      name: '@deepseek-ai/dsh-skill-filesystem',
+      config: {
+        includeDefaultRoots: false,
+        customSkillDirs: [],
+        watch: false,
+      },
+    },
+    {
+      id: 'tool-skill',
+      name: '@deepseek-ai/dsh-tool-skill',
+    },
+  ]
+
+  if (delegation.mountsSubagentTool) {
+    // Bind a legal default because dsh inherits the parent preset when
+    // `agent_preset` is omitted, which would let a role re-spawn itself.
+    const defaultPreset = delegation.defaultAgentPreset
+    if (defaultPreset === null) {
+      throw new Error(`delegation policy for ${role.id} has no default agent preset`)
+    }
+    plugins.push({
+      id: 'tool-subagent',
+      name: SUBAGENT_TOOL_PACKAGE,
+      config: {
+        provider: SUBAGENT_PROVIDER,
+        toolName: SUBAGENT_TOOL_NAME,
+        agentPreset: defaultPreset,
+        allowedAgentPresets: [...delegation.allowedAgentPresets],
+        maxDepth: delegation.maxDepth,
+      },
+    })
+  }
+
+  const declaration: YamlValue = [
+    {
+      insert: [
+        {
+          id: `preset-${presetId}`,
+          name: AGENT_PRESET_PACKAGE,
+          config: {
+            id: presetId,
+            name: role.name,
+            description: role.focus,
+            order,
+            plugins,
+          },
+        },
+      ],
+    },
+  ]
+  const sourceCommit = manifest.source.commit.slice(0, 12)
+  const content = [
+    `# ${PRESET_GENERATED_HEADER}`,
+    `# Source: packages/contracts/generated/runtime-manifest.json (${manifest.source.repo}@${sourceCommit}, contract_hash=${manifest.contract_hash})`,
+    `# Role preset ${presetId}: ${role.name} (role=${role.id})`,
+    toYaml(declaration).trimEnd(),
+    '',
+  ].join('\n')
+  return {
+    roleId: role.id,
+    presetId,
+    order,
+    name: role.name,
+    description: role.focus,
+    persona,
+    skills,
+    delegation,
+    relativePath: `presets/${presetFilenameForRole(role.id)}`,
+    content,
+  }
+}
+
+export function buildRolePresets(manifest: RuntimeManifest): RolePreset[] {
+  const roles = orderedCanonicalRoles(manifest)
+  return roles.map((role, index) => buildPreset(manifest, role, index))
+}
+
+/** Per-role process launch patch: `dsh --profile ast-conductor --patch <this file>`. */
+export function renderRoleDefaultPatch(roleId: string): string {
+  const presetId = presetIdForRole(roleId)
+  const patch: YamlValue = [
+    {
+      id: 'agent-preset-registry',
+      config: { default: presetId },
+    },
+  ]
+  return [
+    `# ${PRESET_GENERATED_HEADER}`,
+    `# Per-role dsh process launch patch: agent-preset-registry.config.default = ${presetId}`,
+    toYaml(patch).trimEnd(),
+    '',
+  ].join('\n')
+}
+
+export function loadRuntimeManifestFile(manifestPath: string = DEFAULT_MANIFEST_PATH): RuntimeManifest {
+  if (!existsSync(manifestPath)) {
+    throw new Error(`runtime-manifest not found at ${manifestPath}; run pnpm sync:agi first`)
+  }
+  const parsed: unknown = JSON.parse(readFileSync(manifestPath, 'utf8'))
+  return validateRuntimeManifest(parsed)
+}
+
+export function writePresets(options: WritePresetsOptions = {}): WritePresetsResult {
+  const outDir = resolve(options.outDir ?? DEFAULT_PRESETS_DIR)
+  const manifestPath = options.manifest === undefined ? resolve(options.manifestPath ?? DEFAULT_MANIFEST_PATH) : null
+  const manifest = options.manifest ?? loadRuntimeManifestFile(manifestPath ?? DEFAULT_MANIFEST_PATH)
+  const presets = buildRolePresets(manifest)
+  mkdirSync(outDir, { recursive: true })
+
+  const written: string[] = []
+  const unchanged: string[] = []
+  const wanted = new Set<string>()
+  for (const preset of presets) {
+    const filename = basename(preset.relativePath)
+    wanted.add(filename)
+    const target = join(outDir, filename)
+    if (existsSync(target) && readFileSync(target, 'utf8') === preset.content) {
+      unchanged.push(filename)
+      continue
+    }
+    writeFileSync(target, preset.content, 'utf8')
+    written.push(filename)
+  }
+
+  const removed: string[] = []
+  for (const filename of readdirSync(outDir).sort()) {
+    if (!PRESET_FILE_PATTERN.test(filename) || wanted.has(filename)) continue
+    const target = join(outDir, filename)
+    const firstLine = readFileSync(target, 'utf8').split('\n', 1)[0] ?? ''
+    if (!firstLine.includes('GENERATED — do not edit by hand')) continue
+    unlinkSync(target)
+    removed.push(filename)
+  }
+
+  return {
+    manifestPath,
+    outDir,
+    contractHash: manifest.contract_hash,
+    presets,
+    written,
+    unchanged,
+    removed,
+  }
+}

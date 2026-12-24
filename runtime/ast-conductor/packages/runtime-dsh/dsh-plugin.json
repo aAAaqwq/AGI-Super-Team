@@ -1,0 +1,28 @@
+{
+  "name": "@ast/runtime-dsh",
+  "version": "0.0.0",
+  "description": "AST Conductor dsh execution-plane bundle: ast-conductor profile template, 14 generated role presets, and role-scoped plugin rows",
+  "kind": "dsh-bundle",
+  "dsh": "0.3.0-rc.4",
+  "node": "^24.22.3 || >=26.13.1",
+  "profile": "ast-conductor",
+  "bundles": [
+    "@deepseek-ai/dsh-base",
+    "@deepseek-ai/dsh-sdk-app",
+    "@deepseek-ai/dsh-sdk-preset",
+    "@ast/runtime-dsh"
+  ],
+  "bundlePatch": "./profiles/bundle.patch.yml",
+  "presetsDir": "./presets",
+  "presetPattern": "ast-<role>.patch.yml",
+  "rolePlugin": "@ast/runtime-dsh/role-plugin",
+  "rolePluginEntry": "./src/role-plugin.mjs",
+  "capabilities": [
+    "ast-conductor-profile-template",
+    "role-presets",
+    "role-scoped-skill-provider-row",
+    "policy-hooks-row"
+  ],
+  "notes": "dsh consumes package.json -> dsh.bundle.patch. This file is the AST-facing plugin manifest for diagnostics/tooling; it does not replace the dsh manifest fields.",
+  "status": "T3.1/T3.2 profile + preset skeleton; role plugin row is a placeholder until T3.3/T3.4"
+}

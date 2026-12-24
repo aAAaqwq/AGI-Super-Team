@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "preset": "standard",
+  "humanApprovalRequired": ["publish", "deploy", "payment", "live-trade"],
+  "maxDepth": 2,
+  "maxConcurrentChildren": 2,
+  "allowUndeclaredTools": false,
+  "presets": {
+    "standard": {
+      "humanApprovalRequired": ["publish", "deploy", "payment", "live-trade"],
+      "maxDepth": 2,
+      "maxConcurrentChildren": 2,
+      "allowUndeclaredTools": false
+    },
+    "strict": {
+      "humanApprovalRequired": ["publish", "deploy", "payment", "live-trade", "external-message", "destructive-fs", "credential-access"],
+      "maxDepth": 2,
+      "maxConcurrentChildren": 1,
+      "allowUndeclaredTools": false
+    }
+  },
+  "absoluteFloor": {
+    "humanApprovalRequired": ["publish", "deploy", "payment", "live-trade"],
+    "maxDepth": 2,
+    "maxConcurrentChildren": 2,
+    "allowUndeclaredTools": false
+  }
+}

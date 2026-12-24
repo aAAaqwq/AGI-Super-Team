@@ -1,0 +1,193 @@
+# AST Conductor
+
+AGI-Super-Team 的 Agent-Team 编排运行时：**AST 主导控制面，dsh 作为子进程执行器**（stdio JSON-RPC，锁定 `@deepseek-ai/dsh@0.3.0-rc.4`）。
+
+- 控制面（路由、选人、组队、skill 白名单、策略下限、调度、记忆、回执、CLI 展示）全部由 AST Conductor 拥有。
+- dsh 只是 `ExecutorAdapter` 的默认实现，按角色运行在独立 profile 子进程中；conductor 不 import dsh 内部。
+- 本目录是 AGI-Super-Team 仓内的独立包 / 独立 workspace 根 / 独立 CI job。运行时对 AGI canonical `config/*.json` 与 `skills/*/SKILL.md` **只读消费**。
+- 当前状态（2026-12-23）：contracts、conductor、runtime-dsh、executors、memory、CLI 与离线 mock 端到端链路均已落地；结构化 Governor 复核可推导 `verified` 回执，canary（`pnpm canary --mock`）离线跑通。真实 OpenAI 兼容中转 live、前端与 `build`/`lint` 尚未完成（见下文「边界与已知限制」）。
+
+## 当前状态
+
+| 能力 | 状态 |
+|---|---|
+| `@ast/contracts`：Zod schemas、runtime-manifest 编译、sha256 哈希、`.ast/` overlay（命名空间、策略只收紧） | 已落地 |
+| `@ast/conductor`：模型路由 + 保守回退、团队/ wave 组装、SkillBinder、PolicyGuard、ApprovalGate、调度器、RunStore/回执、OpenAI 兼容 ChatClient、记忆复核 API | 已落地 |
+| `@ast/runtime-dsh`：`ast-conductor` profile、14 个生成式角色 preset、Cordis host plugin（5 个 hooks）、角色作用域 skill provider、subagent bridge、DshSession JSON-RPC 客户端 | 已落地 |
+| `@ast/executors`：`ExecutorAdapter` 接口、MockExecutor、DshExecutor（每角色独立进程、隔离 DSH_HOME） | 已落地 |
+| `@ast/memory`：SQLite WAL+FTS5 存储、迁移、候选抽取、脱敏/风险分类、低风险自动晋升、canonical/vault 待审 diff | 已落地 |
+| `@ast/cli`：`ast chat`（Ink 8 + React 19）、`ast run`、`doctor`、`sessions`、`receipts`、`memory review`、`skills list`、`version` | 已落地 |
+| 真实 dsh + OpenAI 兼容中转 live run | **未验证**（需用户批准模型与成本上限；当前证据均为 mock/本地探针） |
+| 回执 `verified` 推导 | 已落地：仅当 plan 含 Governor 复核任务、Governor 结构化 `governor.review` 裁决为 approve + `governor-review.json` 产物 + 全部 verification checks 通过时推导 `verified`；否则 `pending`（无 Governor 任务时保持原 pending 形状） |
+| canary（`ast-ceo → manager-output → ast-governor → ast-ceo-synthesis`） | mock 离线已跑通（`pnpm canary --mock` 产出 `verified` 回执）；live 未验证 |
+| `pnpm build` / `pnpm lint` | **占位**（显式 exit 1，未实现） |
+| Web/Electron 前端（`packages/ui`） | **v1 不做**，仅规划（见 `docs/frontend.md`） |
+
+## 目录结构
+
+```text
+runtime/ast-conductor/
+├─ package.json / pnpm-workspace.yaml / tsconfig.json / README.md
+├─ config/
+│  ├─ schemas/                      # 7 个生成式 JSON Schema（由 Zod 生成）
+│  └─ policy/default-policy.json    # standard/strict 预设 + absoluteFloor
+├─ packages/
+│  ├─ contracts/                    # 契约面：schema / manifest / hash / overlay
+│  │  └─ generated/                 # runtime-manifest.json（提交、带 GENERATED 头、被校验）
+│  ├─ conductor/                    # 控制面：router / assembler / skills / policy / scheduler / run / llm / api
+│  ├─ memory/                       # 记忆面：MemoryStore + SQLite WAL/FTS5 + 抽取/晋升/diff
+│  ├─ runtime-dsh/                  # 执行面载体：profile / presets / plugin / hooks / skill provider / session / subagent
+│  ├─ executors/                    # ExecutorAdapter + MockExecutor + DshExecutor
+│  └─ cli/                          # `ast` 命令（bin 定义在 packages/cli/package.json）
+├─ examples/
+│  ├─ project-overlay/              # `.ast/` 示例：本地角色 project:local-echo + 本地技能
+│  └─ diy-plugin/                   # DIY 插件模板：policy hook / skill provider / executor 说明
+├─ scripts/                         # sync-agi / validate-contracts / build-presets / build-schemas / demo / routing-eval
+├─ tests/                           # contract / routing / integration / e2e / cli / memory 等
+├─ spikes/                          # T0.1 dsh 探针与 T0.2 中转运送探针（离线/mock）
+└─ docs/                            # architecture / diy-guide / memory / frontend / adr / demo
+```
+
+文档入口：
+
+- [`docs/architecture.md`](./docs/architecture.md)：分层、依赖边界、进程模型、数据流、错误码、生成物与关键决策
+- [`docs/diy-guide.md`](./docs/diy-guide.md)：`.ast/` config/roles/skills/overlay、示例、DIY 扩展点、校验命令
+- [`docs/memory.md`](./docs/memory.md)：四层记忆、SQLite 表/迁移、状态机、低风险晋升、脱敏/风险、`ast memory review`
+- [`docs/frontend.md`](./docs/frontend.md)：v1 边界与未来前端规划（未实现）
+- [`docs/demo/ast-run.md`](./docs/demo/ast-run.md)：离线 mock `ast run` 演示（实际输出）
+- [`docs/adr/0001-dsh-api-spike.md`](./docs/adr/0001-dsh-api-spike.md)、[`docs/adr/0002-openai-compatible-relay.md`](./docs/adr/0002-openai-compatible-relay.md)
+
+## 运行环境
+
+- Node：`^24.22.3 || >=26.13.1`（对齐 dsh 0.3.0-rc.4；本机用 Node `26.15.1`、CI 同版本验证）。
+- pnpm：`11.7.0`（`packageManager` 锁定）。
+- AGI canonical 快照：`packages/contracts/generated/runtime-manifest.json` 当前编译自 AGI commit `505d626d5b9442fc94e922e04e816ee515e6ad6b`，canonical `contract_hash=ee10b883b78611463d173da07add4c975d9ff10ae351f2d184b2ff4b01ec842e`（14 roles / 880 skills）。
+- 示例 `examples/project-overlay` 叠加后：effective roles 15 / skills 881，`contract_hash=e594c0812fcf74477bafdd46aa89008e0aa36485eaba3951780397e7d45041cd`，`overlay_hash=ccf4e6e5e337…`。
+
+## 安装与校验
+
+```bash
+cd runtime/ast-conductor
+export PATH="$HOME/.nvm/versions/node/v26.15.1/bin:$PATH"
+
+pnpm install --frozen-lockfile
+pnpm typecheck                    # tsc --noEmit
+pnpm validate:contracts           # manifest schema/hash/freshness + schema 漂移 + 默认策略
+pnpm build:presets --check        # 14 个生成式 preset 是否最新
+pnpm test                         # Vitest 全部（当前 34 files / 387 tests，含 canary e2e）
+```
+
+说明：
+
+- `pnpm validate:contracts` 默认以 AGI 仓库 `HEAD` 编译比对 manifest；若 AGI canonical `config/` 或 `skills/` 有变更，先运行 `pnpm sync:agi --ref <commit>` 并同步 `.ast/config.json` 的 `contract.ref`。
+- `pnpm test` 中的真实 dsh 集成用例（profile / hooks / executor / skill-provider-dsh / subagent）在找不到 `DSH_BIN` 或 `/tmp/dsh-spike/app/node_modules/.bin/dsh`（0.3.0-rc.4）时会 skip 并说明；CI 不设置 `DSH_BIN`，只跑 mock/桩与静态断言。
+- `pnpm test:contract`（契约测试）、`pnpm test:routing`（路由评测）、`pnpm test:e2e`（`ast run` 端到端，mock）、`pnpm test:cli`（chat/CLI/审批）可按需单跑。
+
+### 实际可用脚本（`package.json`）
+
+| 脚本 | 用途 |
+|---|---|
+| `pnpm typecheck` | TypeScript 严格检查 |
+| `pnpm test` / `test:contract` / `test:routing` / `test:e2e` / `test:cli` / `test:canary` | Vitest 测试（全量/契约/路由/端到端/CLI/canary） |
+| `pnpm canary` / `pnpm canary --mock` | canary 流程（CEO → manager → Governor → CEO synthesis）；`--mock` 离线，`--live` 需模型配置/凭据与用户批准 |
+| `pnpm validate:contracts` | 契约校验（可加 `--ref <git-ref>`、`--agi-root <path>`、`--manifest <path>`） |
+| `pnpm sync:agi --ref <git-sha>` | 从 AGI commit 编译只读 `runtime-manifest.json` |
+| `pnpm sync:agi --check` | 校验生成的 manifest 是否过期（`AST_CONTRACT_STALE`） |
+| `pnpm build:schemas` | 从 Zod 重新生成 `config/schemas/*.schema.json` |
+| `pnpm build:presets` / `pnpm build:presets --check` | 生成 / 校验 `packages/runtime-dsh/presets/ast-*.patch.yml` |
+| `pnpm routing:eval` | 运行路由评测集（`tests/fixtures/routing/cases.json`） |
+| `pnpm demo:ast-run` | 复现离线 mock `ast run` 演示（`--keep` 保留临时目录） |
+| `pnpm ast --help` | CLI 入口（`tsx packages/cli/src/index.ts`） |
+| `pnpm build` / `pnpm lint` | **占位**：打印未实现并 exit 1；CI 不将其计为通过项 |
+
+`ast` 可执行 bin 定义在 `packages/cli/package.json`（`bin: { "ast": "./src/index.ts" }`）；本 workspace 根不提供 bin，开发期统一用 `pnpm ast ...`。
+
+## CLI 命令
+
+```text
+ast chat [--workspace <dir>] [--kit <id>] [--mock] [--resume <session-id>]
+         [--mock-approval <action>] [--approval-timeout-ms <ms>]
+         [--timeout-ms <ms>] [--manifest <path>] [--runs-dir <dir>]
+         [--sessions-dir <dir>]
+ast sessions list [--workspace <dir>] [--sessions-dir <dir>] [--json]
+ast run "<goal>" [--workspace <dir>] [--kit <id>] [--mock] [--json]
+                 [--timeout-ms <ms>] [--manifest <path>] [--runs-dir <dir>]
+ast receipts show <run-id> [--workspace <dir>] [--runs-dir <dir>] [--json]
+ast memory review [--workspace <dir>] [--manifest <path>] [--json]
+ast skills list [--workspace <dir>] [--role <id>] [--json]
+ast doctor [--workspace <dir>] [--json] [--strict] [--init-profile]
+ast version [--json]
+ast --help
+```
+
+常用命令：
+
+```bash
+# 离线 mock 端到端（不联网、不启动 dsh）
+pnpm ast run "梳理内部技术文档结构并给出技术方案" \
+  --workspace examples/project-overlay --mock --runs-dir /tmp/ast-runs
+
+# 机器可读输出（纯 JSON，无 ANSI）
+pnpm ast run "梳理内部技术文档结构并给出技术方案" \
+  --workspace examples/project-overlay --mock --json --runs-dir /tmp/ast-runs
+
+# Ink 交互聊天（流式、路由假设、斜杠命令 /route /team /skills /memory /receipt /help /quit、会话恢复）
+pnpm ast chat --workspace examples/project-overlay --mock
+pnpm ast chat --workspace examples/project-overlay --mock --mock-approval deploy
+pnpm ast sessions list --workspace examples/project-overlay
+pnpm ast receipts show <run-id> --workspace examples/project-overlay
+
+# 环境/配置诊断（overlay effective、字段来源、diff、模型配置、dsh、profile）
+pnpm ast doctor --workspace examples/project-overlay --json
+
+# 技能白名单与待审记忆
+pnpm ast skills list --workspace examples/project-overlay --role ceo --json
+pnpm ast memory review --workspace examples/project-overlay
+pnpm ast memory review --workspace examples/project-overlay --diff <memory-id>
+pnpm ast memory review --workspace examples/project-overlay --approve <memory-id> --reason "…"
+
+# 版本
+pnpm ast version --json
+
+# canary 流程（离线 mock；验证 Governor 复核与 verified 回执）
+pnpm canary --mock
+```
+
+记忆复核的完整选项见 `pnpm ast memory review --help`（`--db`、`--status candidate|verified|all`、`--diff`、`--approve`、`--reject`、`--reason`、`--reviewer`、`--target`、`--json`）。`--approve` / `--reject` **只记录审计，不应用补丁、不写 canonical `MEMORY.md` 或 vault**（`applied:false, written:false`）。详见 `docs/memory.md`。
+
+## 测试与验证
+
+```bash
+pnpm install --frozen-lockfile
+pnpm typecheck
+pnpm validate:contracts
+pnpm build:presets --check
+pnpm test
+pnpm canary --mock
+pnpm demo:ast-run
+```
+
+CI：仓库根 `.github/workflows/runtime-ci.yml` 提供独立 `runtime` job（Node 26.15.1 + pnpm 11.7.0，`working-directory: runtime/ast-conductor`）执行上述校验/测试，另有 `agi-guard` job 跑 AGI 既有 `validate:strict` 与 `check:architecture`，确保 `runtime/` 子目录不影响 880 skills 计数与资产/运行时边界。CI 不配置真实模型密钥、不运行 live 模型，也不把 `build`/`lint` 占位当通过项。
+
+## 边界
+
+- **只读消费 AGI canonical**：`config/*.json` 与 `skills/*/SKILL.md` 编译为 `runtime-manifest.json` 并记录 sha256，不复制、不修改 AGI 源树。
+- **不在本目录放 canonical `SKILL.md`**：仅 `examples/**/.ast/skills/*/SKILL.md` 作为示例夹具存在，不污染 AGI 880 skills 计数。
+- **不 fork dsh**：dsh 作为锁版本子进程运行；默认每 session 临时隔离 `DSH_HOME`/`DSH_AGENTS_HOME`，不读写 `~/.dsh`，不触碰 `web` profile。
+- **密钥不落盘**：provider key 仅从环境变量 / credential seam 读取；配置只存 `apiKeyEnv` 名称；日志/错误不输出密钥值。
+- **生成物不手改**：`packages/contracts/generated/`、`config/schemas/`、`packages/runtime-dsh/presets/` 由 `scripts/` 重写并参与校验。
+- **策略唯一源**：路由/权限/角色规则在 contracts + manifest policy；overlay 与 DIY hook 只能收紧；不写死垂直场景关键词表，不把策略写进 persona 代替执行。
+- **记忆安全**：L1 canonical 只读；低风险自动晋升仅限当前角色/项目 L3；敏感内容拒绝入库；canonical/vault 只产出待审 diff，永不自动写。
+
+## 边界与已知限制
+
+- **真实中转 live 未验证**：`ast run` / `ast chat` 不带 `--mock` 需要模型配置（`~/.ast/config.json`、`<workspace>/.ast/config.json` 或 `AST_CONFIG` 的 `models.baseURL/apiKeyEnv/defaultModel`）、对应环境变量与 dsh 0.3.0-rc.4；真实调用需用户批准模型与成本上限（见 ADR 0002）。
+- **`ast run` live 未接审批桥与 PolicyGuard**：live `ast run` 直接构造 `DshExecutor`（无 `approvalHandler`，`ask` 会 fail-closed），也未向 conductor 注入 `PolicyGuard`；策略下限仍由 manifest、SkillBinder、TaskPacket 校验与 dsh hooks 执行。`ast chat` live 已通过 `ApprovalBroker` 接审批桥；`--mock --mock-approval` 可离线演练审批门。
+- **回执状态**：成功路径默认 `pending`；仅当 plan 含可调度 Governor 复核任务且满足结构化 approve 裁决、产物、全部 verification checks（task 成功、skill 白名单、审批下限、契约绑定）时才为 `verified`。演示 `ast run --mock`（ceo+cto，无 Governor 任务）仍为 `pending`；`pnpm canary --mock` 走四阶段流程产出 `verified`。`validateReceipt` 会拒绝不完整的 `verified`。
+- **dsh 版本**：当前锁定 `0.3.0-rc.4`；本机若只有其他版本，`ast doctor` 报 `AST_DSH_VERSION_MISMATCH`，真实执行会被拒绝（不会自动安装或修改 dsh）。`ast doctor --init-profile` 参数保留但未实现（不写文件）；真实 dsh session 会在临时隔离 `DSH_HOME` 内自动 `initProfile`。
+- **specialist 无 preset**：当前只为 14 个 canonical 角色生成 `ast-<role>` preset；`tool-subagent` 仅挂在 `ast-ceo`（可达其余 canonical 角色）与 `ast-cto`（可达 `pe`），其余 manager 的目标为 specialist id（无 preset），暂不挂载。
+- **`.ast/` 部分字段未消费**：`.ast/overrides/cordis.patch.yml` 不被读取；`skills.extraRoots` 仅声明（实际扫描 `.ast/skills/<id>/SKILL.md`）；`memory.knowledgeRoots` / L4 检索器未实现；`ui.panels` 仅占位。
+- **本地角色无 dsh preset**：`.ast/roles` 角色可进入 manifest/计划/白名单与 mock 链路，但不能作为独立 `ast-<role>` dsh preset 进程执行。
+- **`ast run`/`ast chat` 不会自动抽取记忆**：候选抽取与晋升需通过 `@ast/memory` API / `promoteLowRisk` 显式调用；`ast memory review` 负责审阅与审计。
+- **构建 / lint**：`pnpm build` 与 `pnpm lint` 仍是 exit 1 占位；无打包产物、无 lint 配置。
+- **前端**：v1 无 Web/Electron/Tauri；仅保留 `docs/frontend.md` 规划。

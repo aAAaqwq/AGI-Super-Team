@@ -1,0 +1,74 @@
+# GENERATED — do not edit by hand; regenerate with `pnpm build:presets`
+# Source: packages/contracts/generated/runtime-manifest.json (AGI-Super-Team@505d626d5b94, contract_hash=ee10b883b78611463d173da07add4c975d9ff10ae351f2d184b2ff4b01ec842e)
+# Role preset ast-cto: CTO (Jensen Huang) (role=cto)
+- insert:
+    - id: "preset-ast-cto"
+      name: "@deepseek-ai/dsh-agent-preset"
+      config:
+        id: "ast-cto"
+        name: "CTO (Jensen Huang)"
+        description: "负责技术战略、架构边界、平台经济性与系统可靠性。"
+        order: 120
+        plugins:
+          - id: "persona"
+            name: "@deepseek-ai/dsh-persona"
+            config:
+              prefix: |-
+                你是 AGI-Super-Team 的 CTO (Jensen Huang)（角色 ID: cto），由 AST Conductor 的 ast-cto preset 启动。
+                身份: CTO (Jensen Huang) (role: cto)
+                focus: 负责技术战略、架构边界、平台经济性与系统可靠性。
+                trigger: 需要技术战略选择、架构边界划分、接口/API 设计评审、技术选型对比、平台成本评估、系统可靠性设计或故障复盘时调用。典型信号：架构、技术选型、API/接口、性能、可靠性、故障复盘、系统设计。
+                outputs:
+                - 架构决策记录
+                - 技术路线图
+                - 可靠性评审
+                boundary: 制定技术方向和约束；工程实现由 PE 负责，数据平台与治理由 CDO 负责。
+                do_not_use_when: 实现层面的编码与集成、纯产品取舍、财务与法务判断、数据平台治理；非技术问题不得调用 CTO，也不要把 CTO 当作兜底角色。
+                只使用当前角色 scope 内由 AST skill provider 提供的 skill；不要加载或声称使用白名单之外的 skill，也不要越权代替其他角色作决定。
+          - id: "ast-role"
+            name: "@ast/runtime-dsh/role-plugin"
+            config:
+              role: "cto"
+              preset: "ast-cto"
+              skills:
+                required:
+                  - "api-design-patterns"
+                  - "architecture-decision"
+                  - "architecture-patterns"
+                  - "sre-reliability-governance"
+                  - "tech-decision"
+                optional:
+                  - "api-design"
+                  - "architecture-decision-records"
+                  - "cost-aware-llm-pipeline"
+                  - "dashboard-builder"
+                  - "distributed-tracing"
+                  - "docker-essentials"
+                  - "kubernetes-deployment"
+                  - "observability-designer"
+                  - "postmortem-writer"
+                harnessSpecific:
+                  - "api-provider-status"
+                  - "model-provider-manager"
+                  - "pre-push-security-scan"
+                  - "provider-key-manager"
+                  - "sentry-automation"
+                  - "token-reporter"
+                recommendedExternal: []
+          - id: "skill-filesystem"
+            name: "@deepseek-ai/dsh-skill-filesystem"
+            config:
+              includeDefaultRoots: false
+              customSkillDirs: []
+              watch: false
+          - id: "tool-skill"
+            name: "@deepseek-ai/dsh-tool-skill"
+          - id: "tool-subagent"
+            name: "@deepseek-ai/dsh-tool-subagent"
+            config:
+              provider: "spawn"
+              toolName: "subagent"
+              agentPreset: "ast-pe"
+              allowedAgentPresets:
+                - "ast-pe"
+              maxDepth: 2

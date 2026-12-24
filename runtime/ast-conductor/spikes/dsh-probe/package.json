@@ -1,0 +1,12 @@
+{
+  "name": "@agi-super-team/dsh-probe",
+  "private": true,
+  "type": "module",
+  "description": "T0.1 API spike probe for @deepseek-ai/dsh 0.3.0-rc.4 (profile boot, SDK JSON-RPC, hooks, skills, subagents)",
+  "scripts": {
+    "probe": "node probe.mjs"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

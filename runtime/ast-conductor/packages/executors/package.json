@@ -1,0 +1,16 @@
+{
+  "name": "@ast/executors",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    ".": "./src/adapter.ts",
+    "./mock": "./src/mock.ts",
+    "./dsh": "./src/dsh.ts"
+  },
+  "dependencies": {
+    "@ast/contracts": "workspace:*",
+    "@ast/runtime-dsh": "workspace:*"
+  }
+}

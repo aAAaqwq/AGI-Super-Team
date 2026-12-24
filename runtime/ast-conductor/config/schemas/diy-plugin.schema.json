@@ -1,0 +1,121 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ast-conductor.local/schemas/diy-plugin.schema.json",
+  "title": "AST Conductor DIY plugin manifest",
+  "description": "Namespaced (local:/project:) extension declaration with explicit capabilities.",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "type": "number",
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^(?:local|project):[a-z0-9]+(?:[-_][a-z0-9]+)*$"
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "executor",
+        "skill_provider",
+        "policy",
+        "ui_panel",
+        "cli_command",
+        "memory_backend",
+        "retriever"
+      ]
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?$"
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1
+    },
+    "entry": {
+      "type": "string",
+      "pattern": "^(?!\\/)(?!~)(?![A-Za-z]:)(?!.*\\\\)(?!.*(?:^|\\/)\\.\\.(?:\\/|$))(?!.*(?:^|\\/)\\.(?:\\/|$))[A-Za-z0-9_.-]+(?:\\/[A-Za-z0-9_.-]+)*$"
+    },
+    "capabilities": {
+      "type": "object",
+      "properties": {
+        "streaming": {
+          "type": "boolean"
+        },
+        "cancel": {
+          "type": "boolean"
+        },
+        "resume": {
+          "type": "boolean"
+        },
+        "approval": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "streaming",
+        "cancel",
+        "resume",
+        "approval"
+      ],
+      "additionalProperties": false
+    },
+    "permissions": {
+      "type": "object",
+      "properties": {
+        "tools": {
+          "type": "object",
+          "properties": {
+            "allow": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "deny": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "required": [
+            "allow",
+            "deny"
+          ],
+          "additionalProperties": false
+        },
+        "network": {
+          "type": "boolean"
+        },
+        "filesystem": {
+          "type": "string",
+          "enum": [
+            "none",
+            "read",
+            "read-write"
+          ]
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "id",
+    "kind",
+    "name",
+    "version",
+    "description",
+    "entry",
+    "capabilities"
+  ],
+  "additionalProperties": false
+}

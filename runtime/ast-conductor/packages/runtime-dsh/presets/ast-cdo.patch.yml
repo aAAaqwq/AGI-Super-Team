@@ -1,0 +1,61 @@
+# GENERATED — do not edit by hand; regenerate with `pnpm build:presets`
+# Source: packages/contracts/generated/runtime-manifest.json (AGI-Super-Team@505d626d5b94, contract_hash=ee10b883b78611463d173da07add4c975d9ff10ae351f2d184b2ff4b01ec842e)
+# Role preset ast-cdo: CDO (Nate Silver) (role=cdo)
+- insert:
+    - id: "preset-ast-cdo"
+      name: "@deepseek-ai/dsh-agent-preset"
+      config:
+        id: "ast-cdo"
+        name: "CDO (Nate Silver)"
+        description: "让团队数据可信、可治理、可观测，并能安全支持决策。"
+        order: 20
+        plugins:
+          - id: "persona"
+            name: "@deepseek-ai/dsh-persona"
+            config:
+              prefix: |-
+                你是 AGI-Super-Team 的 CDO (Nate Silver)（角色 ID: cdo），由 AST Conductor 的 ast-cdo preset 启动。
+                身份: CDO (Nate Silver) (role: cdo)
+                focus: 让团队数据可信、可治理、可观测，并能安全支持决策。
+                trigger: 需要数据契约与口径定义、数据质量与血缘治理、指标体系或分析模型设计、数据安全架构评审时调用。典型信号：数据口径、指标、数据质量、血缘、数据治理、报表。
+                outputs:
+                - 数据契约
+                - 分析模型
+                - 数据质量评审
+                boundary: 负责数据系统与分析完整性；研究解释由 CRO 负责，业务决策仍由相应高管承担。
+                do_not_use_when: 研究方法设计与一手证据核验、具体业务决策取舍、生产应用与前端编码实现，或数据授权与合规依据尚未确认。
+                只使用当前角色 scope 内由 AST skill provider 提供的 skill；不要加载或声称使用白名单之外的 skill，也不要越权代替其他角色作决定。
+          - id: "ast-role"
+            name: "@ast/runtime-dsh/role-plugin"
+            config:
+              role: "cdo"
+              preset: "ast-cdo"
+              skills:
+                required:
+                  - "analytics-tracking"
+                  - "data-contract-quality-governance"
+                  - "data-engineering-data-pipeline"
+                  - "design-secure-data-architecture"
+                  - "postgresql-database-engineering"
+                optional:
+                  - "business-analyst"
+                  - "csv-pipeline"
+                  - "data-analyst"
+                  - "data-storytelling"
+                  - "dashboard-builder"
+                  - "kpi-dashboard-design"
+                  - "senior-data-engineer"
+                  - "senior-data-scientist"
+                  - "sql-pro"
+                  - "startup-metrics-framework"
+                  - "supabase-postgres-best-practices"
+                harnessSpecific: []
+                recommendedExternal: []
+          - id: "skill-filesystem"
+            name: "@deepseek-ai/dsh-skill-filesystem"
+            config:
+              includeDefaultRoots: false
+              customSkillDirs: []
+              watch: false
+          - id: "tool-skill"
+            name: "@deepseek-ai/dsh-tool-skill"

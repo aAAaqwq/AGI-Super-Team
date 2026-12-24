@@ -1,0 +1,14 @@
+{
+  "name": "@ast/diy-plugin-example",
+  "version": "0.1.0",
+  "private": true,
+  "description": "AST Conductor DIY plugin template: namespaced policy hook and skill provider skeletons.",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@ast/contracts": "workspace:*"
+  }
+}

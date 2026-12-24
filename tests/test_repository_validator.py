@@ -323,6 +323,73 @@ jobs:
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("(1 skills, 0 agents)", result.stdout)
 
+    def test_runtime_check_rejects_skill_entrypoints_outside_examples(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            fixture_root = Path(temporary_directory)
+            leaked = fixture_root / "runtime" / "ast-conductor" / "skills" / "leaked" / "SKILL.md"
+            leaked.parent.mkdir(parents=True)
+            leaked.write_text("# Leaked canonical-looking skill\n", encoding="utf-8")
+
+            result = self.run_validator(fixture_root, "runtime")
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("runtime.skill_entrypoint_forbidden", result.stdout)
+        self.assertIn("runtime/ast-conductor/skills/leaked/SKILL.md", result.stdout)
+
+    def test_runtime_example_skill_fixture_does_not_change_canonical_counts(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            fixture_root = Path(temporary_directory)
+            canonical = fixture_root / "skills" / "one" / "SKILL.md"
+            canonical.parent.mkdir(parents=True)
+            canonical.write_text("# One canonical skill\n", encoding="utf-8")
+            example = (
+                fixture_root / "runtime" / "ast-conductor" / "examples"
+                / "project-overlay" / ".ast" / "skills" / "local" / "SKILL.md"
+            )
+            example.parent.mkdir(parents=True)
+            example.write_text("# Local example skill\n", encoding="utf-8")
+            (fixture_root / "package.json").write_text(
+                '{"description": "Repository with 1 skill"}\n', encoding="utf-8"
+            )
+            self.git(fixture_root, "init", "--quiet")
+            self.git(fixture_root, "add", "skills/one/SKILL.md", "package.json")
+
+            result = self.run_validator(fixture_root, "runtime,counts")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("PASS runtime: runtime layer is isolated", result.stdout)
+        self.assertIn("(1 skills, 0 agents)", result.stdout)
+
+    def test_asset_plane_execution_surface_cannot_depend_on_runtime(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            fixture_root = Path(temporary_directory)
+            builder = fixture_root / "scripts" / "build_skill_catalog.py"
+            builder.parent.mkdir(parents=True)
+            builder.write_text(
+                'RUNTIME_MANIFEST = "runtime/ast-conductor/manifest.json"\n',
+                encoding="utf-8",
+            )
+
+            result = self.run_validator(fixture_root, "runtime")
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("runtime.asset_plane_depends_on_runtime", result.stdout)
+        self.assertIn("scripts/build_skill_catalog.py", result.stdout)
+
+    def test_invalid_json_inside_runtime_still_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            fixture_root = Path(temporary_directory)
+            package = fixture_root / "runtime" / "ast-conductor" / "package.json"
+            package.parent.mkdir(parents=True)
+            package.write_text('{"name": }\n', encoding="utf-8")
+            self.git(fixture_root, "init", "--quiet")
+            self.git(fixture_root, "add", "runtime/ast-conductor/package.json")
+
+            result = self.run_validator(fixture_root, "structured")
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("runtime/ast-conductor/package.json: JSON parse failed", result.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
