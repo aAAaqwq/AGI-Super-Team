@@ -8,9 +8,9 @@
   "contract": "runtime-manifest",
   "source": {
     "repo": "AGI-Super-Team",
-    "commit": "7295477ba90c03ae9a4aac2af5d904485139b7b2"
+    "commit": "e1c967ee45499267025726e50fea2d60d32aced5"
   },
-  "contract_hash": "8e2122a0d53bc2a2101a03efac39355a65fc7fe00833dcba2bc7899a001c6464",
+  "contract_hash": "e56a10fef0c10c98007d743a984060c572d2d76902ad571c4c7f807780efe70f",
   "inventory": {
     "roles": 14,
     "skills": 880,

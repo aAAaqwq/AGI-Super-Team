@@ -151,6 +151,14 @@ export function computeManifestContractHash(manifest: Record<string, unknown>): 
   const payload: Record<string, unknown> = {}
   for (const [key, value] of Object.entries(manifest)) {
     if (key === '_generated' || key === 'contract_hash' || key === 'overlay') continue
+    if (key === 'source' && value !== null && typeof value === 'object') {
+      // `source.commit` is provenance, not canonical content: a branch/merge
+      // commit must not change the contract identity of the same snapshot.
+      const source = { ...(value as Record<string, unknown>) }
+      delete source.commit
+      payload[key] = source
+      continue
+    }
     payload[key] = value
   }
   return hashCanonicalJson(payload)

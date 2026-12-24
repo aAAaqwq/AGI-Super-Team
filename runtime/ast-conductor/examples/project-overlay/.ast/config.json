@@ -2,7 +2,7 @@
   "version": 1,
   "contract": {
     "source": "agi-super-team",
-    "ref": "7295477ba90c03ae9a4aac2af5d904485139b7b2"
+    "ref": "e1c967ee45499267025726e50fea2d60d32aced5"
   },
   "execution": {
     "executor": "dsh",

@@ -1,5 +1,5 @@
 # GENERATED — do not edit by hand; regenerate with `pnpm build:presets`
-# Source: packages/contracts/generated/runtime-manifest.json (AGI-Super-Team@7295477ba90c, contract_hash=8e2122a0d53bc2a2101a03efac39355a65fc7fe00833dcba2bc7899a001c6464)
+# Source: packages/contracts/generated/runtime-manifest.json (AGI-Super-Team@e1c967ee4549, contract_hash=e56a10fef0c10c98007d743a984060c572d2d76902ad571c4c7f807780efe70f)
 # Role preset ast-cfo: CFO (Warren Buffett) (role=cfo)
 - insert:
     - id: "preset-ast-cfo"
