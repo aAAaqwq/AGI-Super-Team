@@ -24,3 +24,6 @@ DS_Store
 
 # NOTE: packages/contracts/generated/ is intentionally NOT ignored.
 # Generated contracts (runtime-manifest.json etc.) are committed and hash-checked.
+
+# Example project overlay config files are intentionally tracked (root .gitignore ignores config.json broadly)
+!examples/project-overlay/.ast/config.json
