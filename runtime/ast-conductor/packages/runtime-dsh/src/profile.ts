@@ -16,11 +16,11 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { join, resolve } from 'node:path'
 import { PRESET_FILE_PATTERN } from './presets.js'
+import { RUNTIME_DHS_PACKAGE_ROOT } from './package-root.js'
 
-const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const PACKAGE_ROOT = RUNTIME_DHS_PACKAGE_ROOT
 
 export const PROFILE_NAME = 'ast-conductor'
 export const RUNTIME_PACKAGE_NAME = '@ast/runtime-dsh'

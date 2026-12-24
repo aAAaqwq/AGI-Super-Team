@@ -11,6 +11,7 @@ import {
 } from '../../packages/cli/src/config.js'
 import {
   buildDoctorReport,
+  isDoctorSnapshotMode,
   isNodeVersionSupported,
   parseVersion,
   renderDoctorReport,
@@ -18,6 +19,7 @@ import {
   type DoctorIo,
 } from '../../packages/cli/src/commands/doctor.js'
 import { CLI_ERROR_CODES } from '../../packages/cli/src/codes.js'
+import { RUNTIME_ROOT } from '../../packages/cli/src/paths.js'
 
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const realManifestPath = join(packageRoot, 'packages', 'contracts', 'generated', 'runtime-manifest.json')
@@ -190,6 +192,45 @@ describe('config loading and merge', () => {
     expect(shown).toBe('https://relay.example/v1')
     expect(shown).not.toContain('pass')
     expect(shown).not.toContain('token')
+  })
+})
+
+describe('doctor snapshot mode', () => {
+  it('detects a packaged snapshot root without .git metadata', () => {
+    const { root } = setup()
+    const snapshot = join(root, 'pkg')
+    mkdirSync(snapshot, { recursive: true })
+    expect(isDoctorSnapshotMode(snapshot, snapshot)).toBe(true)
+    mkdirSync(join(snapshot, '.git'))
+    expect(isDoctorSnapshotMode(snapshot, snapshot)).toBe(false)
+    expect(isDoctorSnapshotMode(join(root, 'other'), snapshot)).toBe(false)
+  })
+
+  it('does schema/hash self-check only and reports snapshot instead of HEAD freshness', () => {
+    const { home, cwd } = setup()
+    writeProjectModels(cwd)
+    let freshnessCalls = 0
+    const report = buildDoctorReport({
+      nodeVersion: '26.15.1',
+      home,
+      cwd,
+      env: { TEST_RELAY_KEY: 'sk-secret-value' },
+      agiRoot: RUNTIME_ROOT,
+      probeDsh: okDsh,
+      checkManifest: () => {
+        freshnessCalls += 1
+        throw new Error('git freshness check must not run in snapshot mode')
+      },
+    })
+    expect(freshnessCalls).toBe(0)
+    const manifestCheck = report.checks.find((check) => check.id === 'manifest')
+    expect(manifestCheck?.status).toBe('ok')
+    expect(manifestCheck?.data?.snapshot).toBe(true)
+    expect(manifestCheck?.data?.fresh).toBeNull()
+    expect(manifestCheck?.detail).toContain('snapshot')
+    expect(manifestCheck?.detail).not.toContain('fresh')
+    expect(report.errors).toHaveLength(0)
+    expect(report.exitCode).toBe(0)
   })
 })
 

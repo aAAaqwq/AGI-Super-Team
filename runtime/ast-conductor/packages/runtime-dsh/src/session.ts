@@ -32,6 +32,7 @@ import {
   type AstModelConfigError,
 } from './provider-config.js'
 import { presetIdForRole } from './presets.js'
+import { RUNTIME_DHS_LAYOUT, defaultAgiRootForSnapshot } from './package-root.js'
 
 export const DSH_SESSION_ERROR_CODES = {
   AST_DSH_CONFIG_INVALID: 'AST_DSH_CONFIG_INVALID',
@@ -489,6 +490,21 @@ export function spawnDshRoleProcess(options: DshSessionOptions): DshRoleProcessH
       DSH_HOME: dshHome,
       DSH_AGENTS_HOME: join(tempDir, 'agents-home'),
       DSH_TELEMETRY_DISABLED: '1',
+    }
+    // dsh plugins resolve AGI skill/manifest files from env; in a packaged
+    // snapshot the AGI root is the package root, not a sibling checkout.
+    if (env.AST_AGI_ROOT === undefined || env.AST_AGI_ROOT.trim().length === 0) {
+      env.AST_AGI_ROOT = defaultAgiRootForSnapshot(RUNTIME_DHS_LAYOUT.runtimeRoot)
+    }
+    const defaultManifestPath = join(
+      RUNTIME_DHS_LAYOUT.runtimeRoot,
+      'packages',
+      'contracts',
+      'generated',
+      'runtime-manifest.json',
+    )
+    if ((env.AST_MANIFEST_PATH === undefined || env.AST_MANIFEST_PATH.trim().length === 0) && existsSync(defaultManifestPath)) {
+      env.AST_MANIFEST_PATH = defaultManifestPath
     }
     const args = ['--profile', options.profile, '--patch', patchPath]
     let child: DshChildLike

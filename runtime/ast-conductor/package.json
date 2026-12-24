@@ -18,7 +18,7 @@
     "ast": "tsx packages/cli/src/index.ts",
     "build:schemas": "tsx scripts/build-schemas.ts",
     "build:presets": "tsx scripts/build-presets.ts",
-    "build": "node -e \"console.error('ast-conductor: build is not implemented yet (T1.1 skeleton)'); process.exit(1)\"",
+    "build": "node scripts/build-cli-package.mjs",
     "lint": "node -e \"console.error('ast-conductor: lint is not implemented yet (T1.1 skeleton)'); process.exit(1)\"",
     "test:routing": "vitest run tests/routing",
     "test:e2e": "vitest run tests/e2e",
@@ -26,7 +26,8 @@
     "demo:ast-run": "tsx scripts/demo-ast-run.ts",
     "canary": "tsx scripts/canary.ts",
     "test:canary": "vitest run tests/e2e/canary.test.ts",
-    "test:cli": "vitest run tests/chat tests/chat-commands.test.ts tests/cli-commands.test.ts tests/integration/approval.test.ts"
+    "test:cli": "vitest run tests/chat tests/chat-commands.test.ts tests/cli-commands.test.ts tests/integration/approval.test.ts",
+    "pack:cli": "node scripts/build-cli-package.mjs && npm pack ./dist-package --pack-destination ./dist-package"
   },
   "dependencies": {
     "@ast/contracts": "workspace:*"
@@ -35,6 +36,7 @@
     "@types/node": "26.6.12",
     "tsx": "4.23.16",
     "typescript": "5.9.3",
-    "vitest": "5.1.2"
+    "vitest": "5.1.2",
+    "esbuild": "0.28.2"
   }
 }
