@@ -89,7 +89,7 @@ governor_review: required=false reviewer=(none) added=false
 status: pending
 runId: run-682d4f59-c15f-4bfc-941a-074259bbd388
 receipt: /var/folders/.../T/ast-demo-run-dKkQTS/project/.ast/runs/run-682d4f59-c15f-4bfc-941a-074259bbd388/receipt.json
-contract_hash: e594c0812fcf74477bafdd46aa89008e0aa36485eaba3951780397e7d45041cd
+contract_hash: afb99e649f98c6eb1f5c5af36aafd6805c985cef43fb009dd50958712d1d076f
 policy_hash: 4c0e73b90c52fefa6703268747d9116c75b404034cb95dfe5190b871364d6c5b
 agents_invoked: ceo, cto
 skills_invoked: 28
@@ -108,9 +108,9 @@ artifacts: 2 (决策备忘录, 架构决策记录)
 ### 证据要点
 
 - **契约（canonical vs effective）**：
-  - canonical manifest：`contract_hash = ee10b883b78611463d173da07add4c975d9ff10ae351f2d184b2ff4b01ec842e`，AGI commit `505d626d5b9442fc94e922e04e816ee515e6ad6b`，14 roles / 880 skills。
-  - 本次 demo 运行在 `examples/project-overlay` 上：overlay 新增本地角色 `project:local-echo`（+1）与本地技能 `project:local-echo-skill`（+1），并把该技能绑定到 `ceo` 与 `project:local-echo`。effective manifest 为 **15 roles / 881 skills**，`contract_hash = e594c0812fcf74477bafdd46aa89008e0aa36485eaba3951780397e7d45041cd`（`overlay_hash = ccf4e6e5e337…`）。
-  - `examples/project-overlay/.ast/config.json` 的 `contract.ref` 绑定 AGI commit `505d626d5b9442fc94e922e04e816ee515e6ad6b`，与 manifest `source.commit` 一致。
+  - canonical manifest：`contract_hash = 8e2122a0d53bc2a2101a03efac39355a65fc7fe00833dcba2bc7899a001c6464`，AGI commit `7295477ba90c03ae9a4aac2af5d904485139b7b2`，14 roles / 880 skills。
+  - 本次 demo 运行在 `examples/project-overlay` 上：overlay 新增本地角色 `project:local-echo`（+1）与本地技能 `project:local-echo-skill`（+1），并把该技能绑定到 `ceo` 与 `project:local-echo`。effective manifest 为 **15 roles / 881 skills**，`contract_hash = afb99e649f98c6eb1f5c5af36aafd6805c985cef43fb009dd50958712d1d076f`（`overlay_hash = a16fc1d126fd…`）。
+  - `examples/project-overlay/.ast/config.json` 的 `contract.ref` 绑定 AGI commit `7295477ba90c03ae9a4aac2af5d904485139b7b2`，与 manifest `source.commit` 一致。
   - `policy_hash = 4c0e73b90c52fefa6703268747d9116c75b404034cb95dfe5190b871364d6c5b`：overlay 未改 policy，因此与 canonical 相同。
 - **runId**：`run-<uuid>`，每次运行新生成；示例 `run-682d4f59-c15f-4bfc-941a-074259bbd388`。
 - **回执**：落盘 `<runsDir>/<runId>/receipt.json` + `events.jsonl`，通过 `validateReceipt`；本次演示状态为 `pending`——因为两角色 mock 路由的 plan 没有 Governor 复核任务（`governor_review.required=false`），`deriveReceiptVerification` 在无 Governor 任务时保持原 pending 形状，不伪造 evidence/verified。若 plan 含 Governor 复核任务且结构化 `governor.review` 裁决为 approve、产物 `governor-review.json` 与全部 verification checks 通过，则回执可为 `verified`（见 `pnpm canary --mock`）。

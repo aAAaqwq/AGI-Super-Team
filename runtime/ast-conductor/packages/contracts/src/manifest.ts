@@ -741,6 +741,17 @@ export interface ManifestCheckResult {
   reason?: string
 }
 
+
+function canonicalWithoutSourceCommit(manifest: RuntimeManifest): string {
+  const clone = JSON.parse(JSON.stringify(manifest)) as RuntimeManifest
+  delete (clone.source as { commit?: string }).commit
+  return JSON.stringify(clone)
+}
+
+function sameManifestContentExceptSourceCommit(a: RuntimeManifest, b: RuntimeManifest): boolean {
+  return canonicalWithoutSourceCommit(a) === canonicalWithoutSourceCommit(b)
+}
+
 /** Compare a generated manifest file with a fresh compile from `ref`. */
 export function checkManifestFile(agiRoot: string, ref: string, manifestPath: string): ManifestCheckResult {
   const expected = compileRuntimeManifest({ agiRoot, ref })
@@ -757,6 +768,7 @@ export function checkManifestFile(agiRoot: string, ref: string, manifestPath: st
     }
   }
   let existingHash: string | undefined
+  let existingManifest: RuntimeManifest | undefined
   if (existingText === expectedText) {
     return {
       fresh: true,
@@ -770,8 +782,25 @@ export function checkManifestFile(agiRoot: string, ref: string, manifestPath: st
     const parsed: unknown = JSON.parse(existingText)
     const manifest = validateRuntimeManifest(parsed, { verifyHash: false })
     existingHash = manifest.contract_hash
+    existingManifest = manifest
   } catch {
     existingHash = undefined
+  }
+  // A branch/merge commit changes `source.commit` without changing canonical
+  // content. Compare everything else (contract_hash already covers roles,
+  // hierarchy, skills, kits, policy, taxonomy and config file hashes).
+  if (
+    existingManifest !== undefined &&
+    existingHash === expected.contract_hash &&
+    sameManifestContentExceptSourceCommit(existingManifest, expected)
+  ) {
+    return {
+      fresh: true,
+      expectedText,
+      expectedHash: expected.contract_hash,
+      existingText,
+      existingHash: expected.contract_hash,
+    }
   }
   const reason =
     existingHash === undefined

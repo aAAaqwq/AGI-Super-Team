@@ -1,5 +1,5 @@
 # GENERATED — do not edit by hand; regenerate with `pnpm build:presets`
-# Source: packages/contracts/generated/runtime-manifest.json (AGI-Super-Team@505d626d5b94, contract_hash=ee10b883b78611463d173da07add4c975d9ff10ae351f2d184b2ff4b01ec842e)
+# Source: packages/contracts/generated/runtime-manifest.json (AGI-Super-Team@7295477ba90c, contract_hash=8e2122a0d53bc2a2101a03efac39355a65fc7fe00833dcba2bc7899a001c6464)
 # Role preset ast-ceo: CEO (Elon Musk) (role=ceo)
 - insert:
     - id: "preset-ast-ceo"

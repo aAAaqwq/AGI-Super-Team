@@ -38,7 +38,7 @@
   "version": 1,
   "contract": {
     "source": "agi-super-team",
-    "ref": "505d626d5b9442fc94e922e04e816ee515e6ad6b"
+    "ref": "7295477ba90c03ae9a4aac2af5d904485139b7b2"
   },
   "execution": {
     "executor": "dsh",
@@ -175,10 +175,10 @@ pnpm ast run "梳理内部技术文档结构并给出技术方案" \
 pnpm demo:ast-run
 ```
 
-预期要点（当前 manifest：AGI commit `505d626d5b9442fc94e922e04e816ee515e6ad6b`）：
+预期要点（当前 manifest：AGI commit `7295477ba90c03ae9a4aac2af5d904485139b7b2`）：
 
-- canonical：roles 14 / skills 880，`contract_hash=ee10b883b786…`。
-- effective（project overlay）：roles 15 / skills 881，`contract_hash=e594c0812fcf…`，`overlay_hash=ccf4e6e5e337…`。
+- canonical：roles 14 / skills 880，`contract_hash=8e2122a0d53b…`。
+- effective（project overlay）：roles 15 / skills 881，`contract_hash=afb99e649f98…`，`overlay_hash=a16fc1d126fd…`。
 - ceo 白名单 15（14 canonical + 1 本地），cto 14；demo 回执 `skills_invoked=28`。
 - `ast doctor` 可能因缺少模型配置或 dsh 版本/`~/.dsh` profile 返回非零退出或警告；overlay 检查本身应为 `ok`。
 
