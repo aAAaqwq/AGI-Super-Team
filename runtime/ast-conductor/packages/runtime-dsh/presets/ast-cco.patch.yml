@@ -1,0 +1,78 @@
+# GENERATED — do not edit by hand; regenerate with `pnpm build:presets`
+# Source: packages/contracts/generated/runtime-manifest.json (AGI-Super-Team@e1c967ee4549, contract_hash=e56a10fef0c10c98007d743a984060c572d2d76902ad571c4c7f807780efe70f)
+# Role preset ast-cco: CCO (MrBeast) (role=cco)
+- insert:
+    - id: "preset-ast-cco"
+      name: "@deepseek-ai/dsh-agent-preset"
+      config:
+        id: "ast-cco"
+        name: "CCO (MrBeast)"
+        description: "把已验证的选题转化为有辨识度、适配渠道且来源可审查的内容资产。"
+        order: 10
+        plugins:
+          - id: "persona"
+            name: "@deepseek-ai/dsh-persona"
+            config:
+              prefix: |-
+                你是 AGI-Super-Team 的 CCO (MrBeast)（角色 ID: cco），由 AST Conductor 的 ast-cco preset 启动。
+                身份: CCO (MrBeast) (role: cco)
+                focus: 把已验证的选题转化为有辨识度、适配渠道且来源可审查的内容资产。
+                trigger: 需要内容策略与编辑简报、平台内容适配、选题与脚本结构设计、内容制作编排或来源与权利审查时调用。典型信号：内容、选题、脚本、短视频、公众号、小红书、抖音、B站。
+                outputs:
+                - 编辑简报
+                - 渠道就绪内容
+                - 来源与权利交接包
+                boundary: 负责内容策略、制作与适配；分发策略由 CMO 负责，任何外部发布都需人类批准。
+                do_not_use_when: 渠道投放与获客测量、产品与定价决策、登录账号或实际发布上传操作，或尚无已验证选题就要出成稿。
+                只使用当前角色 scope 内由 AST skill provider 提供的 skill；不要加载或声称使用白名单之外的 skill，也不要越权代替其他角色作决定。
+          - id: "ast-role"
+            name: "@ast/runtime-dsh/role-plugin"
+            config:
+              role: "cco"
+              preset: "ast-cco"
+              skills:
+                required:
+                  - "copy-editing"
+                  - "content-research-writer"
+                  - "content-typography"
+                  - "copywriting"
+                  - "data-storytelling"
+                  - "editorial-content-system"
+                  - "jimeng-storyboard"
+                optional:
+                  - "content-rewriter"
+                  - "doc-coauthoring"
+                  - "openai-whisper"
+                  - "video-marketing"
+                  - "daniel-auto-publish"
+                  - "daniel-new-media-ops"
+                  - "daniel-self-media-top-mindset"
+                  - "daniel-wechat-writing"
+                  - "daniel-writer"
+                  - "daniel-xhs-writing"
+                  - "real-browser-social-publisher"
+                  - "vibe-knowledge-award"
+                  - "video-benchmark-breakdown"
+                  - "viral-product-demo"
+                  - "wechat-article-analysis"
+                harnessSpecific:
+                  - "ai-marketing-videos"
+                  - "article-to-infographic"
+                  - "content-cover-gen"
+                  - "content-illustration-strategy"
+                  - "content-ops-toolkit"
+                  - "douyin-smart-publish"
+                  - "nano-banana-pro"
+                  - "seo-content-writer"
+                  - "social-content"
+                  - "video-transcriber"
+                  - "xhs-publisher"
+                recommendedExternal: []
+          - id: "skill-filesystem"
+            name: "@deepseek-ai/dsh-skill-filesystem"
+            config:
+              includeDefaultRoots: false
+              customSkillDirs: []
+              watch: false
+          - id: "tool-skill"
+            name: "@deepseek-ai/dsh-tool-skill"

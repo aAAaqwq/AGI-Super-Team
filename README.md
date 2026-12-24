@@ -16,7 +16,7 @@
 
 AGI Super Team is a versioned **Agents + Skills team system**, not a Codex-only plugin. One organizational contract — **14 top-level roles, 92 optional specialists, 8 outcome Teams, reusable Skills, and explicit human approval** — installs into **22 local AI coding clients** (Claude Code, Codex, OpenClaw, Hermes, DeepSeek Harness, and 17 more) through explicit adapters. Each adapter maps that contract to what the target client actually supports.
 
-The repository owns versioned instructions, selection rules, and safe installation. Your AI client owns the model, tools, credentials, and execution.
+The repository owns versioned instructions, selection rules, and safe installation. Your AI client owns the model, tools, credentials, and execution. A separate runtime layer under [`runtime/ast-conductor/`](./runtime/ast-conductor/) is in development preview and will consume this canonical contract read-only; it is not a second content authority.
 
 [**Explore the website →**](https://aaaaqwq.github.io/AGI-Super-Team/)
 
@@ -262,7 +262,7 @@ The animation uses sanitized paths and is illustrative, not runtime evidence. Re
 
 ```mermaid
 flowchart LR
-  subgraph R["AGI Super Team repository: versioned content, not a runtime"]
+  subgraph R["AGI Super Team repository: asset plane (content authority)"]
     S["skills/<br/>reusable playbooks"]
     A["agents/<br/>14 top-level roles + 92 optional specialists"]
     M["team-manifest.json<br/>8 kits + skill mappings"]
@@ -286,9 +286,21 @@ flowchart LR
   M --> V
   I --> V
   V --> E["Repository receipt<br/>structure + install safety"]
+
+  subgraph RT["Runtime plane: runtime/ast-conductor/ (preview)"]
+    AST["AST Conductor<br/>independent package + CI"]
+  end
+  S -. "read-only canonical input" .-> AST
+  M -. "read-only canonical input" .-> AST
 ```
 
 Sources of truth: [`config/team-manifest.json`](./config/team-manifest.json) owns Agents, kits, and Skill assignments; [`config/repository-architecture.json`](./config/repository-architecture.json) owns Modules, path owners, generated lineage, and Adapter status; [`scripts/repository_model.py`](./scripts/repository_model.py) is the shared inventory model used by validation and generation. [`agents/`](./agents/) and [`skills/`](./skills/) are authored inputs; [`catalog/`](./catalog/) is generated output and never an inventory source; [`config/external-skill-sources.json`](./config/external-skill-sources.json) records tombstones for removed machine-local links, including unresolved provenance fields. README text and generated catalog files are not inventory sources.
+
+The runtime plane is registered as `implementation` (never generated output, navigation, or authored authority). It reads these authorities read-only and never contributes a canonical `SKILL.md` entrypoint.
+
+## 🧱 Runtime layer (in development, preview)
+
+[`runtime/ast-conductor/`](./runtime/ast-conductor/) is an independent package (separate workspace and CI job) for the AST Conductor orchestration runtime. It is designed to read canonical `config/` and `skills/` contracts read-only, and later releases will provide `ast chat` and `ast run`. No `ast` command is available or shipped from this repository yet, and the runtime layer does not affect the canonical Skill inventory. See the [runtime package README](./runtime/ast-conductor/README.md).
 
 ## 🧠 Team topology
 
@@ -312,7 +324,7 @@ The generic path requires Bash and Node.js; repository verification also require
 
 ## 🛡️ Boundaries and human approval
 
-AGI Super Team is not a model, autonomous orchestrator, or agent runtime. Installing files does not make a harness load or execute them automatically.
+The asset layer of AGI Super Team is not a model, autonomous orchestrator, or agent runtime; the optional runtime layer under `runtime/ast-conductor/` is a separate development-preview package and does not change the asset-layer boundary. Installing files does not make a harness load or execute them automatically.
 
 - Preview is the default and performs no writes; `--install` is the explicit write boundary. Reapplying the same selection is idempotent, differing managed destinations are backed up first, symlinked or unsafe destinations are refused, and `--no-agents` / `--no-skills` can narrow the payload. Backups are local recovery aids, not a complete snapshot or uninstall system.
 - Inspect third-party commands and dependencies before execution.

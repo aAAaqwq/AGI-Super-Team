@@ -1,0 +1,57 @@
+{
+  "name": "@ast/runtime-dsh",
+  "version": "0.0.0",
+  "private": true,
+  "description": "AST Conductor dsh execution-plane carrier: ast-conductor profile template, generated role agent presets, and Cordis bundle wiring",
+  "license": "MIT",
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "import": "./src/index.ts",
+      "default": "./src/index.ts"
+    },
+    "./profile": "./src/profile.ts",
+    "./presets": "./src/presets.ts",
+    "./role-plugin": "./src/role-plugin.mjs",
+    "./package.json": "./package.json",
+    "./plugin": "./src/plugin.mjs",
+    "./provider-config": "./src/provider-config.ts",
+    "./session": "./src/session.ts",
+    "./skill-provider": "./src/skill-provider.ts"
+  },
+  "dsh": {
+    "manifestVersion": 1,
+    "bundle": {
+      "patch": [
+        "./profiles/bundle.patch.yml",
+        "./presets/ast-cco.patch.yml",
+        "./presets/ast-cdo.patch.yml",
+        "./presets/ast-ceo.patch.yml",
+        "./presets/ast-cfo.patch.yml",
+        "./presets/ast-clo.patch.yml",
+        "./presets/ast-cmo.patch.yml",
+        "./presets/ast-coo.patch.yml",
+        "./presets/ast-cpo.patch.yml",
+        "./presets/ast-cqo.patch.yml",
+        "./presets/ast-cro.patch.yml",
+        "./presets/ast-cso.patch.yml",
+        "./presets/ast-cto.patch.yml",
+        "./presets/ast-governor.patch.yml",
+        "./presets/ast-pe.patch.yml"
+      ]
+    }
+  },
+  "engines": {
+    "node": "^24.22.3 || >=26.13.1",
+    "dsh": "0.3.0-rc.4"
+  },
+  "scripts": {
+    "build:presets": "tsx ../../scripts/build-presets.ts"
+  },
+  "dependencies": {
+    "@ast/contracts": "workspace:*"
+  }
+}

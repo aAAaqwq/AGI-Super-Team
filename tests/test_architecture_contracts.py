@@ -71,6 +71,20 @@ class ArchitectureContractTests(unittest.TestCase):
         known_modules = {item["id"] for item in self.contract["modules"]}
         self.assertTrue(all(item["module"] in known_modules for item in self.contract["pathOwnership"]))
 
+    def test_runtime_layer_is_registered_as_non_authority_implementation(self) -> None:
+        by_path = {item["path"]: item for item in self.contract["pathOwnership"]}
+        module_ids = {item["id"] for item in self.contract["modules"]}
+        self.assertIn("ast-conductor-runtime", module_ids)
+        for path in ("runtime", "runtime/ast-conductor"):
+            with self.subTest(path=path):
+                self.assertIn(path, by_path)
+                owner = by_path[path]
+                self.assertEqual(owner["role"], "implementation")
+                self.assertEqual(owner["module"], "ast-conductor-runtime")
+                self.assertFalse(owner["authority"])
+                self.assertNotIn("generatedBy", owner)
+                self.assertNotIn("evidenceStatus", owner)
+
     def test_every_tracked_managed_path_has_one_effective_owner(self) -> None:
         self.assertEqual(self.auditor.tracked_ownership_issues(ROOT, self.contract), [])
 

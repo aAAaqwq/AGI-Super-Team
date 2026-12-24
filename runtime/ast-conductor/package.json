@@ -1,0 +1,40 @@
+{
+  "name": "ast-conductor",
+  "version": "0.0.0",
+  "private": true,
+  "description": "AST Conductor — AGI-Super-Team agent-team control plane with a dsh subprocess executor",
+  "license": "MIT",
+  "type": "module",
+  "packageManager": "pnpm@11.7.0",
+  "engines": {
+    "node": "^24.22.3 || >=26.13.1"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "test:contract": "vitest run tests/contract",
+    "sync:agi": "tsx scripts/sync-agi.ts",
+    "validate:contracts": "tsx scripts/validate-contracts.ts",
+    "ast": "tsx packages/cli/src/index.ts",
+    "build:schemas": "tsx scripts/build-schemas.ts",
+    "build:presets": "tsx scripts/build-presets.ts",
+    "build": "node -e \"console.error('ast-conductor: build is not implemented yet (T1.1 skeleton)'); process.exit(1)\"",
+    "lint": "node -e \"console.error('ast-conductor: lint is not implemented yet (T1.1 skeleton)'); process.exit(1)\"",
+    "test:routing": "vitest run tests/routing",
+    "test:e2e": "vitest run tests/e2e",
+    "routing:eval": "tsx scripts/run-routing-eval.ts",
+    "demo:ast-run": "tsx scripts/demo-ast-run.ts",
+    "canary": "tsx scripts/canary.ts",
+    "test:canary": "vitest run tests/e2e/canary.test.ts",
+    "test:cli": "vitest run tests/chat tests/chat-commands.test.ts tests/cli-commands.test.ts tests/integration/approval.test.ts"
+  },
+  "dependencies": {
+    "@ast/contracts": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "tsx": "4.23.16",
+    "typescript": "5.9.3",
+    "vitest": "5.1.2"
+  }
+}

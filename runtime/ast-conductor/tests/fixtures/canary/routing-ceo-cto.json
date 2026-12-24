@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "intent": "跨职能产品发布评审：技术交付与产品结论冲突裁决",
+  "primary": "ceo",
+  "supporting": ["cto"],
+  "team_size": 2,
+  "escalation_reason": "跨职能产品交付涉及产品、技术与管理层结论冲突，需要 CEO 协调并触发独立 Governor 复核",
+  "confidence": 0.9,
+  "assumption": null
+}

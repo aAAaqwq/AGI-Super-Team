@@ -1,0 +1,232 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ast-conductor.local/schemas/project-config.schema.json",
+  "title": "AST Conductor project config (.ast/config.json)",
+  "description": "Project-level incremental overlay configuration. Cannot contain secrets or absolute paths.",
+  "type": "object",
+  "properties": {
+    "version": {
+      "type": "number",
+      "const": 1
+    },
+    "contract": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string",
+          "pattern": "^[a-z0-9-]+$"
+        },
+        "ref": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40,64}$"
+        }
+      },
+      "required": [
+        "source",
+        "ref"
+      ],
+      "additionalProperties": false
+    },
+    "kit": {
+      "type": "string",
+      "pattern": "^(?:[a-z0-9]+(?:-[a-z0-9]+)*|(?:local|project):[a-z0-9]+(?:-[a-z0-9]+)*)$"
+    },
+    "execution": {
+      "type": "object",
+      "properties": {
+        "executor": {
+          "type": "string",
+          "const": "dsh"
+        },
+        "profile": {
+          "type": "string",
+          "minLength": 1
+        },
+        "workspace": {
+          "type": "string",
+          "pattern": "^(?!\\/)(?!~)(?![A-Za-z]:)(?!.*\\\\\\\\)[A-Za-z0-9_.-]+(?:\\/[A-Za-z0-9_.-]+)*$"
+        }
+      },
+      "required": [
+        "executor",
+        "profile",
+        "workspace"
+      ],
+      "additionalProperties": false
+    },
+    "roles": {
+      "type": "object",
+      "properties": {
+        "extra": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^\\.ast\\/roles\\/[a-z0-9]+(?:-[a-z0-9]+)*$"
+          }
+        }
+      },
+      "required": [
+        "extra"
+      ],
+      "additionalProperties": false
+    },
+    "skills": {
+      "type": "object",
+      "properties": {
+        "extraRoots": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^(?!\\/)(?!~)(?![A-Za-z]:)(?!.*\\\\)(?!.*(?:^|\\/)\\.\\.(?:\\/|$))(?!.*(?:^|\\/)\\.(?:\\/|$))[A-Za-z0-9_.-]+(?:\\/[A-Za-z0-9_.-]+)*$"
+          }
+        },
+        "bindings": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^(?:[a-z0-9]+(?:-[a-z0-9]+)*|(?:local|project):[a-z0-9]+(?:-[a-z0-9]+)*)$"
+          },
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^(?:[a-z0-9]+(?:[-_][a-z0-9]+)*|(?:local|project):[a-z0-9]+(?:[-_][a-z0-9]+)*)$"
+            }
+          }
+        }
+      },
+      "required": [
+        "extraRoots",
+        "bindings"
+      ],
+      "additionalProperties": false
+    },
+    "memory": {
+      "type": "object",
+      "properties": {
+        "l3Path": {
+          "type": "string",
+          "pattern": "^(?!\\/)(?!~)(?![A-Za-z]:)(?!.*\\\\)(?!.*(?:^|\\/)\\.\\.(?:\\/|$))(?!.*(?:^|\\/)\\.(?:\\/|$))[A-Za-z0-9_.-]+(?:\\/[A-Za-z0-9_.-]+)*$"
+        },
+        "knowledgeRoots": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^(?!\\/)(?!~)(?![A-Za-z]:)(?!.*\\\\\\\\)[A-Za-z0-9_.-]+(?:\\/[A-Za-z0-9_.-]+)*$"
+          }
+        }
+      },
+      "required": [
+        "l3Path",
+        "knowledgeRoots"
+      ],
+      "additionalProperties": false
+    },
+    "policy": {
+      "type": "object",
+      "properties": {
+        "preset": {
+          "type": "string",
+          "enum": [
+            "standard",
+            "strict"
+          ]
+        },
+        "humanApprovalRequired": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "maxDepth": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4
+        },
+        "maxConcurrentChildren": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8
+        },
+        "allowUndeclaredTools": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "models": {
+      "type": "object",
+      "properties": {
+        "baseURL": {
+          "type": "string",
+          "pattern": "^https?:\\/\\/[^\\s]+$"
+        },
+        "apiKeyEnv": {
+          "type": "string",
+          "pattern": "^[A-Z][A-Z0-9_]*$"
+        },
+        "defaultModel": {
+          "type": "string",
+          "minLength": 1
+        },
+        "roleModels": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^(?:[a-z0-9]+(?:-[a-z0-9]+)*|(?:local|project):[a-z0-9]+(?:-[a-z0-9]+)*)$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "timeoutMs": {
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 600000
+        },
+        "streamIdleTimeoutMs": {
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 3600000
+        }
+      },
+      "required": [
+        "baseURL",
+        "apiKeyEnv",
+        "defaultModel"
+      ],
+      "additionalProperties": false
+    },
+    "ui": {
+      "type": "object",
+      "properties": {
+        "panels": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "org",
+              "skills",
+              "runs",
+              "memory",
+              "reviews",
+              "receipts"
+            ]
+          }
+        }
+      },
+      "required": [
+        "panels"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "version",
+    "contract",
+    "execution"
+  ],
+  "additionalProperties": false
+}

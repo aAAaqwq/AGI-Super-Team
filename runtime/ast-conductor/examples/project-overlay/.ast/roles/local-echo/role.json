@@ -1,0 +1,14 @@
+{
+  "name": "Local Echo",
+  "focus": "Echo a request with a concise structured recap for project-local overlay smoke tests.",
+  "trigger": "Use when a project-local role is needed to echo a request, recap local context, or verify .ast overlay discovery.",
+  "outputs": ["Local echo summary", "Overlay smoke-test note"],
+  "boundary": "Limited to project-local overlay smoke checks; canonical policy, approval floors, and skill whitelists still apply.",
+  "doNotUseWhen": "Do not use for canonical AGI executive decisions or any work outside the project overlay.",
+  "skills": {
+    "required": [],
+    "optional": [],
+    "harnessSpecific": [],
+    "recommendedExternal": []
+  }
+}

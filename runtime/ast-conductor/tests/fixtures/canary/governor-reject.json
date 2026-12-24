@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "decision": "reject",
+  "rationale": "Manager 交付物缺少可复核的执行证据，拒绝放行并升级风险",
+  "reviewedArtifacts": ["ceo-decision.json", "manager-output.json"],
+  "checks": [
+    {
+      "name": "evidence_complete",
+      "passed": false,
+      "detail": "manager-output.json 缺少验证步骤与证据引用"
+    },
+    {
+      "name": "skill_boundaries_respected",
+      "passed": true,
+      "detail": "技能调用均在角色白名单内"
+    }
+  ],
+  "evidence": [
+    {
+      "kind": "observation",
+      "description": "复核发现 manager-output 未附可复核证据，放行门决定为 reject",
+      "ref": "manager-output.json"
+    }
+  ]
+}

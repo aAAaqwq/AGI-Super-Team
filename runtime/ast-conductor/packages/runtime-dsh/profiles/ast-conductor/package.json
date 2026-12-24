@@ -1,0 +1,17 @@
+{
+  "name": "dsh-profile-ast-conductor",
+  "private": true,
+  "dependencies": {
+    "@ast/runtime-dsh": "file:__RUNTIME_PACKAGE_DIR__"
+  },
+  "dsh": {
+    "profile": {
+      "bundles": [
+        "@deepseek-ai/dsh-base",
+        "@deepseek-ai/dsh-sdk-app",
+        "@deepseek-ai/dsh-sdk-preset",
+        "@ast/runtime-dsh"
+      ]
+    }
+  }
+}

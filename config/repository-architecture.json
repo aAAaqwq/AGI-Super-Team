@@ -287,6 +287,26 @@
       ],
       "leverage": "Recorded terminology and decisions reduce contradictory future edits.",
       "locality": "Stable terms live in CONTEXT while consequential decisions live in numbered ADRs."
+    },
+    {
+      "id": "ast-conductor-runtime",
+      "title": "AST Conductor runtime layer",
+      "interface": "runtime/ast-conductor/ is an independent package and CI job whose runtime reads canonical config/*.json and skills/*/SKILL.md read-only.",
+      "implementations": [
+        "runtime/ast-conductor"
+      ],
+      "ownershipPrefixes": [
+        "runtime"
+      ],
+      "depth": "boundary",
+      "seams": [
+        "skill-library",
+        "team-composition",
+        "verification-evidence",
+        "governance-memory"
+      ],
+      "leverage": "One implementation boundary adds runtime orchestration without changing canonical skill counts, catalog discovery, or asset authority.",
+      "locality": "The runtime package keeps its own workspace, CI job, and tests under runtime/ast-conductor/."
     }
   ],
   "pathOwnership": [
@@ -957,6 +977,18 @@
       "path": "requirements-dev.txt",
       "role": "implementation",
       "module": "verification-evidence",
+      "authority": false
+    },
+    {
+      "path": "runtime",
+      "role": "implementation",
+      "module": "ast-conductor-runtime",
+      "authority": false
+    },
+    {
+      "path": "runtime/ast-conductor",
+      "role": "implementation",
+      "module": "ast-conductor-runtime",
       "authority": false
     },
     {

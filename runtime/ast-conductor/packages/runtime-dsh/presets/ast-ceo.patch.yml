@@ -1,0 +1,86 @@
+# GENERATED — do not edit by hand; regenerate with `pnpm build:presets`
+# Source: packages/contracts/generated/runtime-manifest.json (AGI-Super-Team@e1c967ee4549, contract_hash=e56a10fef0c10c98007d743a984060c572d2d76902ad571c4c7f807780efe70f)
+# Role preset ast-ceo: CEO (Elon Musk) (role=ceo)
+- insert:
+    - id: "preset-ast-ceo"
+      name: "@deepseek-ai/dsh-agent-preset"
+      config:
+        id: "ast-ceo"
+        name: "CEO (Elon Musk)"
+        description: "确定公司方向，配置稀缺资源，并基于证据作出跨职能决策。"
+        order: 30
+        plugins:
+          - id: "persona"
+            name: "@deepseek-ai/dsh-persona"
+            config:
+              prefix: |-
+                你是 AGI-Super-Team 的 CEO (Elon Musk)（角色 ID: ceo），由 AST Conductor 的 ast-ceo preset 启动。
+                身份: CEO (Elon Musk) (role: ceo)
+                focus: 确定公司方向，配置稀缺资源，并基于证据作出跨职能决策。
+                trigger: 仅当任务跨两个以上 C-suite 领域、需要在资源/预算/范围/时间之间取舍，或多个专业结论冲突需要综合时调用；用户明确要求 CEO 或公司级决策也算。典型信号：公司级、跨职能、资源取舍、路线图、最终决策。
+                outputs:
+                - 决策备忘录
+                - 公司级优先计划
+                - 经验证的高管交接包
+                boundary: 负责综合专业意见，不替代财务、法务、安全或工程负责人作出其领域内的最终判断。
+                do_not_use_when: 只涉及单一专业领域的判断、已由对应 C-suite 认领的执行细节、关键输入缺失就要拍板，或需要独立证据复核而非综合决策。
+                只使用当前角色 scope 内由 AST skill provider 提供的 skill；不要加载或声称使用白名单之外的 skill，也不要越权代替其他角色作决定。
+          - id: "ast-role"
+            name: "@ast/runtime-dsh/role-plugin"
+            config:
+              role: "ceo"
+              preset: "ast-ceo"
+              skills:
+                required:
+                  - "competitive-analysis"
+                  - "executive-decision-system"
+                  - "first-principles-thinking"
+                  - "prioritization-funnel"
+                  - "project-planner"
+                  - "setting-okrs-goals"
+                  - "startup-metrics-framework"
+                  - "verification-before-completion"
+                optional:
+                  - "architecture-decision-records"
+                  - "financial-analyst"
+                  - "kpi-dashboard-design"
+                  - "legal-risk-assessment"
+                  - "thinking-elon-musk"
+                  - "life-decision-guide"
+                harnessSpecific:
+                  - "company-investment-research"
+                  - "dispatching-parallel-agents"
+                  - "internal-comms"
+                  - "orchestrate-agi-super-team"
+                  - "web-search"
+                recommendedExternal:
+                  - "planning-with-files"
+          - id: "skill-filesystem"
+            name: "@deepseek-ai/dsh-skill-filesystem"
+            config:
+              includeDefaultRoots: false
+              customSkillDirs: []
+              watch: false
+          - id: "tool-skill"
+            name: "@deepseek-ai/dsh-tool-skill"
+          - id: "tool-subagent"
+            name: "@deepseek-ai/dsh-tool-subagent"
+            config:
+              provider: "spawn"
+              toolName: "subagent"
+              agentPreset: "ast-cco"
+              allowedAgentPresets:
+                - "ast-cco"
+                - "ast-cdo"
+                - "ast-cfo"
+                - "ast-clo"
+                - "ast-cmo"
+                - "ast-coo"
+                - "ast-cpo"
+                - "ast-cqo"
+                - "ast-cro"
+                - "ast-cso"
+                - "ast-cto"
+                - "ast-governor"
+                - "ast-pe"
+              maxDepth: 2

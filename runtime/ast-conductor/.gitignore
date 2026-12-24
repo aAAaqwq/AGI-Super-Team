@@ -1,0 +1,29 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+lib/
+*.tsbuildinfo
+
+# Local runtime state (project `.ast/` data, never committed)
+.ast/memory/
+.ast/runs/
+.ast/*.sqlite
+.ast/*.sqlite-*
+
+# Test / tooling caches
+coverage/
+.vitest/
+DS_Store
+
+# Secrets — never on disk in the repo
+.env
+.env.*
+!.env.example
+
+# NOTE: packages/contracts/generated/ is intentionally NOT ignored.
+# Generated contracts (runtime-manifest.json etc.) are committed and hash-checked.
+
+# Example project overlay config files are intentionally tracked (root .gitignore ignores config.json broadly)
+!examples/project-overlay/.ast/config.json

@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "contract": {
+    "source": "agi-super-team",
+    "ref": "e1c967ee45499267025726e50fea2d60d32aced5"
+  },
+  "execution": {
+    "executor": "dsh",
+    "profile": "ast-conductor",
+    "workspace": "."
+  },
+  "roles": {
+    "extra": [".ast/roles/local-echo"]
+  },
+  "skills": {
+    "extraRoots": [".ast/skills"],
+    "bindings": {
+      "ceo": ["project:local-echo-skill"],
+      "project:local-echo": ["project:local-echo-skill"]
+    }
+  },
+  "ui": {
+    "panels": ["org", "skills", "runs", "receipts"]
+  }
+}

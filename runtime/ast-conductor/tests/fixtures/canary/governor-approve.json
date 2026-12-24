@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "decision": "approve",
+  "rationale": "CEO 决策与 CTO 交付物均带可复核证据，白名单与人工门约束满足，可放行进入综合阶段",
+  "reviewedArtifacts": ["ceo-decision.json", "manager-output.json"],
+  "checks": [
+    {
+      "name": "evidence_complete",
+      "passed": true,
+      "detail": "被审产物与任务观察证据齐全"
+    },
+    {
+      "name": "skill_boundaries_respected",
+      "passed": true,
+      "detail": "技能调用均在角色白名单内"
+    }
+  ],
+  "evidence": [
+    {
+      "kind": "review",
+      "description": "独立复核 CEO 决策与 Manager 交付物，未发现未解决异议",
+      "ref": "ceo-decision.json,manager-output.json"
+    },
+    {
+      "kind": "observation",
+      "description": "Governor 任务在独立会话中完成复核并记录放行门决定",
+      "ref": "governor-review.json"
+    }
+  ]
+}

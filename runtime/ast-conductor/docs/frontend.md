@@ -1,0 +1,69 @@
+# 前端规划（v1 不做，仅预留）
+
+> 状态：**设计预留，未实现**。当前仓库没有 `packages/ui`、没有 Web/Electron 应用、没有 UI 构建脚本或前端测试；`ast --help` 中的 `ui.panels` 配置与 `docs/frontend.md` 一样只是接口占位。请勿将本文描述当作已有功能。
+
+## 1. v1 边界
+
+v1 的唯一展示面是 CLI（`packages/cli`）：
+
+- `ast chat`：Ink 8 + React 19 终端交互（流式文本、路由假设横幅、工具/委派/技能过程、斜杠命令、会话恢复、人工审批 y/n、Ctrl-C 取消）。
+- `ast run`：单发 run，人读报告或 `--json`。
+- `ast doctor` / `sessions` / `receipts` / `memory review` / `skills list` / `version`：只读或审计型命令。
+- 渲染逻辑与协议解耦：conductor 事件通过 `ConductorEvent` 进入 `packages/cli/src/render/*` 与 Ink 组件，不把业务规则写进界面。
+
+明确不做：
+
+- 不做 Web 面板、Electron/Tauri 桌面壳、图形化组织图/任务 DAG、Playwright UI e2e。
+- 不引入前端构建链（Vite）或 UI 依赖到 runtime workspace。
+- 不提供 HTTP/WebSocket server；CLI 与 conductor 同进程。
+- `.ast/config.json` 的 `ui.panels` 只是 `ProjectConfigSchema` 的声明枚举（`org` / `skills` / `runs` / `memory` / `reviews` / `receipts`），当前没有消费方。
+
+## 2. 未来前端的目标
+
+目标是复用 dsh 的客户端 UI 插件体系（`dsh-client-ui-*` 的 Slot/Factory 与共享 React 模块），在 AST Conductor 的 Client API 之上提供六个只读/复核视图，而不是再写一套状态与业务逻辑：
+
+| 视图 | 数据源（Conductor API） | 主要操作 | 约束 |
+|---|---|---|---|
+| **组织 org** | `manifest.roles`、`hierarchy`、`kits`、`.ast/` effective overlay、`ast doctor --json` | 查看角色边界/skill 白名单/委派关系/父级；对比 canonical 与 effective 差异 | 只读；不能在前端改 canonical 组织或 `.ast/` 文件。 |
+| **技能 skills** | `manifest.skills`、`Role.skills`；`ast skills list` 对应 Conductor API | 按角色/分类/风险查看白名单与 hash；显示本地技能来源 `.ast/skills` | 只读；加载/启用仍由 manifest 与 SkillBinder 决定。 |
+| **运行 runs** | `Conductor.submit()` 的事件流、`listSessions()`、RunStore 事件 | 实时流式事件、路由假设、任务 wave/DAG、工具/委派/技能加载、会话恢复 | 事件只来自 conductor；前端不直接读 `events.jsonl` 或 dsh 进程。 |
+| **记忆 memory** | `Conductor.memoryReview()`、`listCandidates()` | 浏览 L3 candidate/verified、来源事件、风险与标签 | 只读；不提供绕过 `ast memory review` 的直接写库入口。 |
+| **复核 reviews** | `proposeDiff()` / `approveDiff()` / `rejectDiff()`；`ApprovalBroker` 的审批记录 | 查看 canonical/vault 待审 unified diff、输入 reviewer/reason 做决定；不可逆动作人工审批 | 决定只写审计（`applied:false, written:false`）；hard gate 不可绕过；审批超时/关闭按拒绝。 |
+| **回执 receipts** | `getReceipt(runId)`、`ast receipts show --json` | 查看 contract_hash/policy_hash/agents/skills/artifacts/evidence/approvals/status | 只读；`verified` 由 conductor 的结构化 Governor 证据链推导，UI 不得自行标记。 |
+
+## 3. 技术形态与选型（待评估后定）
+
+候选方案（记录方向，尚未做 PoC 决策）：
+
+- **Web 面板（优先复用 dsh 客户端）**：React 19 + Vite（SPEC 目标 Vite 6）+ TypeScript + Tailwind；作为 dsh client UI 插件加载，通过 Slot/Factory 注册上述 6 个面板，与 dsh Web 共享 React 运行时模块表。优点：不必重造桌面壳、与 dsh 现有 settings/会话 UI 同栈；风险：依赖 dsh developer preview 的客户端插件 API，需锁版本并与 ADR 0001 同样的方式做 API spike。
+- **桌面应用（Electron vs Tauri）**：桌面壳待评估：
+  - Electron：可复用 dsh desktop / electron-builder 现有打包经验，生态成熟；体积与内存较大，需处理本地服务生命周期。
+  - Tauri：体积小、Rust 壳 + 系统 WebView；但跨平台 WebView 差异、与 dsh 插件的复用程度、打包签名链需额外验证。
+  - 评估维度：与 dsh client 插件复用度、审批对话框原生能力、离线运行、自动更新、签名/公证、macOS 目标优先。
+- **接口层**：
+  - 继续以 Conductor 的 Client API（`createConductor` 暴露的 `Conductor` 接口）作为唯一业务入口；前端只消费 `ConductorEvent`、`RunResult`、`Receipt`、`MemoryReviewResult` 等类型。
+  - 传输候选：dsh 客户端已有的 Typert RPC / SDK JSON-RPC 通道（若复用 dsh 客户端插件，优先沿用其 RPC 约定）；或在独立 Web 模式下由本地进程暴露受控 JSON-RPC/HTTP 桥。**当前未实现任何 RPC server 或前端传输层**。
+  - 会话/运行状态在 UI 侧只做视图缓存；事实源仍是 RunStore（L2）与 SQLite（L3）；前端不得直接读写 `.ast/memory/ast.sqlite`、`runs/` 或 dsh 内部文件。
+- **图形可视化**：组织图/任务 DAG/记忆来源图可评估 `@xyflow/react`（SPEC 预留）；需要先有稳定的 org/hierarchy 与 wave 数据形状，避免把布局逻辑耦合进界面。
+
+## 4. 与现有 CLI/协议的关系
+
+- `ast chat` 已实现的事件流与斜杠命令（`/route`、`/team`、`/skills`、`/memory`、`/receipt`、`/help`、`/quit`）是未来 UI 面板的行为基线；UI 不新增第二套判定逻辑。
+- 审批：CLI 的 `ApprovalBroker` 已定义 `ApprovalPromptView` / `ApprovalPromptHandler` / `ApprovalRecord`，未来 UI 只需实现同一 handler 接口（弹窗 y/n + 超时/取消），记录格式不变，`mergeApprovalsIntoReceipt` 继续复用。
+- 错误展示：继续遵守「人话 + `AST_*` 编号」；堆栈与诊断细节放折叠诊断面板/日志，不上主界面。
+- 用户面文案遵循项目 `ui-copy-contract` 约束（只保留决定、事实、失败动作）。
+
+## 5. 进入实现前的前置条件
+
+1. dsh 客户端插件 API（Slot/Factory/RPC）与面板生命周期做独立 spike，记录 ADR；不满足则评估独立 Web + 本地 RPC 桥。
+2. 收敛稳定 Conductor Client API 契约（事件类型、审批、memory review、receipt 状态），补契约测试；避免 UI 直接依赖内部 store 形状。
+3. 明确桌面壳选型（Electron/Tauri）与打包/签名/自动更新方案。
+4. 补 Playwright 视觉与交互测试、键盘可达性、明暗主题与 320/768/1024/1440 断点验证后，才把 UI 计入交付。
+5. 回执 `verified` 推导与 canary 证据链已在 mock 路径落地（`pnpm canary --mock`）；live 真实中转仍未验证。UI 只展示结果，不在前端伪造状态。
+
+## 6. 明确不在前端职责内
+
+- 路由/选人/权限/策略判定（唯一源在 contracts/conductor）。
+- 直接启动 dsh 子进程或读取其会话日志。
+- 记忆自动晋升与 canonical/vault 落盘（必须经 conductor/memory 的服务与审计）。
+- 模型密钥展示或存储（配置只含 `apiKeyEnv` 名称，UI 不接触密钥值）。

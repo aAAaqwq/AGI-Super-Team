@@ -1,0 +1,26 @@
+# AST Conductor runtime-dsh bundle patch layer.
+# Applied after @deepseek-ai/dsh-base, @deepseek-ai/dsh-sdk-app and
+# @deepseek-ai/dsh-sdk-preset. Role presets are appended by the per-preset
+# patch files listed after this file in package.json -> dsh.bundle.patch.
+#
+# Host-level AST hooks plugin (T3.4): role resolution reads the bound agent
+# preset (`ast-<role>`), registers per-agent system prompt sections/contexts,
+# and enforces skill/subagent/tool policy in tools/pre-execute. declaredTools
+# is the explicit tool allowlist for the undeclared-tools-denied floor; role
+# configs can extend it only through this config, never widen the floor.
+# Isolate the role-scoped skill catalog: dsh-sdk-app ships global bundled
+# skill providers; disable them so catalog equals the manifest whitelist.
+- id: skill-office
+  disabled: true
+- id: plugin-recommendations
+  disabled: true
+- id: creation-recommendations
+  disabled: true
+
+- insert:
+    - id: ast-host
+      name: '@ast/runtime-dsh/plugin'
+      config:
+        declaredTools:
+          - skill
+          - subagent
