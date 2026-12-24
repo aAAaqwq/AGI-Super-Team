@@ -1,6 +1,6 @@
 ---
 name: uberllm-video-gen
-description: Generate one text-to-video clip through MartLLM (was UberLLM). Use when a video needs a choice of models on one key, a free price check, paid-request confirmation, and a local MP4.
+description: Generate one text-to-video clip through MartLLM (was UberLLM). Use when a video needs a choice of models on one key, a free price check, a confirmed paid request and a local MP4.
 ---
 
 # MartLLM Video Generation
@@ -15,7 +15,7 @@ provider.
 ## Prerequisites
 
 - Python 3.10 or newer; the helper uses only the standard library.
-- A MartLLM API key in `MARTLLM_API_KEY` (https://martllm.com/signup?ref=agent:agi-super-team; prepaid credit).
+- A MartLLM API key in `MARTLLM_API_KEY` (https://martllm.com/signup; prepaid credit).
   Keys look like `mart_...` (older keys `ull_...` still work). The old variable
   `UBERLLM_API_KEY` is still read when `MARTLLM_API_KEY` is not set.
 - Outbound HTTPS access to `api.martllm.com`.
@@ -113,7 +113,7 @@ when you change model or options.
   when a start or end frame is required.
 - Model availability, options and prices change. Check the live list with
   `GET https://api.martllm.com/v1/models?type=video` and prices at
-  https://martllm.com/models?ref=agent:agi-super-team.
+  https://martllm.com/models.
 - A job that reaches `--timeout` keeps running on MartLLM and is billed when it ends.
 - Generated media remains subject to the model's content policies.
 
@@ -135,4 +135,4 @@ the key only to `api.martllm.com`, reading `MARTLLM_API_KEY` (with the old
 - Video models: `https://api.martllm.com/v1/models?type=video`
 - Submit: `POST https://api.martllm.com/v1/video/generations`
 - Poll: `GET https://api.martllm.com/v1/video/generations/{id}`
-- Docs: `https://martllm.com/docs/media?ref=agent:agi-super-team`
+- Docs: `https://martllm.com/docs/media`

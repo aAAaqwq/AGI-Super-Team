@@ -19,7 +19,7 @@ from typing import Any, Callable
 API_BASE = "https://api.martllm.com/v1"
 API_HOST = "api.martllm.com"
 DEFAULT_MODEL = "google/veo-3.1-lite"
-USER_AGENT = "agi-super-team-uberllm-video-gen/1.0"
+USER_AGENT = "agi-super-team-martllm-video-gen/1.0"
 RUNNING = {"queued", "running"}
 TERMINAL_FAILURE = {"failed", "canceled", "expired"}
 TRANSIENT_HTTP_CODES = {408, 429, 500, 502, 503, 504}
@@ -31,6 +31,36 @@ class MartLLMVideoError(RuntimeError):
 
 # Old name, kept so existing callers that catch it keep working.
 UberLLMVideoError = MartLLMVideoError
+
+
+def _is_api_origin(url: str) -> bool:
+    """True only for https://api.martllm.com on the default port: the one place the key goes."""
+    parts = urllib.parse.urlsplit(url)
+    try:
+        port = parts.port
+    except ValueError:
+        return False
+    return parts.scheme == "https" and parts.hostname == API_HOST and port in (None, 443)
+
+
+class _KeySafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Follow redirects, but never carry the API key off https://api.martllm.com.
+
+    urllib copies request headers, Authorization included, onto every redirect by
+    default. Here a redirect to any other scheme, host or port loses the key, and a
+    redirect to plain HTTP is refused.
+    """
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if urllib.parse.urlsplit(newurl).scheme != "https":
+            raise MartLLMVideoError(f"Refusing a redirect to a non-HTTPS URL: {newurl}")
+        new_request = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new_request is not None and not _is_api_origin(newurl):
+            new_request.remove_header("Authorization")
+        return new_request
+
+
+_OPENER = urllib.request.build_opener(_KeySafeRedirectHandler)
 
 
 def _request_json(
@@ -58,7 +88,7 @@ def _request_json(
 
     for attempt in range(attempts):
         try:
-            with urllib.request.urlopen(request, timeout=60) as response:
+            with _OPENER.open(request, timeout=60) as response:
                 result = json.loads(response.read().decode("utf-8"))
                 if not isinstance(result, dict):
                     raise MartLLMVideoError("MartLLM returned a non-object response")
@@ -155,13 +185,14 @@ def download_video(
     sleep: Callable[[float], None] = time.sleep,
 ) -> None:
     headers = {"User-Agent": USER_AGENT}
-    # Result links on api.martllm.com need the same key; never send it to any other host.
-    if urllib.parse.urlsplit(url).hostname == API_HOST:
+    # Result links on api.martllm.com need the same key; never send it anywhere else
+    # (other hosts, lookalike hosts, plain HTTP or another port).
+    if _is_api_origin(url):
         headers["Authorization"] = f"Bearer {api_key}"
     request = urllib.request.Request(url, headers=headers)
     for attempt in range(attempts):
         try:
-            with urllib.request.urlopen(request, timeout=300) as response:
+            with _OPENER.open(request, timeout=300) as response:
                 content = response.read()
             if not content:
                 raise MartLLMVideoError("Downloaded video is empty")
@@ -224,7 +255,9 @@ def _api_key() -> str:
         or os.environ.get("UBERLLM_API_KEY", "").strip()
     )
     if not api_key:
-        raise MartLLMVideoError("MARTLLM_API_KEY is required")
+        raise MartLLMVideoError(
+            "MARTLLM_API_KEY is required (the older UBERLLM_API_KEY also works)"
+        )
     return api_key
 
 
