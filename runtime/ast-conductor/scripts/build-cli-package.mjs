@@ -254,11 +254,25 @@ export HANXAI_CN_API_KEY="<your-key>"
 
 \`<workspace>/.ast/config.json\` 可覆盖 \`~/.ast/config.json\`；设置 \`AST_CONFIG\` 时只使用该文件。不要把密钥写进配置文件。
 
+\`\`\`bash
+ast config                      # 引导式 setup（= ast configure）
+ast config set models.baseURL https://newapi.hanxai.cn/v1
+ast config set models.apiKeyEnv HANXAI_CN_API_KEY
+ast config set models.defaultModel deepseek-v4-flash
+ast config list --json          # effective 配置 + 字段来源（home/project/env/default）
+ast config validate --json      # 配置 / 凭据 env（present/missing redacted）/ dsh 版本
+ast config schema --json        # models JSON Schema 与允许键
+\`\`\`
+
+写入为原子写、保留目标文件其他字段、拒绝明文密钥字段；项目文件为 ProjectConfig 时按 \`ProjectConfigSchema\` 校验。完整子命令：\`list\`、\`get\`、\`set\`、\`unset\`、\`patch\`、\`file\`、\`schema\`、\`validate\`（见 \`ast config --help\`）。
+
 ## 快速开始
 
 \`\`\`bash
 ast --help
 ast version --json
+ast config list --json
+ast config validate --json
 ast doctor --json
 ast skills list --json
 

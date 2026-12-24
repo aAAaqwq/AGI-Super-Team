@@ -88,6 +88,43 @@
 - 同名配置合并规则：`~/.ast/config.json` 先，`<workspace>/.ast/config.json` 后（后者覆盖，`roleModels` 按键合并）；设置 `AST_CONFIG` 时只用该文件。
 - 真实中转 live 已验证到 `ast run` 与路由评测（`newapi.hanxai.cn` / `deepseek-v4-flash`）；canary live 待测。详见 `docs/adr/0002-openai-compatible-relay.md`。
 
+### 用 `ast config` 管理模型配置
+
+`~/.ast/config.json` 是用户级默认配置；`<workspace>/.ast/config.json` 的 `models` 段可覆盖它。`ast config` 命令套件负责这两处的读写与校验（不另造 dsh profile 配置系统；dsh 版本由 `ast doctor` / `ast config validate` 检查）：
+
+```bash
+# 引导式 setup（无子命令等价；非 TTY 会提示改用非交互子命令）
+ast config
+ast configure
+
+# 非交互读写（全部支持 --json，输出无 ANSI；错误为人话 + AST 码）
+ast config file                                    # 打印目标路径，不写文件
+ast config list                                    # effective 配置 + 每字段来源（home/project/env/default）
+ast config get models.baseURL
+ast config get models.roleModels.ceo
+ast config set models.baseURL https://newapi.hanxai.cn/v1
+ast config set models.apiKeyEnv HANXAI_CN_API_KEY
+ast config set models.defaultModel deepseek-v4-flash
+ast config set models.roleModels.ceo deepseek-v4-flash
+ast config set models.timeoutMs 60000
+ast config unset models.roleModels.ceo
+ast config patch '{"models":{"defaultModel":"deepseek-v4-flash","roleModels":{"cto":"..."}}}'
+ast config patch @model-patch.json
+ast config schema                                  # models 的 JSON Schema + 允许键
+ast config validate                                # 配置/凭据/dsh 版本校验
+```
+
+行为约定：
+
+- 目标文件：默认 `~/.ast/config.json`；`--scope project --workspace <dir>` 写 `<dir>/.ast/config.json`；`AST_CONFIG` 已设置且未显式 `--scope` 时操作该文件并在输出中提示。
+- 写入原子性：同目录临时文件 + rename；不修改目标字段以外的内容。
+- 校验：`baseURL` 必须为 http(s) API root（不能以 `/chat/completions` 结尾）；`apiKeyEnv` 必须匹配 `^[A-Z][A-Z0-9_]*$`；`roleModels` 的 role 必须是 canonical kebab-case 或 `local:`/`project:` 前缀；`timeoutMs` 1000–600000、`streamIdleTimeoutMs` 1000–3600000；未知键 `AST_CONFIG_UNKNOWN_KEY`，明文字段/值 `AST_CONFIG_PLAINTEXT_SECRET`，写入失败 `AST_CONFIG_WRITE_FAILED`。
+- 项目文件是 `ProjectConfig`（含 `version`/`contract`/`execution` 等）时，只改 `models` 段；写入后按 `ProjectConfigSchema` 校验（失败则不写），其他字段原样保留。项目文件也可以是仅含 `models` 的 model-only 文件（与 home 合并）。
+- `unset` 对未设置的键/角色幂等成功（`changed:false` 并给出提示）。
+- `config validate` 报告：缺失/非法/明文密钥给出 `AST_CONFIG_*` 码；凭据 env 缺失给出 `AST_MISSING_CREDENTIAL`（只显示 present/missing (redacted)）；dsh 缺失/版本不一致给出 `AST_DSH_MISSING` / `AST_DSH_VERSION_MISMATCH`（warn，不阻塞配置校验退出 0）。任何输出都不打印密钥值。
+
+`ast config` 写入的文件格式与上面的 JSON 示例一致；`ast config list --json` 可看到每个字段来自 `home`/`project`/`env`/`default`（如未设置的超时显示默认值与 `default` 来源）。
+
 ## 3. 本地角色（`.ast/roles/<id>/`）
 
 - 目录名即裸 id，必须匹配 `^[a-z0-9]+(?:-[a-z0-9]+)*$`。
@@ -224,6 +261,9 @@ pnpm demo:ast-run
 
 ```bash
 ast --help
+ast config --help
+ast config list --json                  # effective 模型配置 + 字段来源
+ast config validate --json              # 配置/凭据/dsh 版本校验
 ast doctor --json                       # 打包快照自动识别 snapshot 模式
 ast skills list --json
 ast run "<goal>" --mock --json --runs-dir /tmp/ast-runs
@@ -237,6 +277,8 @@ export PATH="$HOME/.nvm/versions/node/v26.15.1/bin:$PATH"
 pnpm ast doctor --workspace <project>            # 人读报告：overlay/effective/字段来源/diff
 pnpm ast doctor --workspace <project> --json     # 机器可读；无密钥/绝对路径
 pnpm ast doctor --workspace <project> --strict   # 警告也非零退出
+pnpm ast config list --workspace <project> --json
+pnpm ast config validate --workspace <project> --json
 pnpm validate:contracts                          # manifest schema/hash/freshness + schema 漂移 + 默认策略
 pnpm build:presets --check                       # 14 个生成式 preset 是否最新
 pnpm typecheck
