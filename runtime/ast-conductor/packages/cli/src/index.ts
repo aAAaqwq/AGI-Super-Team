@@ -2,6 +2,7 @@
 import { realpathSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { runConfig, runConfigure } from './commands/config.js'
 import { runDoctor } from './commands/doctor.js'
 import { runMemory } from './commands/memory.js'
 import { runReceipts } from './commands/receipts.js'
@@ -25,6 +26,8 @@ Usage:
   ast receipts show <run-id> [--workspace <dir>] [--runs-dir <dir>] [--json]
   ast memory review [--workspace <dir>] [--manifest <path>] [--json]
   ast skills list [--workspace <dir>] [--role <id>] [--json]
+  ast config [<subcommand>] [--scope user|project] [--workspace <dir>] [--json]
+  ast configure [--scope user|project] [--workspace <dir>] [--json]
   ast doctor [--json] [--strict] [--init-profile]
   ast version [--json]
   ast --help
@@ -37,6 +40,9 @@ Commands:
   receipts   Show a persisted run receipt (ast receipts show <run-id>)
   memory     List candidate memories awaiting review (Phase E seam)
   skills     List roles and allowed skill whitelists from the effective manifest
+  config     Model config: guided setup, list/show, get, set, unset, patch, file,
+             schema, validate (writes ~/.ast/config.json or project .ast/config.json)
+  configure  Guided model config setup (alias: ast config with no subcommand)
   doctor     Read-only check: Node, runtime-manifest, dsh, model config, profile
   version    Print CLI/Node versions and pinned dsh version
 
@@ -69,6 +75,12 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
   }
   if (first === 'skills') {
     return runSkills(argv.slice(1))
+  }
+  if (first === 'config') {
+    return runConfig(argv.slice(1))
+  }
+  if (first === 'configure') {
+    return runConfigure(argv.slice(1))
   }
   if (first === 'doctor') {
     return runDoctor(argv.slice(1))

@@ -16,7 +16,7 @@ AGI-Super-Team 的 Agent-Team 编排运行时：**AST 主导控制面，dsh 作�
 | `@ast/runtime-dsh`：`ast-conductor` profile、14 个生成式角色 preset、Cordis host plugin（5 个 hooks）、角色作用域 skill provider、subagent bridge、DshSession JSON-RPC 客户端 | 已落地 |
 | `@ast/executors`：`ExecutorAdapter` 接口、MockExecutor、DshExecutor（每角色独立进程、隔离 DSH_HOME） | 已落地 |
 | `@ast/memory`：SQLite WAL+FTS5 存储、迁移、候选抽取、脱敏/风险分类、低风险自动晋升、canonical/vault 待审 diff | 已落地 |
-| `@ast/cli`：`ast chat`（Ink 8 + React 19）、`ast run`、`doctor`、`sessions`、`receipts`、`memory review`、`skills list`、`version` | 已落地 |
+| `@ast/cli`：`ast chat`（Ink 8 + React 19）、`ast run`、`config`/`configure`（模型配置向导与子命令）、`doctor`、`sessions`、`receipts`、`memory review`、`skills list`、`version` | 已落地 |
 | 真实 dsh + OpenAI 兼容中转 live run | `ast run` 与路由评测（41 条 fixture）已用 `newapi.hanxai.cn` / `deepseek-v4-flash` 验证；canary live **待测**（mock 已跑通） |
 | 回执 `verified` 推导 | 已落地：仅当 plan 含 Governor 复核任务、Governor 结构化 `governor.review` 裁决为 approve + `governor-review.json` 产物 + 全部 verification checks 通过时推导 `verified`；否则 `pending`（无 Governor 任务时保持原 pending 形状） |
 | canary（`ast-ceo → manager-output → ast-governor → ast-ceo-synthesis`） | mock 离线已跑通（`pnpm canary --mock` 产出 `verified` 回执）；live 未验证 |
@@ -75,7 +75,7 @@ pnpm install --frozen-lockfile
 pnpm typecheck                    # tsc --noEmit
 pnpm validate:contracts           # manifest schema/hash/freshness + schema 漂移 + 默认策略
 pnpm build:presets --check        # 14 个生成式 preset 是否最新
-pnpm test                         # Vitest 全部（当前 34 files / 387 tests，含 canary e2e）
+pnpm test                         # Vitest 全部（当前 36 files / 428 tests，含 canary e2e 与 config CLI）
 ```
 
 说明：
@@ -134,7 +134,14 @@ npm install -g ./ast-conductor-0.1.0.tgz
 
 - Node `^24.22.3 || >=26.13.1`。
 - dsh `0.3.0-rc.4`（仅 live run/chat 需要）：`npm install -g @deepseek-ai/dsh@0.3.0-rc.4`。
-- 模型配置 `~/.ast/config.json`（密钥只放环境变量；不要写进配置）：
+- 模型配置 `~/.ast/config.json`（密钥只放环境变量；不要写进配置）。推荐用引导式配置生成，或直接写文件：
+
+```bash
+ast config                      # 引导式 setup；等价于 ast configure
+ast config set models.baseURL https://newapi.hanxai.cn/v1
+ast config set models.apiKeyEnv HANXAI_CN_API_KEY
+ast config set models.defaultModel deepseek-v4-flash
+```
 
 ```json
 {
@@ -149,6 +156,8 @@ npm install -g ./ast-conductor-0.1.0.tgz
 ```bash
 export HANXAI_CN_API_KEY="<your-key>"
 ast version --json
+ast config list --json           # effective 配置 + 每字段来源（home/project/env/default）
+ast config validate --json       # 配置/凭据/dsh 版本校验
 ast doctor --json
 ast run "用一句话解释 REST 的核心约束" --mock --json --runs-dir /tmp/ast-runs
 ast run "用一句话解释 REST 的核心约束" --json --runs-dir /tmp/ast-runs
@@ -182,10 +191,28 @@ ast run "<goal>" [--workspace <dir>] [--kit <id>] [--mock] [--json]
 ast receipts show <run-id> [--workspace <dir>] [--runs-dir <dir>] [--json]
 ast memory review [--workspace <dir>] [--manifest <path>] [--json]
 ast skills list [--workspace <dir>] [--role <id>] [--json]
+ast config [<subcommand>] [--scope user|project] [--workspace <dir>] [--json]
+ast configure [--scope user|project] [--workspace <dir>] [--json]
 ast doctor [--workspace <dir>] [--json] [--strict] [--init-profile]
 ast version [--json]
 ast --help
 ```
+
+模型配置命令（`ast config` 无子命令或 `ast configure` 进入引导式 setup；非 TTY 时提示改用子命令）：
+
+| 子命令 | 作用 |
+|---|---|
+| `ast config` / `ast configure` | 引导式提问 baseURL / apiKeyEnv / defaultModel / 角色覆盖 / 超时，确认摘要后写目标文件（空回车保留当前值/默认值） |
+| `ast config list` / `show` | 打印 effective 配置（home + project 合并或 `AST_CONFIG`）及每字段来源；`apiKeyEnv` 只显示 present/missing (redacted) |
+| `ast config get [key]` | 读取单键或整个 `models`（脱敏）；键含 `models.baseURL/apiKeyEnv/defaultModel/roleModels/roleModels.<role>/timeoutMs/streamIdleTimeoutMs` |
+| `ast config set <key> <value>` | 校验并写单键；默认 `~/.ast/config.json`，`--scope project --workspace <dir>` 写项目 `.ast/config.json` |
+| `ast config unset <key>` | 删除键或 `roleModels.<role>`；目标文件未设置时幂等成功（`changed:false`） |
+| `ast config patch <json\|@file>` | 合并 partial `models`（`roleModels` 按键合并），保留其他字段 |
+| `ast config file` | 打印目标文件路径（不写文件） |
+| `ast config schema` | 输出 `models` 的 JSON Schema 与允许键列表 |
+| `ast config validate` | 校验 effective 配置（缺失/非法/明文密钥/凭据 env 缺失）与 dsh 版本；不打印密钥 |
+
+写入均为原子写（同目录临时文件 + rename），拒绝 `apiKey`/`token`/`secret`/`Authorization` 等明文字段；写项目文件时保留 `ProjectConfig` 其他字段并按 `ProjectConfigSchema` 校验；`AST_CONFIG` 已设置且未显式 `--scope` 时操作该文件并给出提示。详见 `docs/diy-guide.md` §2。
 
 常用命令：
 
@@ -203,6 +230,13 @@ pnpm ast chat --workspace examples/project-overlay --mock
 pnpm ast chat --workspace examples/project-overlay --mock --mock-approval deploy
 pnpm ast sessions list --workspace examples/project-overlay
 pnpm ast receipts show <run-id> --workspace examples/project-overlay
+
+# 模型配置（引导式 / 非交互 / 校验；不打印密钥值）
+pnpm ast config
+pnpm ast config set models.baseURL https://newapi.hanxai.cn/v1
+pnpm ast config set models.roleModels.ceo deepseek-v4-flash
+pnpm ast config list --json
+pnpm ast config validate --json
 
 # 环境/配置诊断（overlay effective、字段来源、diff、模型配置、dsh、profile）
 pnpm ast doctor --workspace examples/project-overlay --json
@@ -251,7 +285,7 @@ CI：仓库根 `.github/workflows/runtime-ci.yml` 提供独立 `runtime` job（N
 - **真实中转 live 状态**：`ast run` 与路由评测已用 `newapi.hanxai.cn` / `deepseek-v4-flash` 验证；canary live 待测。`ast run` / `ast chat` 不带 `--mock` 需要模型配置（`~/.ast/config.json`、`<workspace>/.ast/config.json` 或 `AST_CONFIG` 的 `models.baseURL/apiKeyEnv/defaultModel`）、对应环境变量与 dsh 0.3.0-rc.4；真实调用涉及模型成本（见 ADR 0002）。
 - **`ast run` live 未接审批桥与 PolicyGuard**：live `ast run` 直接构造 `DshExecutor`（无 `approvalHandler`，`ask` 会 fail-closed），也未向 conductor 注入 `PolicyGuard`；策略下限仍由 manifest、SkillBinder、TaskPacket 校验与 dsh hooks 执行。`ast chat` live 已通过 `ApprovalBroker` 接审批桥；`--mock --mock-approval` 可离线演练审批门。
 - **回执状态**：成功路径默认 `pending`；仅当 plan 含可调度 Governor 复核任务且满足结构化 approve 裁决、产物、全部 verification checks（task 成功、skill 白名单、审批下限、契约绑定）时才为 `verified`。演示 `ast run --mock`（ceo+cto，无 Governor 任务）仍为 `pending`；`pnpm canary --mock` 走四阶段流程产出 `verified`。`validateReceipt` 会拒绝不完整的 `verified`。
-- **dsh 版本**：当前锁定 `0.3.0-rc.4`；本机若只有其他版本，`ast doctor` 报 `AST_DSH_VERSION_MISMATCH`，真实执行会被拒绝（不会自动安装或修改 dsh）。`ast doctor --init-profile` 参数保留但未实现（不写文件）；真实 dsh session 会在临时隔离 `DSH_HOME` 内自动 `initProfile`。
+- **dsh 版本**：当前锁定 `0.3.0-rc.4`；本机若只有其他版本，`ast doctor` / `ast config validate` 报 `AST_DSH_VERSION_MISMATCH`（config validate 记为 warn，不阻止配置本身成功），真实执行会被拒绝（不会自动安装或修改 dsh）。`ast doctor --init-profile` 参数保留但未实现（不写文件）；真实 dsh session 会在临时隔离 `DSH_HOME` 内自动 `initProfile`。
 - **specialist 无 preset**：当前只为 14 个 canonical 角色生成 `ast-<role>` preset；`tool-subagent` 仅挂在 `ast-ceo`（可达其余 canonical 角色）与 `ast-cto`（可达 `pe`），其余 manager 的目标为 specialist id（无 preset），暂不挂载。
 - **`.ast/` 部分字段未消费**：`.ast/overrides/cordis.patch.yml` 不被读取；`skills.extraRoots` 仅声明（实际扫描 `.ast/skills/<id>/SKILL.md`）；`memory.knowledgeRoots` / L4 检索器未实现；`ui.panels` 仅占位。
 - **本地角色无 dsh preset**：`.ast/roles` 角色可进入 manifest/计划/白名单与 mock 链路，但不能作为独立 `ast-<role>` dsh preset 进程执行。

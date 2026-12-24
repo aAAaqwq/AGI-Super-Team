@@ -29,6 +29,11 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
+/** ProjectConfig documents carry version/contract/execution; model-only files do not. */
+export function looksLikeProjectConfig(raw: Record<string, unknown>): boolean {
+  return 'version' in raw || 'contract' in raw || 'execution' in raw
+}
+
 export function loadManifestFile(manifestPath: string, home: string): RuntimeManifest {
   const display = redactPersonalPath(manifestPath, home)
   if (!existsSync(manifestPath)) {
@@ -75,8 +80,7 @@ export function loadWorkspaceManifest(baseManifest: RuntimeManifest, workspace: 
     throw new AstError(AST_ERROR_CODES.AST_OVERLAY_INVALID, '.ast/config.json 根节点必须是 JSON 对象')
   }
 
-  const looksLikeProjectConfig = 'version' in raw || 'contract' in raw || 'execution' in raw
-  if (!looksLikeProjectConfig) {
+  if (!looksLikeProjectConfig(raw)) {
     // Model-config-only (or overlay roles/skills without a project config block).
     const overlay = readOverlayDirectory(astDir)
     const { config: _config, ...rest } = overlay
