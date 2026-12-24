@@ -5,7 +5,7 @@ AGI-Super-Team 的 Agent-Team 编排运行时：**AST 主导控制面，dsh 作�
 - 控制面（路由、选人、组队、skill 白名单、策略下限、调度、记忆、回执、CLI 展示）全部由 AST Conductor 拥有。
 - dsh 只是 `ExecutorAdapter` 的默认实现，按角色运行在独立 profile 子进程中；conductor 不 import dsh 内部。
 - 本目录是 AGI-Super-Team 仓内的独立包 / 独立 workspace 根 / 独立 CI job。运行时对 AGI canonical `config/*.json` 与 `skills/*/SKILL.md` **只读消费**。
-- 当前状态（2026-12-23）：contracts、conductor、runtime-dsh、executors、memory、CLI 与离线 mock 端到端链路均已落地；结构化 Governor 复核可推导 `verified` 回执，canary（`pnpm canary --mock`）离线跑通。真实 OpenAI 兼容中转 live、前端与 `build`/`lint` 尚未完成（见下文「边界与已知限制」）。
+- 当前状态（2026-12-24）：contracts、conductor、runtime-dsh、executors、memory、CLI 与离线 mock 端到端链路均已落地；结构化 Governor 复核可推导 `verified` 回执，canary（`pnpm canary --mock`）离线跑通；`pnpm build` 产出可 `npm pack` / `npm install -g` 的独立 `ast-conductor` 包。真实 OpenAI 兼容中转 live 已验证 `ast run` 与路由评测（`newapi.hanxai.cn` / `deepseek-v4-flash`），canary live 待测；前端与 `lint` 尚未完成（见下文「边界与已知限制」）。
 
 ## 当前状态
 
@@ -17,10 +17,11 @@ AGI-Super-Team 的 Agent-Team 编排运行时：**AST 主导控制面，dsh 作�
 | `@ast/executors`：`ExecutorAdapter` 接口、MockExecutor、DshExecutor（每角色独立进程、隔离 DSH_HOME） | 已落地 |
 | `@ast/memory`：SQLite WAL+FTS5 存储、迁移、候选抽取、脱敏/风险分类、低风险自动晋升、canonical/vault 待审 diff | 已落地 |
 | `@ast/cli`：`ast chat`（Ink 8 + React 19）、`ast run`、`doctor`、`sessions`、`receipts`、`memory review`、`skills list`、`version` | 已落地 |
-| 真实 dsh + OpenAI 兼容中转 live run | **未验证**（需用户批准模型与成本上限；当前证据均为 mock/本地探针） |
+| 真实 dsh + OpenAI 兼容中转 live run | `ast run` 与路由评测（41 条 fixture）已用 `newapi.hanxai.cn` / `deepseek-v4-flash` 验证；canary live **待测**（mock 已跑通） |
 | 回执 `verified` 推导 | 已落地：仅当 plan 含 Governor 复核任务、Governor 结构化 `governor.review` 裁决为 approve + `governor-review.json` 产物 + 全部 verification checks 通过时推导 `verified`；否则 `pending`（无 Governor 任务时保持原 pending 形状） |
 | canary（`ast-ceo → manager-output → ast-governor → ast-ceo-synthesis`） | mock 离线已跑通（`pnpm canary --mock` 产出 `verified` 回执）；live 未验证 |
-| `pnpm build` / `pnpm lint` | **占位**（显式 exit 1，未实现） |
+| `pnpm build` | 产出独立安装包 `dist-package/`（`ast-conductor` 0.1.0，esbuild 单文件 CLI + 快照 manifest/skills/agents，`npm pack` 16.8 MB） |
+| `pnpm lint` | **占位**（显式 exit 1，未实现） |
 | Web/Electron 前端（`packages/ui`） | **v1 不做**，仅规划（见 `docs/frontend.md`） |
 
 ## 目录结构
@@ -98,9 +99,75 @@ pnpm test                         # Vitest 全部（当前 34 files / 387 tests�
 | `pnpm routing:eval` | 运行路由评测集（`tests/fixtures/routing/cases.json`） |
 | `pnpm demo:ast-run` | 复现离线 mock `ast run` 演示（`--keep` 保留临时目录） |
 | `pnpm ast --help` | CLI 入口（`tsx packages/cli/src/index.ts`） |
-| `pnpm build` / `pnpm lint` | **占位**：打印未实现并 exit 1；CI 不将其计为通过项 |
+| `pnpm build` | 构建独立 CLI 包到 `dist-package/`（gitignored；esbuild bundle + 快照 skills/agents + manifest/policy/schemas） |
+| `pnpm pack:cli` | `pnpm build` 后在 `dist-package/` 生成 `ast-conductor-0.1.0.tgz` |
+| `pnpm lint` | **占位**：打印未实现并 exit 1；CI 不将其计为通过项 |
 
-`ast` 可执行 bin 定义在 `packages/cli/package.json`（`bin: { "ast": "./src/index.ts" }`）；本 workspace 根不提供 bin，开发期统一用 `pnpm ast ...`。
+`ast` 可执行 bin 在开发期定义于 `packages/cli/package.json`（`bin: { "ast": "./src/index.ts" }`，经 tsx 运行），开发期用 `pnpm ast ...`；独立安装包提供 `bin: { "ast": "./dist/ast.mjs" }`（见「安装为独立 CLI」）。
+
+## 安装为独立 CLI（npm 包）
+
+开发期构建与本地 tarball 验证（不实际 publish）：
+
+```bash
+export PATH="$HOME/.nvm/versions/node/v26.15.1/bin:$PATH"
+cd runtime/ast-conductor
+
+pnpm install --frozen-lockfile
+pnpm typecheck && pnpm test
+pnpm build                                   # -> dist-package/ (gitignored)
+npm pack ./dist-package --pack-destination /tmp/ast-pack-test
+npm install -g --prefix /tmp/ast-prefix /tmp/ast-pack-test/ast-conductor-0.1.0.tgz
+/tmp/ast-prefix/bin/ast --help
+/tmp/ast-prefix/bin/ast doctor --json
+```
+
+发布后可直接安装（当前需要先 `npm login`；未登录时 token 会 401）：
+
+```bash
+npm install -g ast-conductor
+# 或本地 tarball
+npm install -g ./ast-conductor-0.1.0.tgz
+```
+
+前置条件：
+
+- Node `^24.22.3 || >=26.13.1`。
+- dsh `0.3.0-rc.4`（仅 live run/chat 需要）：`npm install -g @deepseek-ai/dsh@0.3.0-rc.4`。
+- 模型配置 `~/.ast/config.json`（密钥只放环境变量；不要写进配置）：
+
+```json
+{
+  "models": {
+    "baseURL": "https://newapi.hanxai.cn/v1",
+    "apiKeyEnv": "HANXAI_CN_API_KEY",
+    "defaultModel": "deepseek-v4-flash"
+  }
+}
+```
+
+```bash
+export HANXAI_CN_API_KEY="<your-key>"
+ast version --json
+ast doctor --json
+ast run "用一句话解释 REST 的核心约束" --mock --json --runs-dir /tmp/ast-runs
+ast run "用一句话解释 REST 的核心约束" --json --runs-dir /tmp/ast-runs
+ast skills list --json
+```
+
+安装包内容（`dist-package/`，约 64 MiB / 5047 文件；tarball 约 16.8 MB / 4993 文件（npm pack 报告））：
+
+- `dist/ast.mjs`：单文件 CLI（第三方 `ink@8.0.0` / `react@19.3.1` / `zod@4.6.7` external 安装；`@ast/*` 全部 bundle）。
+- `packages/contracts/generated/runtime-manifest.json`、`config/policy/default-policy.json`、`config/schemas/*.schema.json`。
+- `packages/runtime-dsh/`：`package.json`（`./plugin`、`./role-plugin`、`./skill-provider` 指向 `.mjs`）、`src/*.mjs`、`src/hooks/*.mjs`、14 个 `presets/*.patch.yml`、`profiles/`。
+- `skills/` 与 `agents/`：由 `git archive HEAD skills agents` 提取的干净快照（不含工作区未跟踪/脏文件；880 个 skill 与 manifest sha256 一致）。
+- `README.md`、`LICENSE`（MIT）。
+
+说明：
+
+- 打包后 CLI 以包根目录作为 `RUNTIME_ROOT` 与 AGI 快照根（`DEFAULT_AGI_ROOT`）；可用 `AST_AGI_ROOT` 覆盖。`packages/cli/src/paths.ts`、`packages/contracts/src/manifest.ts`、`runtime-dsh` 的 profile/presets/session 均按 dev/打包双模解析路径；dsh 子进程 env 会补 `AST_AGI_ROOT` / `AST_MANIFEST_PATH`。
+- `ast doctor` 在打包快照（`agiRoot == RUNTIME_ROOT` 且无 `.git`）识别为 snapshot 模式：只做 manifest schema/hash 自检并标注 `snapshot`，不做与 AGI HEAD 的新鲜度比对；开发仓库行为不变。
+- 真实中转 live 已验证到 `ast run` 与路由评测；canary live 待测（`pnpm canary --mock` 已通过）。`ast run` live 仍未接审批桥/PolicyGuard（`ask` fail-closed），`ast chat` live 已接 `ApprovalBroker`。
 
 ## CLI 命令
 
@@ -181,7 +248,7 @@ CI：仓库根 `.github/workflows/runtime-ci.yml` 提供独立 `runtime` job（N
 
 ## 边界与已知限制
 
-- **真实中转 live 未验证**：`ast run` / `ast chat` 不带 `--mock` 需要模型配置（`~/.ast/config.json`、`<workspace>/.ast/config.json` 或 `AST_CONFIG` 的 `models.baseURL/apiKeyEnv/defaultModel`）、对应环境变量与 dsh 0.3.0-rc.4；真实调用需用户批准模型与成本上限（见 ADR 0002）。
+- **真实中转 live 状态**：`ast run` 与路由评测已用 `newapi.hanxai.cn` / `deepseek-v4-flash` 验证；canary live 待测。`ast run` / `ast chat` 不带 `--mock` 需要模型配置（`~/.ast/config.json`、`<workspace>/.ast/config.json` 或 `AST_CONFIG` 的 `models.baseURL/apiKeyEnv/defaultModel`）、对应环境变量与 dsh 0.3.0-rc.4；真实调用涉及模型成本（见 ADR 0002）。
 - **`ast run` live 未接审批桥与 PolicyGuard**：live `ast run` 直接构造 `DshExecutor`（无 `approvalHandler`，`ask` 会 fail-closed），也未向 conductor 注入 `PolicyGuard`；策略下限仍由 manifest、SkillBinder、TaskPacket 校验与 dsh hooks 执行。`ast chat` live 已通过 `ApprovalBroker` 接审批桥；`--mock --mock-approval` 可离线演练审批门。
 - **回执状态**：成功路径默认 `pending`；仅当 plan 含可调度 Governor 复核任务且满足结构化 approve 裁决、产物、全部 verification checks（task 成功、skill 白名单、审批下限、契约绑定）时才为 `verified`。演示 `ast run --mock`（ceo+cto，无 Governor 任务）仍为 `pending`；`pnpm canary --mock` 走四阶段流程产出 `verified`。`validateReceipt` 会拒绝不完整的 `verified`。
 - **dsh 版本**：当前锁定 `0.3.0-rc.4`；本机若只有其他版本，`ast doctor` 报 `AST_DSH_VERSION_MISMATCH`，真实执行会被拒绝（不会自动安装或修改 dsh）。`ast doctor --init-profile` 参数保留但未实现（不写文件）；真实 dsh session 会在临时隔离 `DSH_HOME` 内自动 `initProfile`。
@@ -189,5 +256,5 @@ CI：仓库根 `.github/workflows/runtime-ci.yml` 提供独立 `runtime` job（N
 - **`.ast/` 部分字段未消费**：`.ast/overrides/cordis.patch.yml` 不被读取；`skills.extraRoots` 仅声明（实际扫描 `.ast/skills/<id>/SKILL.md`）；`memory.knowledgeRoots` / L4 检索器未实现；`ui.panels` 仅占位。
 - **本地角色无 dsh preset**：`.ast/roles` 角色可进入 manifest/计划/白名单与 mock 链路，但不能作为独立 `ast-<role>` dsh preset 进程执行。
 - **`ast run`/`ast chat` 不会自动抽取记忆**：候选抽取与晋升需通过 `@ast/memory` API / `promoteLowRisk` 显式调用；`ast memory review` 负责审阅与审计。
-- **构建 / lint**：`pnpm build` 与 `pnpm lint` 仍是 exit 1 占位；无打包产物、无 lint 配置。
+- **构建 / lint**：`pnpm build` 已实现（生成 `dist-package/`，可 `npm pack` / `npm install -g`；`npm publish` 仍需登录 npm，当前 token 会 401）；`pnpm lint` 仍是 exit 1 占位。
 - **前端**：v1 无 Web/Electron/Tauri；仅保留 `docs/frontend.md` 规划。

@@ -24,6 +24,7 @@ import {
   DEFAULT_PROFILE_NAME,
   DSH_EXPECTED_VERSION,
   NODE_REQUIRED_RANGE,
+  RUNTIME_ROOT,
 } from '../paths.js'
 import { loadWorkspaceManifest } from '../workspace.js'
 
@@ -730,6 +731,15 @@ function buildEffectiveConfigReport(
   }
 }
 
+/**
+ * A packaged CLI runs against its own bundled AGI snapshot: agiRoot is the
+ * installed package root and there is no .git metadata to compare against
+ * HEAD. Dev runs leave agiRoot at the AGI checkout, which has .git.
+ */
+export function isDoctorSnapshotMode(agiRoot: string, runtimeRoot: string = RUNTIME_ROOT): boolean {
+  return resolve(agiRoot) === resolve(runtimeRoot) && !existsSync(join(agiRoot, '.git'))
+}
+
 function buildManifestCheck(
   deps: DoctorDeps,
   sanitize: (text: string) => string,
@@ -791,6 +801,29 @@ function buildManifestCheck(
 
   const sourceLabel = `${manifest.source.repo}@${manifest.source.commit}`
   const hash = manifest.contract_hash
+
+  if (isDoctorSnapshotMode(deps.agiRoot)) {
+    // validateRuntimeManifest above already verified schema + contract_hash
+    // self-consistency. There is no git checkout to recompile against, so do
+    // not claim freshness vs HEAD.
+    return {
+      check: {
+        id: 'manifest',
+        status: 'ok',
+        title: 'runtime-manifest 就绪（snapshot）',
+        detail: `contract_hash=${hash}；source=${sourceLabel}；roles=${manifest.inventory.roles} skills=${manifest.inventory.skills} managers=${manifest.inventory.managers} specialists=${manifest.inventory.specialists} kits=${manifest.inventory.kits}；snapshot 模式（打包快照无 .git）：跳过与 AGI HEAD 的新鲜度比对，仅完成 schema/hash 自检`,
+        data: {
+          contract_hash: hash,
+          source: { repo: manifest.source.repo, commit: manifest.source.commit },
+          inventory: manifest.inventory,
+          fresh: null,
+          snapshot: true,
+        },
+      },
+      contractHash: hash,
+      manifest,
+    }
+  }
 
   let result: ManifestCheckResult
   try {

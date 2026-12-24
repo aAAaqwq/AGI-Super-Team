@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { parseArgs } from 'node:util'
-import { DSH_EXPECTED_VERSION } from '../paths.js'
+import { DSH_EXPECTED_VERSION, RUNTIME_ROOT } from '../paths.js'
 import { emitCliError, writeJsonLine } from '../errors.js'
 
 export const VERSION_HELP = `Usage: ast version [options]
@@ -23,7 +24,9 @@ const defaultIo: VersionIo = {
 
 function cliVersion(): string {
   try {
-    const raw = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as unknown
+    // Dev: RUNTIME_ROOT/package.json (workspace root). Bundled: the generated
+    // package.json at the installed package root (dist/ast.mjs).
+    const raw = JSON.parse(readFileSync(join(RUNTIME_ROOT, 'package.json'), 'utf8')) as unknown
     if (typeof raw === 'object' && raw !== null && 'version' in raw && typeof raw.version === 'string') {
       return raw.version
     }

@@ -86,7 +86,7 @@
 - `apiKeyEnv` 是环境变量名，**不能写密钥值**；出现 `apiKey`/`secret`/`token` 等明文字段会被拒绝（`AST_CONFIG_PLAINTEXT_SECRET`）。
 - 模型解析顺序：请求显式 `model` → `roleModels[role]` → `defaultModel`；不会静默切换模型。
 - 同名配置合并规则：`~/.ast/config.json` 先，`<workspace>/.ast/config.json` 后（后者覆盖，`roleModels` 按键合并）；设置 `AST_CONFIG` 时只用该文件。
-- 真实中转 live 尚未验证；详见 `docs/adr/0002-openai-compatible-relay.md`。
+- 真实中转 live 已验证到 `ast run` 与路由评测（`newapi.hanxai.cn` / `deepseek-v4-flash`）；canary live 待测。详见 `docs/adr/0002-openai-compatible-relay.md`。
 
 ## 3. 本地角色（`.ast/roles/<id>/`）
 
@@ -208,7 +208,7 @@ pnpm demo:ast-run
 | 角色 | `.ast/roles/<id>/` + `role.json`；`RoleSchema` | 已实现 overlay | 命名空间；至少一个文档；skills 必须存在；不遮蔽 canonical；无本地 dsh preset。 |
 | 技能 | `.ast/skills/<id>/SKILL.md`；`SkillIndexEntrySchema` | 已实现 overlay | 命名空间；仅绑定角色可见；sha256 记录；不遮蔽 canonical。 |
 | Kit | `config/team-manifest.json` / manifest `kits`；`KitIdSchema` 支持 `project:`/`local:` | manifest 支持命名空间；overlay 不能新增 kit | 只能选择 manifest 已有 kit；新增 kit 需改 canonical/未来扩展。 |
-| Model 路由 | `.ast/config.json` `models`；`provider-config.ts` | 已实现配置与 patch 生成 | 仅 env 名存密钥；无静默模型切换；真实中转未验证。 |
+| Model 路由 | `.ast/config.json` `models`；`provider-config.ts` | 已实现配置与 patch 生成 | 仅 env 名存密钥；无静默模型切换；真实中转的 `ast run`/路由评测已验证，canary live 待测。 |
 | Policy / Hook | `PolicyOverlaySchema`；`PolicyGuard`；`diy-plugin` policy hook | overlay 与 hook 模板已实现；dsh host hooks 已实现 | 只能收紧；hard floor 不可放宽；hook 只能 deny/ask。 |
 | Skill Provider | `role-plugin.mjs` + `skill-provider.mjs`；`DiySkillProvider` 模板 | 内置角色 provider 已实现；DIY provider 仅模板 | 命名空间；manifest 白名单与 hash 仍生效；需显式加载。 |
 | Executor | `ExecutorAdapter`（`packages/executors/src/adapter.ts`）；`DshExecutor` / `MockExecutor` | 接口 + dsh/mock 已实现；ACP/Claude Code/Codex 等未实现 | 必须声明 capabilities；不支持能力 fail loud；子进程/协议隔离。 |
@@ -220,7 +220,16 @@ pnpm demo:ast-run
 
 ## 9. 校验命令
 
-在 `runtime/ast-conductor/` 下：
+安装为独立 CLI 后可直接使用（`npm install -g ./ast-conductor-0.1.0.tgz` 或发布后 `npm install -g ast-conductor`）：
+
+```bash
+ast --help
+ast doctor --json                       # 打包快照自动识别 snapshot 模式
+ast skills list --json
+ast run "<goal>" --mock --json --runs-dir /tmp/ast-runs
+```
+
+开发仓库内（`runtime/ast-conductor/`）：
 
 ```bash
 export PATH="$HOME/.nvm/versions/node/v26.15.1/bin:$PATH"
@@ -238,5 +247,5 @@ pnpm test
 
 - `pnpm validate:contracts` 默认以当前 AGI 仓库 `HEAD` 编译比对 manifest；若 AGI canonical `config/` 或 `skills/` 有变更，需先 `pnpm sync:agi --ref <commit>` 并同步 `.ast/config.json` 的 `contract.ref`。
 - `pnpm build:presets` 会从 manifest 重写 `packages/runtime-dsh/presets/ast-*.patch.yml`；不要手改生成物。
-- `pnpm build` / `pnpm lint` 当前是占位（exit 1），不要把它们当校验通过项。
+- `pnpm build` 生成独立安装包 `dist-package/`（可 `npm pack ./dist-package` / `npm install -g`）；`pnpm lint` 当前仍是占位（exit 1），不要把它当校验通过项。
 - 示例初始化可从 `examples/project-overlay` 复制 `.ast/` 后修改；先跑 `ast doctor --workspace <project> --json` 确认 `overlay.status == "applied"` 再执行 run。

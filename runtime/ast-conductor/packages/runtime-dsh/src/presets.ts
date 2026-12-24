@@ -9,8 +9,7 @@
  */
 
 import { existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs'
-import { basename, dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { basename, join, resolve } from 'node:path'
 import { validateRuntimeManifest, type Role, type RuntimeManifest } from '@ast/contracts'
 import {
   AST_PRESET_PREFIX,
@@ -20,9 +19,10 @@ import {
   buildRoleDelegationPolicy,
   type RoleDelegationPolicy,
 } from './subagent-bridge.js'
+import { RUNTIME_DHS_LAYOUT } from './package-root.js'
 
-const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const RUNTIME_ROOT = resolve(PACKAGE_ROOT, '..', '..')
+const PACKAGE_ROOT = RUNTIME_DHS_LAYOUT.packageRoot
+const RUNTIME_ROOT = RUNTIME_DHS_LAYOUT.runtimeRoot
 
 export const PRESET_GENERATED_HEADER = 'GENERATED — do not edit by hand; regenerate with `pnpm build:presets`'
 export const PRESET_PREFIX = AST_PRESET_PREFIX

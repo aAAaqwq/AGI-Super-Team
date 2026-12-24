@@ -27,6 +27,7 @@
     "packages/*/tests/**/*.tsx",
     "tests/**/*.ts",
     "tests/**/*.tsx",
-    "scripts/**/*.ts"
+    "scripts/**/*.ts",
+    "vitest.config.ts"
   ]
 }

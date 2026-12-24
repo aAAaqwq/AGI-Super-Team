@@ -1,5 +1,7 @@
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { AST_ERROR_CODES, AstError, issuesFromZod } from './errors.js'
 import { summarizeSkill } from './frontmatter.js'
 import {
@@ -147,9 +149,71 @@ function filesForOwner(files: ReadonlyArray<ManifestScopedFileInput> | undefined
   return result
 }
 
-export function loadDefaultPolicy(): PolicyConfig {
-  const policyUrl = new URL('../../../config/policy/default-policy.json', import.meta.url)
-  const raw: unknown = JSON.parse(readFileSync(policyUrl, 'utf8'))
+const PACKAGE_NAME = 'ast-conductor'
+
+function packageNameAt(dir: string): string | null {
+  const packagePath = join(dir, 'package.json')
+  if (!existsSync(packagePath)) return null
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(packagePath, 'utf8'))
+    const name = typeof parsed === 'object' && parsed !== null ? (parsed as { name?: unknown }).name : undefined
+    return typeof name === 'string' ? name : null
+  } catch {
+    return null
+  }
+}
+
+export interface DefaultPolicyPathOptions {
+  moduleUrl?: string | URL
+  env?: Readonly<Record<string, string | undefined>>
+}
+
+/**
+ * Resolve the bundled/workspace default policy file. Dev layout resolves from
+ * packages/contracts/src (../../../config/policy); the bundled dist resolves
+ * from the package root (../config/policy or nearest ast-conductor package.json).
+ * Explicit AST_POLICY_PATH wins; missing files fail loud with the candidate list.
+ */
+export function resolveDefaultPolicyPath(options: DefaultPolicyPathOptions = {}): string {
+  const env = options.env ?? process.env
+  const fromEnv = env.AST_POLICY_PATH?.trim()
+  if (fromEnv !== undefined && fromEnv.length > 0) {
+    const resolved = resolve(fromEnv)
+    if (!existsSync(resolved)) {
+      throw new AstError(AST_ERROR_CODES.AST_MANIFEST_INVALID, `default policy config not found at AST_POLICY_PATH: ${resolved}`, {
+        path: resolved,
+      })
+    }
+    return resolved
+  }
+  const moduleUrl = options.moduleUrl ?? import.meta.url
+  const moduleDir = dirname(fileURLToPath(moduleUrl))
+  const candidates: string[] = [
+    resolve(moduleDir, '..', '..', '..', DEFAULT_POLICY_FILE),
+    resolve(moduleDir, '..', DEFAULT_POLICY_FILE),
+  ]
+  let current = moduleDir
+  while (true) {
+    if (packageNameAt(current) === PACKAGE_NAME) {
+      const candidate = resolve(current, DEFAULT_POLICY_FILE)
+      if (!candidates.includes(candidate)) candidates.push(candidate)
+    }
+    const parent = dirname(current)
+    if (parent === current) break
+    current = parent
+  }
+  const found = candidates.find((candidate) => existsSync(candidate))
+  if (found === undefined) {
+    throw new AstError(AST_ERROR_CODES.AST_MANIFEST_INVALID, 'default policy config not found', {
+      candidates,
+    })
+  }
+  return found
+}
+
+export function loadDefaultPolicy(options: DefaultPolicyPathOptions = {}): PolicyConfig {
+  const policyPath = resolveDefaultPolicyPath(options)
+  const raw: unknown = JSON.parse(readFileSync(policyPath, 'utf8'))
   const parsed = PolicyConfigSchema.safeParse(raw)
   if (!parsed.success) {
     throw new AstError(AST_ERROR_CODES.AST_SCHEMA_INVALID, 'Invalid default policy config', {

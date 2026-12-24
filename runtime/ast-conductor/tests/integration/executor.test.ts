@@ -629,6 +629,26 @@ function createConfigFile(root: string, filename: string, value: unknown): strin
 // ===========================================================================
 
 describe('dsh session (T3.6)', () => {
+  it('preserves an explicit AST_AGI_ROOT/AST_MANIFEST_PATH override for the child env', () => {
+    const root = tempRoot()
+    const fake = makeFakeSpawn(happyHandler({ shutdownCount: 0 }))
+    const handle = spawnDshRoleProcess(
+      baseSessionOptions(root, fake.spawnImpl, {
+        env: {
+          RELAYROUTER_API_KEY: SECRET_KEY,
+          AST_AGI_ROOT: '/custom/agi-root',
+          AST_MANIFEST_PATH: '/custom/runtime-manifest.json',
+        },
+      }),
+    )
+    try {
+      expect(fake.records[0]?.options.env.AST_AGI_ROOT).toBe('/custom/agi-root')
+      expect(fake.records[0]?.options.env.AST_MANIFEST_PATH).toBe('/custom/runtime-manifest.json')
+    } finally {
+      handle.cleanup()
+    }
+  })
+
   it('spawns an isolated role process, handshakes before prompting, streams events and cleans up', async () => {
     const root = tempRoot()
     const state: { promptParams?: Record<string, unknown> | undefined; waitParams?: Record<string, unknown> | undefined; shutdownCount: number } =
@@ -660,6 +680,10 @@ describe('dsh session (T3.6)', () => {
     expect(record?.options.env.DSH_HOME).toBe(session.dshHome)
     expect(record?.options.env.DSH_AGENTS_HOME?.startsWith(tmpdir())).toBe(true)
     expect(record?.options.env.DSH_TELEMETRY_DISABLED).toBe('1')
+    expect(record?.options.env.AST_AGI_ROOT).toBe(resolve(runtimeRoot, '..', '..'))
+    expect(record?.options.env.AST_MANIFEST_PATH).toBe(
+      join(runtimeRoot, 'packages', 'contracts', 'generated', 'runtime-manifest.json'),
+    )
 
     const initialize = fake.child.messages.find((message) => message.method === 'initialize')
     expect(initialize?.params).toEqual({
