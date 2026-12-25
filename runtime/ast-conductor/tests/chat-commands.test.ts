@@ -97,6 +97,30 @@ function sessionWithRun(): ChatSession {
         status: 'succeeded',
         receiptId: 'receipt-run-1',
         receiptStatus: 'pending',
+        agent: 'ceo',
+        children: ['child-run-1', 'child-run-2'],
+        delegations: [
+          {
+            childRunId: 'child-run-1',
+            status: 'succeeded',
+            receiptStatus: 'pending',
+            primary: 'cto',
+            supporting: ['cfo'],
+            roles: ['cto', 'cfo', 'governor'],
+            governor: { decision: 'reject', reviewer: 'governor', rationale: '证据不足' },
+            error: null,
+          },
+          {
+            childRunId: 'child-run-2',
+            status: 'failed',
+            receiptStatus: 'failed',
+            primary: 'cmo',
+            supporting: [],
+            roles: ['cmo'],
+            governor: null,
+            error: { code: 'AST_EXECUTOR_FAILED', message: 'cmo model failed' },
+          },
+        ],
         routing: decision(),
         tasks: [
           {
@@ -165,13 +189,22 @@ describe('slash commands', () => {
     expect(result?.text).toContain('assumption: mock 假设')
   })
 
-  it('/team shows plan tasks and bound skills', async () => {
+  it('/team shows latest delegation details from chatTurn results and ignores legacy routing/tasks', async () => {
     const result = await executeSlashCommand('/team', context())
     expect(result?.kind).toBe('info')
-    expect(result?.text).toContain('role=ceo')
-    expect(result?.text).toContain('role=cto')
-    expect(result?.text).toContain('competitive-analysis')
-    expect(result?.text).toContain('api-design-patterns')
+    expect(result?.text).toContain('最近一轮委派（run-1）')
+    expect(result?.text).toContain('子 run child-run-1')
+    expect(result?.text).toContain('角色 cto、cfo、governor')
+    expect(result?.text).toContain('状态 succeeded')
+    expect(result?.text).toContain('回执 pending')
+    expect(result?.text).toContain('Governor：reject（未通过）')
+    expect(result?.text).toContain('证据不足')
+    expect(result?.text).toContain('子 run child-run-2')
+    expect(result?.text).toContain('Governor：未要求复核')
+    expect(result?.text).toContain('失败：cmo model failed [AST_EXECUTOR_FAILED]')
+    expect(result?.text).toContain('children：child-run-1, child-run-2')
+    expect(result?.text).not.toContain('task-1-ceo')
+    expect(result?.text).not.toContain('competitive-analysis')
   })
 
   it('/skills lists loaded skills; falls back to manifest info when no run exists', async () => {
@@ -372,7 +405,8 @@ describe('session store', () => {
       conductor: fakeConductor({}),
       manifest,
     })
-    expect(team?.text).toContain('task-1-ceo')
+    expect(team?.text).toContain('child-run-1')
+    expect(team?.text).not.toContain('task-1-ceo')
     expect(loaded.messages).toHaveLength(2)
   })
 })

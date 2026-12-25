@@ -3,18 +3,16 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { validateReceipt, validateRuntimeManifest, type RoutingDecision } from '@ast/contracts'
-import { createConductor, type ConductorEvent, type ConductorRunError } from '../../packages/conductor/src/index.js'
-import { MockExecutor } from '../../packages/executors/src/mock.js'
+import { validateRuntimeManifest } from '@ast/contracts'
+import { validateReceipt, type ConductorReceipt } from '../../packages/conductor/src/run/receipt.js'
 import {
   CANARY_GOAL,
   CANARY_STAGES,
-  buildCanaryDecision,
-  buildCanaryMockScripts,
   executeCanaryMock,
   loadCanaryContext,
   previewCanaryPlan,
   runCanary,
+  type CanaryDelegateArgs,
   type CanaryFlowOptions,
   type CanaryIo,
   type CanaryReport,
@@ -55,8 +53,15 @@ function captureIo(): { io: CanaryIo; stdout: () => string; stderr: () => string
   }
 }
 
+const nativeFetch = globalThis.fetch.bind(globalThis)
+
 function forbidNetwork(): void {
-  vi.stubGlobal('fetch', () => {
+  vi.stubGlobal('fetch', (input: unknown, init?: unknown) => {
+    const raw = typeof input === 'string' ? input : input instanceof URL ? input.href : (input as { url: string }).url
+    // ast_delegate reaches the per-chat loopback MCP DelegateServer; external network stays forbidden.
+    if (raw.startsWith('http://127.0.0.1:')) {
+      return (nativeFetch as (request: unknown, init?: unknown) => Promise<Response>)(input, init)
+    }
     throw new Error('network access is forbidden in canary tests')
   })
 }
@@ -75,8 +80,8 @@ function roleAllowedSkills(
   ])
 }
 
-describe('AST Conductor canary (mock, offline)', () => {
-  it('runs ast-ceo -> manager-output -> ast-governor -> ast-ceo-synthesis and emits a verified receipt', async () => {
+describe('AST Conductor canary (CEO chatTurn -> ast_delegate -> Governor, mock offline)', () => {
+  it('runs CEO -> manager-output -> Governor -> CEO synthesis and emits a verified child receipt', async () => {
     forbidNetwork()
     const root = tempRoot()
     const runsDir = join(root, 'runs')
@@ -95,6 +100,23 @@ describe('AST Conductor canary (mock, offline)', () => {
     expect(report.ok).toBe(true)
     expect(report.mode).toBe('mock')
     expect(report.goal).toBe(CANARY_GOAL)
+
+    // Parent CEO turn delegated via ast_delegate and synthesized the final answer.
+    expect(report.turn.agent).toBe('ceo')
+    expect(report.turn.status).toBe('succeeded')
+    expect(report.turn.children).toEqual([report.runId])
+    expect(report.turn.text).toContain('ast-ceo-synthesis')
+    expect(report.turn.receiptStatus).toBe('pending')
+    expect(report.runId).not.toBe(report.turn.runId)
+    expect(existsSync(report.turn.receiptPath)).toBe(true)
+    expect(report.delegation).toMatchObject({
+      childRunId: report.runId,
+      primary: 'cto',
+      supporting: [],
+      teamSize: 1,
+      status: 'succeeded',
+      receiptStatus: 'verified',
+    })
 
     // Stage order, roles, waves and artifact sequence follow the required flow.
     expect(report.stages.map((stage) => stage.stage)).toEqual([...CANARY_STAGES])
@@ -123,10 +145,10 @@ describe('AST Conductor canary (mock, offline)', () => {
     expect(report.manifest.roleCount).toBe(15)
     expect(report.manifest.skillCount).toBe(881)
 
-    // Skill whitelist: each task allowlist and observed skill call stays within its role manifest whitelist.
+    // Skill whitelist: each child task allowlist and observed skill call stays within its role manifest whitelist.
     expect(report.skills.passed).toBe(true)
-    expect(report.skills.tasks).toHaveLength(4)
-    for (const stage of report.stages) {
+    expect(report.skills.tasks).toHaveLength(2)
+    for (const stage of report.stages.filter((item) => item.node === 'primary' || item.node === 'governor_review')) {
       const allowed = roleAllowedSkills(manifest, stage.role)
       expect(stage.allowlistSubsetOfManifest).toBe(true)
       expect(stage.invokedSkillsAllowed).toBe(true)
@@ -134,6 +156,10 @@ describe('AST Conductor canary (mock, offline)', () => {
       expect(stage.skillAllowlist.every((skillId) => allowed.has(skillId))).toBe(true)
       expect(stage.skillsInvoked.length).toBeGreaterThan(0)
       expect(stage.skillsInvoked.every((skillId) => stage.skillAllowlist.includes(skillId))).toBe(true)
+    }
+    for (const stage of report.stages.filter((item) => item.node === 'chat-turn' || item.node === 'synthesis')) {
+      expect(stage.skillAllowlist).toEqual([])
+      expect(stage.skillsInvoked).toEqual([])
     }
 
     // Governor decision and human approval floor recorded on the report.
@@ -145,19 +171,18 @@ describe('AST Conductor canary (mock, offline)', () => {
     expect(report.governor.rationale).toBeTruthy()
     expect(report.governor.reviewChecks.length).toBeGreaterThan(0)
     expect(report.governor.reviewChecks.every((check) => check.passed)).toBe(true)
-    expect(report.governor.reviewedArtifacts).toEqual(
-      expect.arrayContaining(['ceo-decision.json', 'manager-output.json']),
-    )
+    expect(report.governor.reviewedArtifacts).toEqual(['manager-output.json'])
     expect(report.humanApproval.passed).toBe(true)
     expect(report.humanApproval.floor).toEqual(
       expect.arrayContaining(['publish', 'deploy', 'payment', 'live-trade']),
     )
 
-    // Receipt is persisted, schema-valid and legitimately verified.
+    // Child receipt is persisted, schema-valid and legitimately verified.
     expect(report.receiptStatus).toBe('verified')
-    const receipt = validateReceipt(report.receipt)
+    const receipt = validateReceipt(report.receipt) as ConductorReceipt
     expect(receipt.status).toBe('verified')
     expect(receipt.run_id).toBe(report.runId)
+    expect(receipt.parent_run_id).toBe(report.turn.runId)
     expect(receipt.contract_hash).toBe(manifest.contract_hash)
     expect(receipt.policy_hash).toBe(manifest.sources.policy_hash)
     expect(receipt.governor).toMatchObject({ decision: 'approve', reviewer: 'governor' })
@@ -182,19 +207,14 @@ describe('AST Conductor canary (mock, offline)', () => {
     expect(receipt.evidence.length).toBeGreaterThanOrEqual(5)
     expect(receipt.evidence.some((item) => item.kind === 'review')).toBe(true)
     expect(receipt.evidence.some((item) => item.kind === 'file' && item.ref === manifest.source.commit)).toBe(true)
-    expect(receipt.agents_invoked).toEqual(expect.arrayContaining(['ceo', 'cto', 'governor']))
+    expect(receipt.agents_invoked).toEqual(expect.arrayContaining(['cto', 'governor']))
     expect(receipt.skills_invoked.length).toBeGreaterThan(0)
     const manifestSkillSha = new Map(manifest.skills.map((skill) => [skill.id, skill.sha256]))
     for (const ref of receipt.skills_invoked) {
       expect(manifestSkillSha.get(ref.skill_id)).toBe(ref.sha256)
     }
     expect(receipt.artifacts.map((artifact) => artifact.name)).toEqual(
-      expect.arrayContaining([
-        'ceo-decision.json',
-        'manager-output.json',
-        'governor-review.json',
-        'ceo-synthesis.json',
-      ]),
+      expect.arrayContaining(['manager-output.json', 'governor-review.json']),
     )
 
     expect(report.receiptPath.endsWith(join(report.runId, 'receipt.json'))).toBe(true)
@@ -202,6 +222,12 @@ describe('AST Conductor canary (mock, offline)', () => {
     expect(existsSync(join(runsDir, report.runId, 'events.jsonl'))).toBe(true)
     const stored = validateReceipt(JSON.parse(readFileSync(report.receiptPath, 'utf8')) as unknown)
     expect(stored).toEqual(receipt)
+
+    // The parent turn receipt links to the child run and records CEO lineage.
+    const turnReceipt = validateReceipt(JSON.parse(readFileSync(report.turn.receiptPath, 'utf8')) as unknown) as ConductorReceipt
+    expect(turnReceipt.run_id).toBe(report.turn.runId)
+    expect(turnReceipt.children).toEqual([report.runId])
+    expect(turnReceipt.agents_invoked).toEqual(expect.arrayContaining(['ceo', 'cto', 'governor']))
   })
 
   it('prints a plain-text canary summary with stages, skills, governor and verified status', async () => {
@@ -220,6 +246,8 @@ describe('AST Conductor canary (mock, offline)', () => {
     expect(out).not.toContain(home)
     expect(out).toContain('stages:')
     for (const stage of CANARY_STAGES) expect(out).toContain(stage)
+    expect(out).toContain('turn: agent=ceo status=succeeded')
+    expect(out).toContain('delegation: primary=cto')
     expect(out).toContain('skills whitelist: PASS')
     expect(out).toContain('governor: decision=approve')
     expect(out).toContain('human approval floor: INTACT')
@@ -238,8 +266,9 @@ describe('AST Conductor canary (mock, offline)', () => {
       flow: { governor: 'reject' },
     })
 
-    expect(run.result.summary.status).toBe('succeeded')
-    const receipt = validateReceipt(run.result.receipt)
+    expect(run.turn.status).toBe('succeeded')
+    expect(run.turn.text).toContain('Governor 异议')
+    const receipt = validateReceipt(run.receipt)
     expect(receipt.status).toBe('pending')
     expect(receipt.status).not.toBe('verified')
     expect(receipt.governor).toMatchObject({ decision: 'reject', reviewer: 'governor' })
@@ -249,6 +278,8 @@ describe('AST Conductor canary (mock, offline)', () => {
     expect(run.governorReview.effectiveDecision).toBe('reject')
     expect(run.governorReview.approved).toBe(false)
     // Synthesis still ran after the review, but the rejection stays on the receipt.
+    const stages = run.stages.map((stage) => stage.stage)
+    expect(stages).toEqual([...CANARY_STAGES])
     expect(run.stages[run.stages.length - 1]?.stage).toBe('ast-ceo-synthesis')
     expect(run.stages[run.stages.length - 1]?.status).toBe('succeeded')
   })
@@ -270,7 +301,7 @@ describe('AST Conductor canary (mock, offline)', () => {
         runRoot: join(root, `runs-${index}`),
         flow: testCase.flow,
       })
-      const receipt = validateReceipt(run.result.receipt)
+      const receipt = validateReceipt(run.receipt)
       expect(receipt.status).toBe('pending')
       expect(receipt.status).not.toBe('verified')
       expect(receipt.governor?.decision).toBe('pending')
@@ -281,7 +312,7 @@ describe('AST Conductor canary (mock, offline)', () => {
     }
   })
 
-  it('keeps a pending receipt (never verified) when the plan has no Governor task', async () => {
+  it('keeps a pending receipt (never verified) when the delegated plan has no Governor task', async () => {
     forbidNetwork()
     const root = tempRoot()
     const workspace = join(root, 'plain-workspace')
@@ -290,83 +321,71 @@ describe('AST Conductor canary (mock, offline)', () => {
     const manifest = context.manifest
     expect(manifest.roles.some((role) => role.id === 'governor')).toBe(true)
 
-    const decision: RoutingDecision = {
-      schemaVersion: 1,
-      intent: 'internal technical documentation',
+    const goal = '整理内部技术文档结构并给出简洁说明'
+    const delegateArgs: CanaryDelegateArgs = {
+      brief: goal,
       primary: 'cto',
       supporting: [],
-      team_size: 1,
-      escalation_reason: null,
-      confidence: 0.92,
-      assumption: null,
-      policy_hash: manifest.sources.policy_hash,
+      intent: '技术文档整理',
     }
-    const executor = new MockExecutor({
-      scripts: { cto: { events: [{ type: 'text', text: '[mock] cto' }], text: 'done' } },
-    })
-    const conductor = createConductor({
-      manifest,
-      router: { route: () => Promise.resolve(decision) },
-      executor,
-      runRoot: join(root, 'runs'),
-      workspace,
-    })
+    const preview = previewCanaryPlan(manifest, delegateArgs, goal)
+    expect(preview.plan.governor_review.required).toBe(false)
+    expect(preview.plan.tasks.some((planned) => planned.task.role === 'governor')).toBe(false)
 
-    const result = await conductor.run({ goal: '整理内部技术文档结构' })
-    expect(result.plan.governor_review.required).toBe(false)
-    expect(result.plan.tasks.some((planned) => planned.task.role === 'governor')).toBe(false)
-    expect(result.receipt.status).toBe('pending')
-    expect(result.receipt.governor).toBeUndefined()
-    expect(result.receipt.verification).toBeUndefined()
-    expect(validateReceipt(result.receipt)).toEqual(result.receipt)
+    const run = await executeCanaryMock({
+      manifest,
+      workspace,
+      runRoot: join(root, 'runs'),
+      goal,
+      delegateArgs,
+    })
+    expect(run.turn.status).toBe('succeeded')
+    expect(run.receipt.status).toBe('pending')
+    expect(run.receipt.governor).toBeUndefined()
+    expect(run.receipt.verification).toBeUndefined()
+    expect(validateReceipt(run.receipt)).toEqual(run.receipt)
+    expect(run.stages.map((stage) => stage.stage)).toEqual(['ast-ceo', 'manager-output', 'ast-ceo-synthesis'])
   })
 
-  it('fails the run with a failed receipt when a canary task fails', async () => {
+  it('returns a scripted child failure inside the tool result while the CEO turn stays alive', async () => {
     forbidNetwork()
     const root = tempRoot()
     const context = loadCanaryContext({ cwd: root, home: join(root, 'home'), packageRoot })
     const manifest = context.manifest
-    const decision = buildCanaryDecision(manifest)
-    const planPreview = previewCanaryPlan(manifest, decision, CANARY_GOAL)
-    const scripts = buildCanaryMockScripts(manifest, planPreview, { failStage: 'manager-output' })
-    const executor = new MockExecutor({ scripts })
-    const conductor = createConductor({
+    const run = await executeCanaryMock({
       manifest,
-      router: { route: () => Promise.resolve(decision) },
-      executor,
-      runRoot: join(root, 'runs'),
       workspace: context.effectiveWorkspace,
+      runRoot: join(root, 'runs'),
+      flow: { failStage: 'manager-output' },
     })
 
-    let caught: unknown
-    try {
-      await conductor.run({ goal: CANARY_GOAL, workspace: context.effectiveWorkspace, synthesis: true })
-    } catch (error) {
-      caught = error
-    }
-
-    expect(caught).toBeInstanceOf(Error)
-    const failure = caught as ConductorRunError
-    expect(failure.code).toBe('AST_EXECUTOR_FAILED')
-    expect(failure.runId).toMatch(/^run-/)
-    expect(failure.receipt?.status).toBe('failed')
-    expect(failure.receipt?.error).toEqual({
+    expect(run.turn.status).toBe('succeeded')
+    expect(run.outcomes).toHaveLength(1)
+    expect(run.outcomes[0]?.isError).toBe(true)
+    expect(run.outcomes[0]?.structured).toMatchObject({
+      ok: false,
+      status: 'failed',
+      failure: { code: 'AST_EXECUTOR_FAILED', message: 'canary scripted failure at manager-output' },
+    })
+    const receipt = validateReceipt(run.receipt) as ConductorReceipt
+    expect(receipt.status).toBe('failed')
+    expect(receipt.run_id).toMatch(/^run-/)
+    expect(receipt.parent_run_id).toBe(run.turn.runId)
+    expect(receipt.error).toEqual({
       code: 'AST_EXECUTOR_FAILED',
       message: 'canary scripted failure at manager-output',
     })
-    expect(validateReceipt(failure.receipt)).toEqual(failure.receipt)
+    expect(validateReceipt(receipt)).toEqual(receipt)
 
-    const events: ConductorEvent[] = []
-    for await (const event of conductor.events(failure.runId)) events.push(event)
-    expect(events.some((event) => event.type === 'error')).toBe(true)
-    expect(events[events.length - 1]).toMatchObject({
+    const managerStage = run.stages.find((stage) => stage.stage === 'manager-output')
+    expect(managerStage?.status).toBe('failed')
+    expect(run.stages.find((stage) => stage.stage === 'ast-ceo-synthesis')?.status).toBe('succeeded')
+    expect(run.childEvents.some((event) => event.type === 'error')).toBe(true)
+    expect(run.childEvents[run.childEvents.length - 1]).toMatchObject({
       type: 'receipt',
       state: 'failed',
-      receipt: failure.receipt,
+      receipt,
     })
-    expect(await conductor.listSessions()).toEqual([
-      expect.objectContaining({ run_id: failure.runId, state: 'failed', receipt_status: 'failed' }),
-    ])
   })
 
   it('withholds verified when an unauthorized skill call is observed during the canary', async () => {
@@ -386,13 +405,13 @@ describe('AST Conductor canary (mock, offline)', () => {
       flow: { invalidSkill: { stage: 'manager-output', skillId: 'executive-decision-system' } },
     })
 
-    expect(run.result.summary.status).toBe('succeeded')
+    expect(run.turn.status).toBe('succeeded')
     expect(run.skillReport.passed).toBe(false)
     const ctoReport = run.skillReport.tasks.find((task) => task.role === 'cto')
     expect(ctoReport?.passed).toBe(false)
     expect(ctoReport?.invalidInvocations).toContain('executive-decision-system')
 
-    const receipt = validateReceipt(run.result.receipt)
+    const receipt = validateReceipt(run.receipt)
     expect(receipt.status).toBe('pending')
     const skillCheck = receipt.verification?.checks.find((check) => check.name === 'skill_allowlist_enforced')
     expect(skillCheck?.passed).toBe(false)

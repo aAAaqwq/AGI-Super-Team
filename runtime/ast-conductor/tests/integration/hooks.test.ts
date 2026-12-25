@@ -6,6 +6,11 @@ import readline from 'node:readline'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import { DSH_EXPECTED_VERSION, PROFILE_NAME, initProfile, probeDsh } from '../../packages/runtime-dsh/src/profile.js'
+import {
+  DELEGATE_MCP_RESOURCE_TOOLS,
+  DELEGATE_MCP_TOOLS,
+  DELEGATE_MCP_TOOL_NAME,
+} from '../../packages/runtime-dsh/src/delegate-mcp.js'
 // The dsh plugin files are plain .mjs with no declaration build; load them via
 // URL so strict TypeScript does not look for a .d.ts that dsh never needs.
 const pluginModule: Record<string, any> = await import(
@@ -288,8 +293,19 @@ describe('AST host prompt injection (T3.4)', () => {
     expect(context?.interpolate).toBe(false)
     expect(context?.text).toContain('role=ceo')
     expect(context?.text).toContain('publish, deploy, payment, live-trade, delete')
-    expect(context?.text).toContain('cto, governor')
     expect(context?.text).toContain('echo')
+    expect(context?.text).not.toContain('委派白名单')
+    // Team cognition lives in the cached stable section; callable markers come
+    // from the shared delegation policy (coordinator -> CEO ast_delegate note).
+    expect(section?.text).toContain('### A. 核心团队（3 个角色）')
+    expect(section?.text).toContain(
+      'cto | CTO (Test) | technical architecture | does not do product prioritization | pure marketing',
+    )
+    expect(section?.text).toContain('### C. 其他角色的下属专家（共 0 位')
+    expect(section?.text).toContain('### D. 我能直接调用谁')
+    expect(section?.text).toContain('[可调用：通过 ast_delegate 调用] cto')
+    expect(section?.text).toContain('[可调用：通过 ast_delegate 调用] governor')
+    expect(section?.text).toContain('可直接调用（2）: cto, governor')
     expect(ROLE_SECTION_ORDER).toBeLessThan(ROLE_CONTEXT_ORDER)
     expect(hooks.evidence.snapshot().some((entry: any) => entry.type === 'prompt-registered' && entry.role === 'ceo')).toBe(true)
   })
@@ -336,6 +352,12 @@ describe('AST host prompt injection (T3.4)', () => {
     expect(prompt.allowedSkills).toContain('competitive-analysis')
     expect(prompt.stable).toContain('agents/ceo/MEMORY.md')
     expect(prompt.dynamic).toContain('publish, deploy, payment, live-trade')
+    // Coordinator declared tools include the ast_delegate MCP surface; others do not.
+    expect(prompt.dynamic).toContain(DELEGATE_MCP_TOOL_NAME)
+    expect(prompt.dynamic).toContain('list_mcp_resources')
+    const ctoPrompt = buildRolePrompt(manifest, 'cto', evaluator)
+    expect(ctoPrompt.dynamic).not.toContain(DELEGATE_MCP_TOOL_NAME)
+    expect(ctoPrompt.dynamic).not.toContain('list_mcp_resources')
   })
 })
 
@@ -488,6 +510,74 @@ describe('tools/pre-execute guard', () => {
     })
     const errored = await handler!({ agent: host.makeAgent('a3', 'ast-ceo'), name: 'echo', arguments: poisonArgs }, silent)
     expect(errored).toMatchObject({ kind: 'deny', info: { code: 'AST_POLICY_DENIED' } })
+  })
+
+  it('allows coordinator ast_delegate MCP tools and keeps every other role denied', async () => {
+    const realManifest = loadManifest(DEFAULT_MANIFEST_PATH)
+    const host = createFakeHost()
+    const hooks = applyForTest(host.ctx, { manifest: realManifest, declaredTools: ['skill', 'subagent'] })
+    const ceoAgent = host.makeAgent('agent-ceo-mcp', 'ast-ceo')
+    const ctoAgent = host.makeAgent('agent-cto-mcp', 'ast-cto')
+    host.ctx.emit('agent/created', { agent: ceoAgent, source: 'startup' })
+    host.ctx.emit('agent/created', { agent: ctoAgent, source: 'startup' })
+    const handler = host.ctx.handlers.get('tools/pre-execute')?.[0]
+    expect(handler).toBeDefined()
+    const call = async (agent: any, name: string) => {
+      let nextCalled = false
+      const result = await handler!(
+        {
+          agent,
+          callId: `call-${name}`,
+          name,
+          arguments: { brief: 'design a rate-limit API', primary: 'cto', supporting: [] },
+        },
+        async () => {
+          nextCalled = true
+          return { kind: 'allow' }
+        },
+      )
+      return { result, nextCalled }
+    }
+
+    for (const toolName of [DELEGATE_MCP_TOOL_NAME, ...DELEGATE_MCP_RESOURCE_TOOLS]) {
+      const ceo = await call(ceoAgent, toolName)
+      expect(ceo.nextCalled, `ceo ${toolName}`).toBe(true)
+      expect(ceo.result).toEqual({ kind: 'allow' })
+      const cto = await call(ctoAgent, toolName)
+      expect(cto.nextCalled, `cto ${toolName}`).toBe(false)
+      expect(cto.result).toMatchObject({ kind: 'deny', info: { code: 'AST_POLICY_DENIED' } })
+    }
+    expect(hooks.evaluator.declaredToolsFor('ceo')).toEqual(
+      expect.arrayContaining(['skill', 'subagent', ...DELEGATE_MCP_TOOLS]),
+    )
+    expect(hooks.evaluator.declaredToolsFor('cto')).not.toEqual(
+      expect.arrayContaining([DELEGATE_MCP_TOOL_NAME]),
+    )
+
+    // Pure evaluator: brief text containing approval words must not turn the
+    // delegation call into an approval prompt; non-coordinators stay denied even
+    // if a config declares the name globally.
+    const evaluator = createPolicyEvaluator(realManifest, { declaredTools: ['skill', 'subagent'] })
+    expect(
+      evaluator.evaluateToolCall({
+        role: 'ceo',
+        toolName: DELEGATE_MCP_TOOL_NAME,
+        args: { brief: 'deploy payment delete', primary: 'cto' },
+      }).decision,
+    ).toBe('allow')
+    expect(evaluator.evaluateToolCall({ role: 'cto', toolName: DELEGATE_MCP_TOOL_NAME, args: {} })).toMatchObject({
+      decision: 'deny',
+      code: 'AST_POLICY_DENIED',
+    })
+    const misconfigured = createPolicyEvaluator(realManifest, {
+      declaredTools: ['skill', DELEGATE_MCP_TOOL_NAME],
+    })
+    expect(
+      misconfigured.evaluateToolCall({ role: 'cto', toolName: DELEGATE_MCP_TOOL_NAME, args: {} }).decision,
+    ).toBe('deny')
+    expect(
+      misconfigured.evaluateToolCall({ role: 'ceo', toolName: DELEGATE_MCP_TOOL_NAME, args: {} }).decision,
+    ).toBe('allow')
   })
 
   it('matches contracts policy for the real manifest', () => {

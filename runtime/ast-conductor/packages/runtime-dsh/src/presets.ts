@@ -19,6 +19,12 @@ import {
   buildRoleDelegationPolicy,
   type RoleDelegationPolicy,
 } from './subagent-bridge.js'
+import {
+  DELEGATE_TOKEN_ENV,
+  buildDelegateMcpClientPlugin,
+  type DelegateMcpClientPluginRow,
+  type DelegateMcpLaunchOptions,
+} from './delegate-mcp.js'
 import { RUNTIME_DHS_LAYOUT } from './package-root.js'
 
 const PACKAGE_ROOT = RUNTIME_DHS_LAYOUT.packageRoot
@@ -29,6 +35,15 @@ export const PRESET_PREFIX = AST_PRESET_PREFIX
 export const ROLE_PLUGIN_PACKAGE = '@ast/runtime-dsh/role-plugin'
 export const AGENT_PRESET_PACKAGE = '@deepseek-ai/dsh-agent-preset'
 export const TOOL_SUBAGENT_PACKAGE = SUBAGENT_TOOL_PACKAGE
+export const COMPACTION_GROUP_ID = 'compaction'
+export const COMPACTION_BASIC_PACKAGE = '@deepseek-ai/dsh-compaction-basic'
+export const COMMAND_COMPACT_PACKAGE = '@deepseek-ai/dsh-command-compact'
+export const TOOL_RESULT_PRUNER_PACKAGE = '@deepseek-ai/dsh-compaction-tool-result-pruner'
+export const TOOL_RESULT_PRUNER_CONFIG = Object.freeze({
+  thresholdChars: 8192,
+  headChars: 4096,
+  tailChars: 1024,
+})
 export const DEFAULT_MANIFEST_PATH = join(
   RUNTIME_ROOT,
   'packages',
@@ -186,18 +201,51 @@ export function presetFilenameForRole(roleId: string): string {
   return `${presetIdForRole(roleId)}.patch.yml`
 }
 
-export function buildRolePersona(role: Role, presetId: string = presetIdForRole(role.id)): string {
+export function buildRolePersona(
+  role: Role,
+  presetId: string = presetIdForRole(role.id),
+  manifest?: RuntimeManifest,
+): string {
   const outputs = role.outputs.map((output) => `- ${output}`).join('\n')
-  return [
+  const lines = [
     `你是 AGI-Super-Team 的 ${role.name}（角色 ID: ${role.id}），由 AST Conductor 的 ${presetId} preset 启动。`,
     `身份: ${role.name} (role: ${role.id})`,
     `focus: ${role.focus}`,
     `trigger: ${role.trigger}`,
-    `outputs:\n${outputs}`,
+    `outputs（交付型任务才产出以下 outputs 交付物；是否属于交付型任务由你判断）:\n${outputs}`,
     `boundary: ${role.boundary}`,
     `do_not_use_when: ${role.do_not_use_when}`,
     '只使用当前角色 scope 内由 AST skill provider 提供的 skill；不要加载或声称使用白名单之外的 skill，也不要越权代替其他角色作决定。',
-  ].join('\n')
+  ]
+  if (manifest !== undefined && role.id === manifest.hierarchy.coordinator) {
+    lines.push(...coordinatorPersonaLines(manifest))
+  }
+  return lines.join('\n')
+}
+
+function coordinatorPersonaLines(manifest: RuntimeManifest): string[] {
+  const lines = [
+    '协调职责:',
+    '- 简单问题或你本人足以判断的问题：直接回答，不要为了形式调用下级。',
+    '- 用户意图不明确时：先只问一个澄清问题，不要猜测后直接委派。',
+    '- 需要专业能力时：用 ast_delegate 组织下级 C-suite，写清任务背景和期望产出；拿到结果后综合作答，并说明关键分歧与未完成项。',
+  ]
+  const intent = manifest.intent
+  if (intent === undefined || !Array.isArray(intent.routes) || intent.routes.length === 0) return lines
+  lines.push('意图路由参考（来自 runtime manifest 的 intent 配置；这是参考，不是关键词表，不要机械匹配关键词，结合团队名册和你的判断决定由谁负责）:')
+  lines.push(`policy: ${intent.policy}`)
+  lines.push('routes:')
+  for (const route of intent.routes) {
+    const supporting = route.supporting.length > 0 ? route.supporting.join(', ') : '(无)'
+    lines.push(
+      `- intent: ${route.intent} | primary: ${route.primary} | supporting: ${supporting} | keywords（仅供参考）: ${route.keywords.join(', ')}`,
+    )
+  }
+  lines.push(
+    `escalation: primary=${intent.escalation.primary}; when: ${intent.escalation.when.join('；')}; keywords（仅供参考）: ${intent.escalation.keywords.join(', ')}`,
+  )
+  lines.push(`fallback: ${intent.fallback}`)
+  return lines
 }
 
 function orderedCanonicalRoles(manifest: RuntimeManifest): Role[] {
@@ -227,17 +275,63 @@ function presetOrder(index: number): number {
   return 10 + index * 10
 }
 
-function buildPreset(manifest: RuntimeManifest, role: Role, index: number): RolePreset {
-  const presetId = presetIdForRole(role.id)
-  const order = presetOrder(index)
-  const persona = buildRolePersona(role, presetId)
-  const delegation = buildRoleDelegationPolicy(manifest, role.id)
-  const skills: RolePresetSkills = {
+export type RolePresetConfig = {
+  id: string
+  name: string
+  description: string
+  order: number
+  plugins: YamlValue[]
+}
+
+/**
+ * Standard dsh compaction group: Host-level compaction rows are disabled by
+ * sdk-preset and must be declared per preset, otherwise auto compact never
+ * runs. Values match dsh's standard preset (compaction-basic uses its defaults:
+ * thresholdRatio 0.8 / headroomTokens 65536 / retainRatio 0.16).
+ */
+export function buildCompactionGroup(): YamlValue {
+  return {
+    id: COMPACTION_GROUP_ID,
+    name: 'cordis:group',
+    group: true,
+    isolate: { compaction: true, toolResultPruner: true },
+    config: [
+      {
+        id: 'compaction-basic',
+        name: COMPACTION_BASIC_PACKAGE,
+      },
+      {
+        id: 'command-compact',
+        name: COMMAND_COMPACT_PACKAGE,
+      },
+      {
+        id: 'tool-result-pruner',
+        name: TOOL_RESULT_PRUNER_PACKAGE,
+        config: {
+          thresholdChars: TOOL_RESULT_PRUNER_CONFIG.thresholdChars,
+          headChars: TOOL_RESULT_PRUNER_CONFIG.headChars,
+          tailChars: TOOL_RESULT_PRUNER_CONFIG.tailChars,
+        },
+      },
+    ],
+  }
+}
+
+function rolePresetSkills(role: Role): RolePresetSkills {
+  return {
     required: [...role.skills.required],
     optional: [...role.skills.optional],
     harnessSpecific: [...role.skills.harness_specific],
     recommendedExternal: [...role.skills.recommended_external],
   }
+}
+
+export function buildRolePresetConfig(manifest: RuntimeManifest, role: Role, index: number): RolePresetConfig {
+  const presetId = presetIdForRole(role.id)
+  const order = presetOrder(index)
+  const persona = buildRolePersona(role, presetId, manifest)
+  const delegation = buildRoleDelegationPolicy(manifest, role.id)
+  const skills = rolePresetSkills(role)
   const plugins: YamlValue[] = [
     {
       id: 'persona',
@@ -293,19 +387,31 @@ function buildPreset(manifest: RuntimeManifest, role: Role, index: number): Role
     })
   }
 
+  plugins.push(buildCompactionGroup())
+
+  return {
+    id: presetId,
+    name: role.name,
+    description: role.focus,
+    order,
+    plugins,
+  }
+}
+
+function buildPreset(manifest: RuntimeManifest, role: Role, index: number): RolePreset {
+  const presetId = presetIdForRole(role.id)
+  const order = presetOrder(index)
+  const persona = buildRolePersona(role, presetId, manifest)
+  const delegation = buildRoleDelegationPolicy(manifest, role.id)
+  const skills = rolePresetSkills(role)
+  const config = buildRolePresetConfig(manifest, role, index)
   const declaration: YamlValue = [
     {
       insert: [
         {
           id: `preset-${presetId}`,
           name: AGENT_PRESET_PACKAGE,
-          config: {
-            id: presetId,
-            name: role.name,
-            description: role.focus,
-            order,
-            plugins,
-          },
+          config,
         },
       ],
     },
@@ -349,6 +455,51 @@ export function renderRoleDefaultPatch(roleId: string): string {
   return [
     `# ${PRESET_GENERATED_HEADER}`,
     `# Per-role dsh process launch patch: agent-preset-registry.config.default = ${presetId}`,
+    toYaml(patch).trimEnd(),
+    '',
+  ].join('\n')
+}
+
+export interface CeoDelegateMcpPatchOptions {
+  readonly url?: string
+  readonly env?: Readonly<Record<string, string | undefined>>
+  readonly toolCallTimeoutMs?: number
+  readonly childRunTimeoutMs?: number
+}
+
+/**
+ * Per-process launch patch for the coordinator (CEO) session.
+ *
+ * dsh-mcp-client preset rows cannot be patched by id: `--patch` must restate
+ * the whole preset declaration. This renders the complete coordinator preset
+ * (including compaction) and appends the ast_delegate MCP client row with the
+ * runtime URL. The bearer token stays a `${credential:...}` reference resolved
+ * from the child process env, never a literal in this file.
+ */
+export function renderCeoDelegateMcpPatch(
+  manifest: RuntimeManifest,
+  options: CeoDelegateMcpPatchOptions = {},
+): string {
+  const roles = orderedCanonicalRoles(manifest)
+  const coordinatorId = manifest.hierarchy.coordinator
+  const index = roles.findIndex((role) => role.id === coordinatorId)
+  const role = index === -1 ? undefined : roles[index]
+  if (role === undefined) {
+    throw new Error(`coordinator role ${JSON.stringify(coordinatorId)} has no canonical preset`)
+  }
+  const config = buildRolePresetConfig(manifest, role, index)
+  const launchOptions: DelegateMcpLaunchOptions = {
+    ...(options.url !== undefined ? { url: options.url } : {}),
+    env: options.env ?? process.env,
+    ...(options.toolCallTimeoutMs !== undefined ? { toolCallTimeoutMs: options.toolCallTimeoutMs } : {}),
+    ...(options.childRunTimeoutMs !== undefined ? { childRunTimeoutMs: options.childRunTimeoutMs } : {}),
+  }
+  const mcpRow: DelegateMcpClientPluginRow = buildDelegateMcpClientPlugin(launchOptions)
+  config.plugins.push(mcpRow as unknown as YamlValue)
+  const patch: YamlValue = [{ id: `preset-${config.id}`, config }]
+  return [
+    `# Generated launch patch: restates preset-${config.id} with the coordinator-only ast_delegate MCP client row.`,
+    `# URL is supplied at runtime; the bearer token is referenced as \${credential:${DELEGATE_TOKEN_ENV}} and never written to disk.`,
     toYaml(patch).trimEnd(),
     '',
   ].join('\n')

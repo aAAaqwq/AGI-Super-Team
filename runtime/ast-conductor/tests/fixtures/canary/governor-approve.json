@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "decision": "approve",
-  "rationale": "CEO 决策与 CTO 交付物均带可复核证据，白名单与人工门约束满足，可放行进入综合阶段",
-  "reviewedArtifacts": ["ceo-decision.json", "manager-output.json"],
+  "rationale": "CTO 交付物带可复核证据，白名单与人工门约束满足，可放行由 CEO 综合",
+  "reviewedArtifacts": ["manager-output.json"],
   "checks": [
     {
       "name": "evidence_complete",
@@ -18,8 +18,8 @@
   "evidence": [
     {
       "kind": "review",
-      "description": "独立复核 CEO 决策与 Manager 交付物，未发现未解决异议",
-      "ref": "ceo-decision.json,manager-output.json"
+      "description": "独立复核 Manager 交付物，未发现未解决异议",
+      "ref": "manager-output.json"
     },
     {
       "kind": "observation",

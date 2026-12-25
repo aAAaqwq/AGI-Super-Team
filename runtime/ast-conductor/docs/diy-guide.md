@@ -58,7 +58,7 @@
 | `execution.executor` | 是 | 当前只能是 `dsh`（mock 通过 CLI `--mock`，不走配置）。 |
 | `execution.profile` | 是 | dsh profile 名；默认/推荐 `ast-conductor`。 |
 | `execution.workspace` | 是 | 相对工作区路径（`.` 或子目录）；用于 run 工作目录与 artifact/相对路径解析。 |
-| `kit` | 否 | 覆盖路由后自动匹配的 starter kit；未知 kit → `AST_KIT_INVALID`。 |
+| `kit` | 否 | 覆盖委派团队计划自动匹配的 starter kit；未知 kit → `AST_KIT_INVALID`。 |
 | `roles.extra` | 否 | 本地角色目录列表，必须形如 `.ast/roles/<id>`，且目录确实存在；每项对应 `project:<id>`。 |
 | `skills.extraRoots` | 否 | 技能附加根声明；当前运行时实际读取 `.ast/skills/<id>/SKILL.md`。 |
 | `skills.bindings` | 否 | `角色 id -> 技能 id[]`；可绑定到 canonical 角色或本地角色。 |
@@ -86,7 +86,7 @@
 - `apiKeyEnv` 是环境变量名，**不能写密钥值**；出现 `apiKey`/`secret`/`token` 等明文字段会被拒绝（`AST_CONFIG_PLAINTEXT_SECRET`）。
 - 模型解析顺序：请求显式 `model` → `roleModels[role]` → `defaultModel`；不会静默切换模型。
 - 同名配置合并规则：`~/.ast/config.json` 先，`<workspace>/.ast/config.json` 后（后者覆盖，`roleModels` 按键合并）；设置 `AST_CONFIG` 时只用该文件。
-- 真实中转 live 已验证到 `ast run` 与路由评测（`newapi.hanxai.cn` / `deepseek-v4-flash`）；canary live 待测。详见 `docs/adr/0002-openai-compatible-relay.md`。
+- 中转配置供 dsh 角色会话与 `pnpm routing:eval --live`（CEO 委派决策评测）使用；`ast run` 已迁移为 CEO `chatTurn`，新会话路径的真实中转 live 与 canary live 仍待用户批准后验证。详见 `docs/adr/0002-openai-compatible-relay.md`。
 
 ### 用 `ast config` 管理模型配置
 
@@ -245,7 +245,7 @@ pnpm demo:ast-run
 | 角色 | `.ast/roles/<id>/` + `role.json`；`RoleSchema` | 已实现 overlay | 命名空间；至少一个文档；skills 必须存在；不遮蔽 canonical；无本地 dsh preset。 |
 | 技能 | `.ast/skills/<id>/SKILL.md`；`SkillIndexEntrySchema` | 已实现 overlay | 命名空间；仅绑定角色可见；sha256 记录；不遮蔽 canonical。 |
 | Kit | `config/team-manifest.json` / manifest `kits`；`KitIdSchema` 支持 `project:`/`local:` | manifest 支持命名空间；overlay 不能新增 kit | 只能选择 manifest 已有 kit；新增 kit 需改 canonical/未来扩展。 |
-| Model 路由 | `.ast/config.json` `models`；`provider-config.ts` | 已实现配置与 patch 生成 | 仅 env 名存密钥；无静默模型切换；真实中转的 `ast run`/路由评测已验证，canary live 待测。 |
+| Model 路由 | `.ast/config.json` `models`；`provider-config.ts` | 已实现配置与 patch 生成 | 仅 env 名存密钥；无静默模型切换；路由评测已改为 CEO 委派决策（`pnpm routing:eval`）；真实中转 live 待在新会话路径复测。 |
 | Policy / Hook | `PolicyOverlaySchema`；`PolicyGuard`；`diy-plugin` policy hook | overlay 与 hook 模板已实现；dsh host hooks 已实现 | 只能收紧；hard floor 不可放宽；hook 只能 deny/ask。 |
 | Skill Provider | `role-plugin.mjs` + `skill-provider.mjs`；`DiySkillProvider` 模板 | 内置角色 provider 已实现；DIY provider 仅模板 | 命名空间；manifest 白名单与 hash 仍生效；需显式加载。 |
 | Executor | `ExecutorAdapter`（`packages/executors/src/adapter.ts`）；`DshExecutor` / `MockExecutor` | 接口 + dsh/mock 已实现；ACP/Claude Code/Codex 等未实现 | 必须声明 capabilities；不支持能力 fail loud；子进程/协议隔离。 |

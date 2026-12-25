@@ -22,7 +22,7 @@ const defaultIo: VersionIo = {
   writeStderr: (text) => process.stderr.write(text),
 }
 
-function cliVersion(): string {
+export function cliVersion(): string {
   try {
     // Dev: RUNTIME_ROOT/package.json (workspace root). Bundled: the generated
     // package.json at the installed package root (dist/ast.mjs).

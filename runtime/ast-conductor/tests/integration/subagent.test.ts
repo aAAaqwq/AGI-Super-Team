@@ -24,6 +24,7 @@ import {
   loadRuntimeManifestFile,
   presetFilenameForRole,
   presetIdForRole,
+  renderCeoDelegateMcpPatch,
   writePresets,
 } from '../../packages/runtime-dsh/src/presets.js'
 import {
@@ -142,7 +143,9 @@ describe('subagent delegation policy derivation (T3.5)', () => {
     if (ceo === undefined) return
     expect(ceo.allowedTargets).toEqual(manifest.roster.ids.filter((id) => id !== coordinator).sort())
     expect(ceo.maxDepth).toBe(2)
-    expect(ceo.mountsSubagentTool).toBe(true)
+    // The coordinator delegates through ast_delegate, not dsh's native subagent.
+    expect(ceo.mountsSubagentTool).toBe(false)
+    expect(ceo.defaultAgentPreset).toBeNull()
     expect(ceo.maxConcurrentChildren).toBe(manifest.hierarchy.recommended_max_threads)
     // Coordinator can reach C-suite, PE and Governor once they exist as ast-* presets.
     for (const target of manifest.hierarchy.managers ? Object.keys(manifest.hierarchy.managers) : []) {
@@ -182,8 +185,13 @@ describe('subagent delegation policy derivation (T3.5)', () => {
   it('filters allowedAgentPresets to the presets that actually exist', () => {
     const limited = buildRoleDelegationPolicy(manifest, 'ceo', { availablePresetIds: ['ast-cto'] })
     expect(limited.allowedAgentPresets).toEqual(['ast-cto'])
-    expect(limited.defaultAgentPreset).toBe('ast-cto')
-    expect(limited.mountsSubagentTool).toBe(true)
+    expect(limited.defaultAgentPreset).toBeNull()
+    expect(limited.mountsSubagentTool).toBe(false)
+
+    const managerLimited = buildRoleDelegationPolicy(manifest, 'cto', { availablePresetIds: ['ast-pe'] })
+    expect(managerLimited.allowedAgentPresets).toEqual(['ast-pe'])
+    expect(managerLimited.defaultAgentPreset).toBe('ast-pe')
+    expect(managerLimited.mountsSubagentTool).toBe(true)
 
     const none = buildRoleDelegationPolicy(manifest, 'cto', { availablePresetIds: ['ast-cfo'] })
     expect(none.allowedTargets).toContain('pe')
@@ -209,7 +217,7 @@ describe('subagent delegation policy derivation (T3.5)', () => {
 })
 
 describe('generated role presets carry delegation config', () => {
-  it('emits tool-subagent only for roles with legal ast-* targets and pins maxDepth + whitelist', () => {
+  it('emits tool-subagent for managers with legal ast-* targets only; the coordinator uses ast_delegate', () => {
     const presets = buildRolePresets(manifest)
     expect(presets).toHaveLength(14)
 
@@ -225,6 +233,7 @@ describe('generated role presets carry delegation config', () => {
         continue
       }
 
+      expect(preset.delegation.kind).toBe('manager')
       expect(content).toContain(`id: "tool-subagent"`)
       expect(content).toContain(`name: ${JSON.stringify(SUBAGENT_TOOL_PACKAGE)}`)
       expect(content).toContain(`provider: ${JSON.stringify(SUBAGENT_PROVIDER)}`)
@@ -243,8 +252,15 @@ describe('generated role presets carry delegation config', () => {
       expect(allowed).toContain(defaultPreset)
     }
 
+    const ceoPolicy = policies.ceo
+    expect(ceoPolicy?.mountsSubagentTool).toBe(false)
+    expect(ceoPolicy?.allowedAgentPresets).toHaveLength(13)
     const ceoContent = readFileSync(join(presetsDir, presetFilenameForRole('ceo')), 'utf8')
-    expect(parseAllowedPresets(ceoContent)).toHaveLength(13)
+    expect(ceoContent).not.toContain(SUBAGENT_TOOL_PACKAGE)
+    expect(ceoContent).not.toContain('id: "tool-subagent"')
+    // The MCP row is injected at launch (dynamic URL), never baked into the
+    // generated preset where a dead URL would fail CEO startup.
+    expect(ceoContent).not.toContain('@deepseek-ai/dsh-mcp-client')
     const ctoContent = readFileSync(join(presetsDir, presetFilenameForRole('cto')), 'utf8')
     expect(parseAllowedPresets(ctoContent)).toEqual(['ast-pe'])
     expect(parseMaxDepth(ctoContent)).toBe(2)
@@ -559,13 +575,15 @@ describe('real dsh dump-config validation', () => {
       const sections = presetSections(config)
       expect(sections.size).toBe(14)
       const ceo = sections.get('ceo') ?? ''
-      expect(ceo).toContain(SUBAGENT_TOOL_PACKAGE)
-      expect(ceo).toContain('allowedAgentPresets:')
-      expect(ceo).toContain('- ast-cto')
-      expect(ceo).toContain('- ast-pe')
-      expect(ceo).toContain('- ast-governor')
-      expect(ceo).toContain('maxDepth: 2')
-      expect(ceo).toContain('agentPreset: ast-cco')
+      // The coordinator delegates through ast_delegate, not native tool-subagent.
+      expect(ceo).not.toContain(SUBAGENT_TOOL_PACKAGE)
+      expect(ceo).not.toContain('id: tool-subagent')
+      expect(ceo).not.toContain('allowedAgentPresets:')
+      // Every generated preset carries the compaction group (Host rows are disabled).
+      expect(ceo).toContain('compaction-basic')
+      expect(ceo).toContain('tool-result-pruner')
+      // Dynamic-URL MCP row is injected via launch patch, not the static preset.
+      expect(ceo).not.toContain('@deepseek-ai/dsh-mcp-client')
 
       const cto = sections.get('cto') ?? ''
       expect(cto).toContain(SUBAGENT_TOOL_PACKAGE)
@@ -573,6 +591,7 @@ describe('real dsh dump-config validation', () => {
       expect(cto).toContain('- ast-pe')
       expect(cto).toContain('maxDepth: 2')
       expect(cto).not.toContain('ast-cfo')
+      expect(cto).toContain('compaction-basic')
 
       for (const roleId of ['pe', 'governor']) {
         const section = sections.get(roleId) ?? ''
@@ -593,6 +612,32 @@ describe('real dsh dump-config validation', () => {
       expect(roleDump.stdout).toContain('default: ast-cto')
       expect(roleDump.stdout).toContain(SUBAGENT_TOOL_PACKAGE)
 
+      // The launch patch restates the CEO preset with the MCP client row; other
+      // presets in the same process must not see it.
+      const mcpPatch = join(root, 'ceo-delegate-mcp.patch.yml')
+      writeFileSync(
+        mcpPatch,
+        renderCeoDelegateMcpPatch(manifest, {
+          url: 'http://127.0.0.1:9/mcp',
+          env: { AST_DELEGATE_TOKEN: 'secret-never-written-to-patch' },
+        }),
+        'utf8',
+      )
+      const mcpDump = runDsh(realDsh.bin, ['--patch', mcpPatch, '--dump-config'], dshHome, workspace)
+      expect(mcpDump.status, mcpDump.stderr).toBe(0)
+      const mcpSections = presetSections(mcpDump.stdout)
+      const mcpCeo = mcpSections.get('ceo') ?? ''
+      expect(mcpCeo).toContain('@deepseek-ai/dsh-mcp-client')
+      expect(mcpCeo).toContain('serverName: ast_delegate')
+      expect(mcpCeo).toContain('toolCallTimeoutMs: 600000')
+      expect(mcpCeo).toContain('failOnStartupError: true')
+      expect(mcpCeo).not.toContain(SUBAGENT_TOOL_PACKAGE)
+      expect(mcpCeo).toContain('compaction-basic')
+      expect(mcpDump.stdout).not.toContain('secret-never-written-to-patch')
+      const mcpCto = mcpSections.get('cto') ?? ''
+      expect(mcpCto).not.toContain('@deepseek-ai/dsh-mcp-client')
+      expect(mcpCto).toContain(SUBAGENT_TOOL_PACKAGE)
+
       // The web sentinel and profile remain intact after the dumps.
       expect(readFileSync(join(webDir, 'package.json'), 'utf8')).toBe(webPackage)
       expect(readFileSync(join(webDir, 'cordis.patch.yml'), 'utf8')).toBe(webPatch)
@@ -610,7 +655,7 @@ describe('real dsh dump-config validation', () => {
 
 interface MockDelegationScenarioOptions {
   readonly defaultPreset: string
-  readonly script: 'chain' | 'bad' | 'leaf'
+  readonly script: 'chain' | 'bad' | 'leaf' | 'observe'
   readonly extraPatch?: string
 }
 
@@ -665,13 +710,15 @@ export function apply(ctx, config = {}) {
       if (!hasTool) {
         const script = config.script ?? 'chain';
         let calls = [];
-        if (script === 'leaf') {
+        if (script === 'observe') {
+          calls = [];
+        } else if (script === 'leaf') {
           calls = [{ id: 'call_leaf_sub', name: 'subagent', args: { description: 'leaf tries delegate', prompt: 'must fail', agent_preset: 'ast-pe' } }];
-        } else if (isCeo) {
-          calls = [{ id: 'call_ceo_sub', name: 'subagent', args: { description: 'delegate cto', prompt: 'do cto work', agent_preset: 'ast-cto' } }];
         } else if (isCto) {
           const preset = script === 'bad' ? 'standard' : 'ast-pe';
           calls = [{ id: 'call_cto_sub', name: 'subagent', args: { description: 'delegate pe', prompt: 'do pe work', agent_preset: preset } }];
+        } else if (isCeo) {
+          calls = [{ id: 'call_ceo_sub', name: 'subagent', args: { description: 'delegate cto', prompt: 'do cto work', agent_preset: 'ast-cto' } }];
         }
         if (calls.length > 0) {
           for (let i = 0; i < calls.length; i++) {
@@ -824,24 +871,32 @@ function runMockDelegationScenario(
 
 describe('real dsh subagent runtime with mock LLM (no real model calls)', () => {
   it.skipIf(realDsh === null || realDsh.deepseekAiDir === null)(
-    'runs legal CEO -> CTO -> PE chain and leaves PE without a subagent tool',
+    'removes native subagent from the coordinator preset and keeps the manager -> PE chain',
     async () => {
-      const result = await runMockDelegationScenario({ defaultPreset: 'ast-ceo', script: 'chain' }, 'root-legal')
-      expect(result.error).toBeNull()
-      expect(result.notifications.filter((name) => name === 'subagent.started').length).toBeGreaterThanOrEqual(2)
-      expect(result.notifications.filter((name) => name === 'subagent.finished').length).toBeGreaterThanOrEqual(2)
+      const ceoResult = await runMockDelegationScenario(
+        { defaultPreset: 'ast-ceo', script: 'observe' },
+        'root-ceo-observe',
+      )
+      expect(ceoResult.error).toBeNull()
+      const ceo = ceoResult.events.find(
+        (entry) => entry.sessionId === 'root-ceo-observe' && entry.isCeo && !entry.hasTool,
+      )
+      expect(ceo).toBeDefined()
+      expect(ceo?.toolNames).not.toContain('subagent')
+      expect(ceo?.toolNames).toContain('skill')
+      expect(ceoResult.notifications.filter((name) => name === 'subagent.started')).toHaveLength(0)
 
-      const ceoBefore = result.events.find((entry) => entry.sessionId === 'root-legal' && entry.isCeo && !entry.hasTool)
-      expect(ceoBefore?.toolNames).toContain('subagent')
-      const ceoAfter = result.events.find((entry) => entry.sessionId === 'root-legal' && entry.isCeo && entry.hasTool)
-      expect(ceoAfter?.toolMessages.join('\n')).toContain('started subagent')
+      const chain = await runMockDelegationScenario({ defaultPreset: 'ast-cto', script: 'chain' }, 'root-legal')
+      expect(chain.error).toBeNull()
+      expect(chain.notifications.filter((name) => name === 'subagent.started').length).toBeGreaterThanOrEqual(1)
+      expect(chain.notifications.filter((name) => name === 'subagent.finished').length).toBeGreaterThanOrEqual(1)
 
-      const ctoBefore = result.events.find((entry) => entry.isCto && !entry.hasTool)
+      const ctoBefore = chain.events.find((entry) => entry.isCto && !entry.hasTool)
       expect(ctoBefore?.toolNames).toContain('subagent')
-      const ctoAfter = result.events.find((entry) => entry.isCto && entry.hasTool)
+      const ctoAfter = chain.events.find((entry) => entry.isCto && entry.hasTool)
       expect(ctoAfter?.toolMessages.join('\n')).toContain('started subagent')
 
-      const peBefore = result.events.find((entry) => entry.isPe && !entry.hasTool)
+      const peBefore = chain.events.find((entry) => entry.isPe && !entry.hasTool)
       expect(peBefore).toBeDefined()
       expect(peBefore?.toolNames).not.toContain('subagent')
     },

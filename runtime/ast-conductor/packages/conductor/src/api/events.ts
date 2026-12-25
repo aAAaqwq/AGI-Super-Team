@@ -1,7 +1,6 @@
 import {
   AST_ERROR_CODES,
   AstError,
-  validateReceipt,
   validateRoutingDecision,
   type Receipt,
   type RoutingDecision,
@@ -10,6 +9,7 @@ import {
 import type { ExecutorErrorInfo, ExecutorToolPhase } from '@ast/executors'
 import type { RunPlan } from '../assembler/assembler.js'
 import type { RunEvent, RunState } from '../run/state.js'
+import { validateReceipt, type ConductorReceipt, type ReceiptGovernor } from '../run/receipt.js'
 import type { TaskExecutionStatus } from '../scheduler/scheduler.js'
 
 /**
@@ -17,6 +17,12 @@ import type { TaskExecutionStatus } from '../scheduler/scheduler.js'
  * Events are persisted to the run store (append-only JSONL) and replayed/live
  * streamed through a per-run event bus. `receipt` is the terminal event for every
  * run (success, failure or cancellation).
+ *
+ * `ConductorEvent` intentionally keeps the original union so existing consumers
+ * (including exhaustive switches in `ast chat`) stay compatible. Chat turns add
+ * `ChatControlEvent` variants (chat.turn.started / delegation.started /
+ * delegation.finished) exposed through `ChatTurnEvent`; new consumers must
+ * handle those explicitly and may ignore them.
  */
 export const CONDUCTOR_EVENT_TYPES = [
   'routing',
@@ -30,6 +36,13 @@ export const CONDUCTOR_EVENT_TYPES = [
   'error',
 ] as const
 export type ConductorEventType = (typeof CONDUCTOR_EVENT_TYPES)[number]
+
+export const CONDUCTOR_CHAT_EVENT_TYPES = [
+  'chat.turn.started',
+  'delegation.started',
+  'delegation.finished',
+] as const
+export type ConductorChatEventType = (typeof CONDUCTOR_CHAT_EVENT_TYPES)[number]
 
 export type ConductorTaskStatus = TaskExecutionStatus | 'running'
 
@@ -54,6 +67,8 @@ export interface ConductorEventBase {
 export interface RoutingConductorEvent extends ConductorEventBase {
   readonly type: 'routing'
   readonly decision: RoutingDecision
+  /** Parent chat-turn run id for delegation child runs. */
+  readonly parentRunId?: string
 }
 
 export interface PlanConductorEvent extends ConductorEventBase {
@@ -69,6 +84,8 @@ export interface TaskStatusConductorEvent extends ConductorEventBase {
   readonly wave?: number
   readonly sessionId?: string | null
   readonly error?: ExecutorErrorInfo | null
+  /** Child run that produced this task status when forwarded into a parent turn. */
+  readonly childRunId?: string
 }
 
 export interface TextConductorEvent extends ConductorEventBase {
@@ -87,6 +104,8 @@ export interface ToolConductorEvent extends ConductorEventBase {
   readonly input?: unknown
   readonly output?: unknown
   readonly error?: string
+  /** Child run that produced this tool event when forwarded into a parent turn. */
+  readonly childRunId?: string
 }
 
 export interface DelegationConductorEvent extends ConductorEventBase {
@@ -110,7 +129,7 @@ export interface ArtifactConductorEvent extends ConductorEventBase {
 
 export interface ReceiptConductorEvent extends ConductorEventBase {
   readonly type: 'receipt'
-  readonly receipt: Receipt
+  readonly receipt: ConductorReceipt
 }
 
 export interface ErrorConductorEvent extends ConductorEventBase {
@@ -121,6 +140,51 @@ export interface ErrorConductorEvent extends ConductorEventBase {
   readonly role?: TaskPacket['role']
   readonly details?: Readonly<Record<string, unknown>>
 }
+
+/** Emitted once at the start of a chat turn. */
+export interface ChatTurnStartedConductorEvent extends ConductorEventBase {
+  readonly type: 'chat.turn.started'
+  readonly chatId: string
+  readonly agent: TaskPacket['role']
+  /** User input for this turn (not the envelope `message` summary field). */
+  readonly userMessage: string
+}
+
+/** Emitted when the CEO accepted an `ast_delegate` call and a child run starts. */
+export interface DelegationStartedConductorEvent extends ConductorEventBase {
+  readonly type: 'delegation.started'
+  readonly childRunId: string
+  readonly fromRole: TaskPacket['role']
+  readonly primary: TaskPacket['role']
+  readonly supporting: readonly TaskPacket['role'][]
+  /** Requested child roles in call order (primary first), matching spec §3.5 `children`. */
+  readonly children: readonly TaskPacket['role'][]
+  readonly brief: string
+  readonly intent: string
+  readonly assumption: string | null
+  readonly teamSize: number
+}
+
+/** Emitted when a delegation child run settled (succeeded, failed or cancelled). */
+export interface DelegationFinishedConductorEvent extends ConductorEventBase {
+  readonly type: 'delegation.finished'
+  readonly childRunId: string
+  readonly fromRole: TaskPacket['role']
+  readonly primary: TaskPacket['role']
+  readonly supporting: readonly TaskPacket['role'][]
+  /** Actual child roles that ran (including auto-added Governor). */
+  readonly children: readonly TaskPacket['role'][]
+  readonly status: 'succeeded' | 'failed' | 'cancelled'
+  readonly receiptStatus: Receipt['status']
+  readonly governor?: ReceiptGovernor | null
+  readonly error?: { readonly code: string; readonly message: string } | null
+  readonly summary?: string
+}
+
+export type ChatControlEvent =
+  | ChatTurnStartedConductorEvent
+  | DelegationStartedConductorEvent
+  | DelegationFinishedConductorEvent
 
 export type ConductorEvent =
   | RoutingConductorEvent
@@ -133,12 +197,28 @@ export type ConductorEvent =
   | ReceiptConductorEvent
   | ErrorConductorEvent
 
+/** Every event a chat turn (or a normal run) can emit and persist. */
+export type ChatTurnEvent = ConductorEvent | ChatControlEvent
+
 export function isConductorEventType(value: unknown): value is ConductorEventType {
   return typeof value === 'string' && (CONDUCTOR_EVENT_TYPES as ReadonlyArray<string>).includes(value)
 }
 
-export function isTerminalConductorEvent(event: ConductorEvent): boolean {
+export function isConductorChatEventType(value: unknown): value is ConductorChatEventType {
+  return typeof value === 'string' && (CONDUCTOR_CHAT_EVENT_TYPES as ReadonlyArray<string>).includes(value)
+}
+
+export function isTerminalConductorEvent(event: ChatTurnEvent): boolean {
   return event.type === 'receipt'
+}
+
+interface EventBaseFields {
+  readonly runId: string
+  readonly seq: number
+  readonly at: string
+  readonly state: RunState
+  readonly type: string
+  readonly message?: string
 }
 
 /**
@@ -146,7 +226,7 @@ export function isTerminalConductorEvent(event: ConductorEvent): boolean {
  * (seq/at/state/type/message/runId) are carried by the RunEvent envelope; the
  * rest is stored in `data` and rehydrated by `conductorEventFromRunEvent`.
  */
-export function toStoredEventData(event: ConductorEvent): Record<string, unknown> {
+export function toStoredEventData<T extends EventBaseFields>(event: T): Record<string, unknown> {
   const { runId: _runId, seq: _seq, at: _at, state: _state, type: _type, message: _message, ...payload } = event
   return payload as Record<string, unknown>
 }
@@ -178,9 +258,29 @@ function optionalString(data: Record<string, unknown>, field: string, runId: str
   return value
 }
 
+function requireStringArray(data: Record<string, unknown>, field: string, runId: string, stored: RunEvent): string[] {
+  const value = data[field]
+  if (!Array.isArray(value) || value.some((entry) => typeof entry !== 'string')) {
+    throw corrupt(runId, stored, `missing or invalid "${field}"`)
+  }
+  return [...(value as string[])]
+}
+
+function optionalRecordOrNull(
+  data: Record<string, unknown>,
+  field: string,
+  runId: string,
+  stored: RunEvent,
+): Record<string, unknown> | null {
+  const value = data[field]
+  if (value === undefined || value === null) return null
+  if (!isRecord(value)) throw corrupt(runId, stored, `invalid "${field}"`)
+  return value
+}
+
 /** Rebuild a typed client event from an append-only RunEvent record. */
-export function conductorEventFromRunEvent(runId: string, stored: RunEvent): ConductorEvent {
-  if (!isConductorEventType(stored.type)) {
+export function conductorEventFromRunEvent(runId: string, stored: RunEvent): ChatTurnEvent {
+  if (!isConductorEventType(stored.type) && !isConductorChatEventType(stored.type)) {
     throw corrupt(runId, stored, `unknown conductor event type "${stored.type}"`)
   }
   const data: Record<string, unknown> = stored.data ?? {}
@@ -200,7 +300,13 @@ export function conductorEventFromRunEvent(runId: string, stored: RunEvent): Con
       } catch {
         throw corrupt(runId, stored, 'invalid routing decision')
       }
-      return { ...base, type: 'routing', decision }
+      const parentRunId = optionalString(data, 'parentRunId', runId, stored)
+      return {
+        ...base,
+        type: 'routing',
+        decision,
+        ...(parentRunId !== undefined ? { parentRunId } : {}),
+      }
     }
     case 'plan': {
       const plan = data['plan']
@@ -228,6 +334,7 @@ export function conductorEventFromRunEvent(runId: string, stored: RunEvent): Con
       if (error !== undefined && error !== null && !isRecord(error)) {
         throw corrupt(runId, stored, 'invalid task error')
       }
+      const childRunId = optionalString(data, 'childRunId', runId, stored)
       return {
         ...base,
         type: 'task.status',
@@ -237,6 +344,7 @@ export function conductorEventFromRunEvent(runId: string, stored: RunEvent): Con
         ...(typeof wave === 'number' ? { wave } : {}),
         ...(sessionId !== undefined ? { sessionId: sessionId as string | null } : {}),
         ...(error !== undefined ? { error: error as ExecutorErrorInfo | null } : {}),
+        ...(childRunId !== undefined ? { childRunId } : {}),
       }
     }
     case 'text':
@@ -256,6 +364,7 @@ export function conductorEventFromRunEvent(runId: string, stored: RunEvent): Con
         throw corrupt(runId, stored, 'invalid tool phase')
       }
       const error = optionalString(data, 'error', runId, stored)
+      const childRunId = optionalString(data, 'childRunId', runId, stored)
       return {
         ...base,
         type: 'tool',
@@ -266,6 +375,7 @@ export function conductorEventFromRunEvent(runId: string, stored: RunEvent): Con
         ...(Object.prototype.hasOwnProperty.call(data, 'input') ? { input: data['input'] } : {}),
         ...(Object.prototype.hasOwnProperty.call(data, 'output') ? { output: data['output'] } : {}),
         ...(error !== undefined ? { error } : {}),
+        ...(childRunId !== undefined ? { childRunId } : {}),
       }
     }
     case 'delegation': {
@@ -303,7 +413,7 @@ export function conductorEventFromRunEvent(runId: string, stored: RunEvent): Con
       }
     }
     case 'receipt': {
-      let receipt: Receipt
+      let receipt: ConductorReceipt
       try {
         receipt = validateReceipt(data['receipt'])
       } catch {
@@ -330,6 +440,71 @@ export function conductorEventFromRunEvent(runId: string, stored: RunEvent): Con
         ...(details !== undefined ? { details } : {}),
       }
     }
+    case 'chat.turn.started': {
+      const agent = requireString(data, 'agent', runId, stored) as TaskPacket['role']
+      const userMessage = data['userMessage']
+      if (typeof userMessage !== 'string') throw corrupt(runId, stored, 'invalid "userMessage"')
+      return {
+        ...base,
+        type: 'chat.turn.started',
+        chatId: requireString(data, 'chatId', runId, stored),
+        agent,
+        userMessage,
+      }
+    }
+    case 'delegation.started': {
+      const assumption = data['assumption']
+      if (assumption !== null && typeof assumption !== 'string') {
+        throw corrupt(runId, stored, 'invalid "assumption"')
+      }
+      const teamSize = data['teamSize']
+      if (typeof teamSize !== 'number' || !Number.isInteger(teamSize)) {
+        throw corrupt(runId, stored, 'invalid "teamSize"')
+      }
+      return {
+        ...base,
+        type: 'delegation.started',
+        childRunId: requireString(data, 'childRunId', runId, stored),
+        fromRole: requireString(data, 'fromRole', runId, stored) as TaskPacket['role'],
+        primary: requireString(data, 'primary', runId, stored) as TaskPacket['role'],
+        supporting: requireStringArray(data, 'supporting', runId, stored) as TaskPacket['role'][],
+        children: requireStringArray(data, 'children', runId, stored) as TaskPacket['role'][],
+        brief: requireString(data, 'brief', runId, stored),
+        intent: requireString(data, 'intent', runId, stored),
+        assumption: assumption as string | null,
+        teamSize,
+      }
+    }
+    case 'delegation.finished': {
+      const status = data['status']
+      if (status !== 'succeeded' && status !== 'failed' && status !== 'cancelled') {
+        throw corrupt(runId, stored, 'invalid delegation status')
+      }
+      const receiptStatus = data['receiptStatus']
+      if (receiptStatus !== 'verified' && receiptStatus !== 'pending' && receiptStatus !== 'failed') {
+        throw corrupt(runId, stored, 'invalid delegation receiptStatus')
+      }
+      const governor = optionalRecordOrNull(data, 'governor', runId, stored)
+      const error = optionalRecordOrNull(data, 'error', runId, stored)
+      if (error !== null && (typeof error['code'] !== 'string' || typeof error['message'] !== 'string')) {
+        throw corrupt(runId, stored, 'invalid delegation error')
+      }
+      const summary = optionalString(data, 'summary', runId, stored)
+      return {
+        ...base,
+        type: 'delegation.finished',
+        childRunId: requireString(data, 'childRunId', runId, stored),
+        fromRole: requireString(data, 'fromRole', runId, stored) as TaskPacket['role'],
+        primary: requireString(data, 'primary', runId, stored) as TaskPacket['role'],
+        supporting: requireStringArray(data, 'supporting', runId, stored) as TaskPacket['role'][],
+        children: requireStringArray(data, 'children', runId, stored) as TaskPacket['role'][],
+        status,
+        receiptStatus,
+        governor: governor as ReceiptGovernor | null,
+        error: error as { code: string; message: string } | null,
+        ...(summary !== undefined ? { summary } : {}),
+      }
+    }
     default: {
       const exhaustive: never = stored.type
       throw corrupt(runId, stored, `unhandled event type ${String(exhaustive)}`)
@@ -342,10 +517,16 @@ export function conductorEventFromRunEvent(runId: string, stored: RunEvent): Con
 // ---------------------------------------------------------------------------
 
 export type ConductorEventListener = (event: ConductorEvent) => void
+export type ChatTurnEventListener = (event: ChatTurnEvent) => void
 
 export interface EventStreamOptions {
   /** Already-recorded events (e.g. from RunStore) to replay before live events. */
   readonly initial?: ReadonlyArray<ConductorEvent> | undefined
+}
+
+export interface ChatTurnEventStreamOptions {
+  /** Recorded turn events to replay before live events. */
+  readonly initial?: ReadonlyArray<ChatTurnEvent> | undefined
 }
 
 export interface OnEventOptions {
@@ -353,7 +534,7 @@ export interface OnEventOptions {
 }
 
 interface SubscriberRecord {
-  deliver(event: ConductorEvent): void
+  deliver(event: ChatTurnEvent): void
   close(): void
 }
 
@@ -403,10 +584,10 @@ class AsyncEventQueue<T> implements AsyncIterable<T> {
 }
 
 function mergeEventSequences(
-  initial: ReadonlyArray<ConductorEvent>,
-  buffered: ReadonlyArray<ConductorEvent>,
-): ConductorEvent[] {
-  const bySeq = new Map<number, ConductorEvent>()
+  initial: ReadonlyArray<ChatTurnEvent>,
+  buffered: ReadonlyArray<ChatTurnEvent>,
+): ChatTurnEvent[] {
+  const bySeq = new Map<number, ChatTurnEvent>()
   for (const event of initial) bySeq.set(event.seq, event)
   for (const event of buffered) bySeq.set(event.seq, event)
   return [...bySeq.values()].sort((left, right) => left.seq - right.seq)
@@ -425,16 +606,19 @@ function invokeListener(listener: ConductorEventListener, event: ConductorEvent)
  * for replay and fans live events out to subscribers. A `receipt` event closes
  * subscribers only after it has been delivered, so terminal events are never
  * dropped; already-buffered events are drained before iterators complete.
+ *
+ * The original `stream`/`onEvent` methods keep their `ConductorEvent` typing for
+ * existing consumers; `streamTurn` exposes chat control events as well.
  */
 export class ConductorEventBus {
-  private readonly historyByRun = new Map<string, ConductorEvent[]>()
+  private readonly historyByRun = new Map<string, ChatTurnEvent[]>()
   private readonly subscribersByRun = new Map<string, Set<SubscriberRecord>>()
 
   bufferedEvents(runId: string): ReadonlyArray<ConductorEvent> {
-    return [...(this.historyByRun.get(runId) ?? [])]
+    return [...(this.historyByRun.get(runId) ?? [])] as unknown as ReadonlyArray<ConductorEvent>
   }
 
-  publish(event: ConductorEvent): void {
+  publish(event: ChatTurnEvent): void {
     if (typeof event.runId !== 'string' || event.runId.trim().length === 0) {
       throw new AstError(AST_ERROR_CODES.AST_SCHEMA_INVALID, 'Event runId must be a non-empty string')
     }
@@ -468,8 +652,15 @@ export class ConductorEventBus {
    * receipt event (or when `closeRun` is called).
    */
   stream(runId: string, options: EventStreamOptions = {}): AsyncIterable<ConductorEvent> {
+    return this.streamTurn(runId, {
+      initial: options.initial,
+    }) as unknown as AsyncIterable<ConductorEvent>
+  }
+
+  /** Chat-turn variant of `stream` that also carries chat control events. */
+  streamTurn(runId: string, options: ChatTurnEventStreamOptions = {}): AsyncIterable<ChatTurnEvent> {
     const merged = mergeEventSequences(options.initial ?? [], this.historyByRun.get(runId) ?? [])
-    const queue = new AsyncEventQueue<ConductorEvent>()
+    const queue = new AsyncEventQueue<ChatTurnEvent>()
     for (const event of merged) queue.push(event)
     const lastEvent = merged[merged.length - 1]
     if (lastEvent !== undefined && isTerminalConductorEvent(lastEvent)) {
@@ -492,12 +683,40 @@ export class ConductorEventBus {
   onEvent(runId: string, listener: ConductorEventListener, options: OnEventOptions = {}): () => void {
     const buffered = this.historyByRun.get(runId) ?? []
     if (options.replay === true) {
-      for (const event of buffered) invokeListener(listener, event)
+      for (const event of buffered) invokeListener(listener, event as unknown as ConductorEvent)
     }
     const lastEvent = buffered[buffered.length - 1]
     if (lastEvent !== undefined && isTerminalConductorEvent(lastEvent)) return () => {}
     const record: SubscriberRecord = {
-      deliver: (event) => invokeListener(listener, event),
+      deliver: (event) => invokeListener(listener, event as unknown as ConductorEvent),
+      close: () => {},
+    }
+    this.addSubscriber(runId, record)
+    return () => this.removeSubscriber(runId, record)
+  }
+
+  /** Chat-turn callback subscription that also delivers chat control events. */
+  onTurnEvent(runId: string, listener: ChatTurnEventListener, options: OnEventOptions = {}): () => void {
+    const buffered = this.historyByRun.get(runId) ?? []
+    if (options.replay === true) {
+      for (const event of buffered) {
+        try {
+          listener(event)
+        } catch {
+          // A faulty subscriber must not break event publication.
+        }
+      }
+    }
+    const lastEvent = buffered[buffered.length - 1]
+    if (lastEvent !== undefined && isTerminalConductorEvent(lastEvent)) return () => {}
+    const record: SubscriberRecord = {
+      deliver: (event) => {
+        try {
+          listener(event)
+        } catch {
+          // A faulty subscriber must not break event publication.
+        }
+      },
       close: () => {},
     }
     this.addSubscriber(runId, record)

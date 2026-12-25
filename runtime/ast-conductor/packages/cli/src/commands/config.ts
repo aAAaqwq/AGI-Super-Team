@@ -222,7 +222,7 @@ function renderRoleModelLines(report: EffectiveModelReport, serialized: Serializ
   return lines
 }
 
-function renderEffectiveReport(report: EffectiveModelReport, serialized: SerializedModels): string {
+export function renderEffectiveReport(report: EffectiveModelReport, serialized: SerializedModels): string {
   const lines = [
     'AST config（effective models）',
     `sources: ${report.displayPaths.length > 0 ? report.displayPaths.join(' + ') : '(none)'}`,

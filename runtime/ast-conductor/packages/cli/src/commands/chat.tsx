@@ -1,36 +1,45 @@
 import { homedir } from 'node:os'
 import { parseArgs } from 'node:util'
 import { render } from 'ink'
-import { createConductor, type Conductor, type ConductorRouter } from '@ast/conductor'
+import {
+  createConductor,
+  DEFAULT_DELEGATE_CHILD_TIMEOUT_MS,
+  DEFAULT_DELEGATE_TOOL_TIMEOUT_MS,
+  DEFAULT_IDLE_SESSION_TTL_MS,
+  type Conductor,
+} from '@ast/conductor'
 import { RunStore } from '@ast/conductor/run/store'
 import { DshExecutor } from '@ast/executors/dsh'
 import { MockExecutor } from '@ast/executors/mock'
-import { AST_ERROR_CODES, type RuntimeManifest } from '@ast/contracts'
+import { AST_ERROR_CODES, AstError, type RuntimeManifest } from '@ast/contracts'
 import { loadAstModelConfig } from '@ast/runtime-dsh/provider-config'
 import { ApprovalBroker, ApprovalScriptedExecutor, type ScriptedApprovalTrigger } from '../approval/bridge.js'
 import { CliError, formatErrorLine, parsePositiveIntOption } from '../errors.js'
 import { DEFAULT_PROFILE_NAME } from '../paths.js'
-import { buildLiveChatClient, buildMockDecision, buildMockScripts } from './run.js'
+import { buildMockDecision, buildMockScripts } from './run.js'
 import { loadWorkspaceContext, resolveRunRoot } from '../workspace.js'
 import { SessionStore, resolveSessionsRoot, type ChatMode, type ChatSession } from '../sessions/store.js'
 import { App } from '../ui/App.js'
+import { cliVersion } from './version.js'
+import { createMockChatSessionFactory } from './chat-mock.js'
 
 export const CHAT_HELP = `Usage: ast chat [options]
 
-Interactive Claude Code-style chat wired to the Conductor API: streams role
-output, shows the routing hypothesis, indents tool/delegation/skill process
-lines, persists the session locally, and prompts for human approval when an
-irreversible action asks for it.
+Interactive Claude Code-style chat wired to the Conductor API: the CEO (or the
+role chosen with --agent) runs a persistent dsh session per chat, streams
+output, shows delegation lines, persists the session locally, and prompts for
+human approval when an irreversible action asks for it.
 
 Options:
   --workspace <dir>           Project workspace (default: current directory)
+  --agent <id>                Starting chat role (default: ceo)
   --kit <id>                  Starter kit id override (default: project config kit)
-  --mock                      Offline mode: fixed valid route + MockExecutor (no network, no dsh)
+  --mock                      Offline mode: scripted reply (no network, no dsh)
   --resume <session-id>       Resume a local session from <workspace>/.ast/chat-sessions/
   --mock-approval <action>    Mock only: request approval for <action> before the primary role runs
                               (comma-separated for multiple actions, e.g. deploy,payment)
   --approval-timeout-ms <ms>  Human approval timeout; timeout cancels as denied (default 300000)
-  --timeout-ms <ms>           Per-run scheduler timeout
+  --timeout-ms <ms>           Per-turn timeout
   --manifest <path>           runtime-manifest path (default: generated/runtime-manifest.json)
   --runs-dir <dir>            Run store root (default: <effective workspace>/.ast/runs)
   --sessions-dir <dir>        Session store root (default: <effective workspace>/.ast/chat-sessions)
@@ -38,15 +47,20 @@ Options:
 
 Slash commands inside chat:
   /route /team /skills /memory /receipt /help /quit
+  /clear /new /resume /history /export /model /config /doctor /cost
+  /agent [id|序号] /ceo /ask <id|序号> <消息>
 
 Live mode (without --mock) requires model config in ~/.ast/config.json,
 <workspace>/.ast/config.json or AST_CONFIG (models.baseURL / apiKeyEnv /
 defaultModel), the apiKeyEnv environment variable, and a dsh profile. Live
-mode never runs unless you omit --mock explicitly. Ctrl-C cancels the active
-run (closing dsh subprocesses) and exits cleanly.
+mode never runs unless you omit --mock explicitly. Session files live under
+<workspace>/.ast/dsh-home/<chat-id>/ and survive Ctrl-C for --resume.
+Ctrl-C cancels the active turn (closing dsh subprocesses), saves the session
+state and exits cleanly.
 
 Examples:
   ast chat --workspace examples/project-overlay --mock
+  ast chat --workspace examples/project-overlay --mock --agent cto
   ast chat --workspace examples/project-overlay --mock --mock-approval deploy
   ast chat --workspace examples/project-overlay --mock --resume chat-<id>`
 
@@ -68,6 +82,7 @@ export interface ChatDeps {
 
 interface ChatFlags {
   readonly workspace: string | undefined
+  readonly agent: string | undefined
   readonly kit: string | undefined
   readonly mock: boolean
   readonly resume: string | undefined
@@ -85,6 +100,7 @@ export function parseChatArgs(argv: string[]): ChatFlags {
     args: argv,
     options: {
       workspace: { type: 'string' },
+      agent: { type: 'string' },
       kit: { type: 'string' },
       mock: { type: 'boolean' },
       resume: { type: 'string' },
@@ -109,6 +125,7 @@ export function parseChatArgs(argv: string[]): ChatFlags {
           .filter((part) => part.length > 0)
   return {
     workspace: parsed.values.workspace,
+    agent: parsed.values.agent,
     kit: parsed.values.kit,
     mock: parsed.values.mock === true,
     resume: parsed.values.resume,
@@ -129,9 +146,26 @@ export interface ChatRuntime {
   readonly sessionStore: SessionStore
   readonly manifest: RuntimeManifest
   readonly effectiveWorkspace: string
+  readonly configWorkspace: string
   readonly kitId: string | undefined
   readonly timeoutMs: number | undefined
   readonly mode: ChatMode
+  readonly model: string
+  readonly activeAgent: string
+}
+
+function resolveRoleId(manifest: RuntimeManifest, raw: string, source: string): string {
+  const roleId = raw.trim()
+  if (roleId.length === 0) {
+    throw new AstError(AST_ERROR_CODES.AST_SCHEMA_INVALID, `${source} 不能为空`, { source })
+  }
+  if (!manifest.roles.some((role) => role.id === roleId)) {
+    throw new AstError(AST_ERROR_CODES.AST_UNKNOWN_ROLE, `manifest 中没有角色 ${JSON.stringify(roleId)}`, {
+      role: roleId,
+      source,
+    })
+  }
+  return roleId
 }
 
 export function buildChatRuntime(
@@ -161,19 +195,30 @@ export function buildChatRuntime(
   if (flags.resume !== undefined) {
     resumedSession = sessionStore.load(flags.resume).session
   }
+  const coordinator = context.manifest.hierarchy.coordinator
+  const requestedAgent =
+    flags.agent !== undefined ? resolveRoleId(context.manifest, flags.agent, '--agent') : undefined
+  const resumedAgent =
+    requestedAgent === undefined && resumedSession?.activeAgent !== undefined
+      ? resolveRoleId(context.manifest, resumedSession.activeAgent, 'session.activeAgent')
+      : undefined
+  const activeAgent = requestedAgent ?? resumedAgent ?? coordinator
 
   const broker = new ApprovalBroker({
     manifest: context.manifest,
     ...(flags.approvalTimeoutMs !== undefined ? { timeoutMs: flags.approvalTimeoutMs } : {}),
     runStore,
   })
+  const chatDefaults = {
+    idleTtlMs: DEFAULT_IDLE_SESSION_TTL_MS,
+    toolCallTimeoutMs: DEFAULT_DELEGATE_TOOL_TIMEOUT_MS,
+    childRunTimeoutMs: DEFAULT_DELEGATE_CHILD_TIMEOUT_MS,
+  } as const
 
   let conductor: Conductor
+  let model = 'mock'
   if (flags.mock) {
     const templateDecision = buildMockDecision(context.manifest, 'chat')
-    const router: ConductorRouter = {
-      route: (input) => Promise.resolve(buildMockDecision(context.manifest, input.goal)),
-    }
     const inner = new MockExecutor({
       id: 'mock',
       scripts: buildMockScripts(context.manifest, templateDecision),
@@ -199,7 +244,16 @@ export function buildChatRuntime(
       executor,
       runStore,
       workspace: context.effectiveWorkspace,
-      router,
+      chat: {
+        dsh: {
+          sessionFactory: createMockChatSessionFactory({
+            approvalActions: flags.mockApproval,
+            coordinatorId: coordinator,
+          }),
+          approvalHandler: broker.approvalHandler,
+        },
+        ...chatDefaults,
+      },
     })
   } else {
     const loadedConfig = loadAstModelConfig({
@@ -209,9 +263,11 @@ export function buildChatRuntime(
       requireCredentials: true,
     })
     const modelConfig = loadedConfig.config
+    model = modelConfig.defaultModel
+    const profile = context.projectConfig?.execution.profile ?? DEFAULT_PROFILE_NAME
     const executor = new DshExecutor({
       manifest: context.manifest,
-      profile: context.projectConfig?.execution.profile ?? DEFAULT_PROFILE_NAME,
+      profile,
       modelConfig,
       env,
       approvalHandler: broker.approvalHandler,
@@ -221,13 +277,35 @@ export function buildChatRuntime(
       executor,
       runStore,
       workspace: context.effectiveWorkspace,
-      llm: buildLiveChatClient(modelConfig, env),
       model: modelConfig.defaultModel,
+      chat: {
+        dsh: {
+          modelConfig,
+          env,
+          profile,
+          approvalHandler: broker.approvalHandler,
+        },
+        ...chatDefaults,
+      },
     })
   }
 
-  const session = resumedSession ?? sessionStore.create({ mode })
-  if (resumedSession === undefined) sessionStore.save(session)
+  let session: ChatSession
+  if (resumedSession === undefined) {
+    session = sessionStore.create({ mode, activeAgent })
+    sessionStore.save(session)
+  } else {
+    const normalized: ChatSession = {
+      ...resumedSession,
+      activeAgent,
+      agentSessions: resumedSession.agentSessions ?? {},
+    }
+    // Persist legacy backfill or an explicit --agent override; same-chat resumes stay untouched.
+    session =
+      resumedSession.activeAgent !== activeAgent || resumedSession.agentSessions === undefined
+        ? sessionStore.save(normalized)
+        : normalized
+  }
 
   return {
     session,
@@ -236,9 +314,12 @@ export function buildChatRuntime(
     sessionStore,
     manifest: context.manifest,
     effectiveWorkspace: context.effectiveWorkspace,
+    configWorkspace: context.workspace,
     kitId: context.kitId,
     timeoutMs: flags.timeoutMs,
     mode,
+    model,
+    activeAgent,
   }
 }
 
@@ -279,7 +360,12 @@ export async function runChat(argv: string[], deps: ChatDeps = {}, io: ChatIo = 
       session={runtime.session}
       resumed={flags.resume !== undefined}
       mode={runtime.mode}
+      model={runtime.model}
+      version={cliVersion()}
+      home={deps.home ?? homedir()}
       workspace={runtime.effectiveWorkspace}
+      configWorkspace={runtime.configWorkspace}
+      activeAgent={runtime.activeAgent}
       {...(runtime.kitId !== undefined ? { kitId: runtime.kitId } : {})}
       {...(runtime.timeoutMs !== undefined ? { timeoutMs: runtime.timeoutMs } : {})}
       conductor={runtime.conductor}

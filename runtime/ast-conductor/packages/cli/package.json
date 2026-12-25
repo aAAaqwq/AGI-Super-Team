@@ -23,7 +23,8 @@
     "@ast/executors": "workspace:*",
     "@ast/runtime-dsh": "workspace:*",
     "ink": "8.0.0",
-    "react": "19.3.1"
+    "react": "19.3.1",
+    "string-width": "8.3.0"
   },
   "devDependencies": {
     "@types/react": "19.3.4"

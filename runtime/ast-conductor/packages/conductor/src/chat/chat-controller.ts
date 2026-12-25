@@ -1,0 +1,545 @@
+import { resolve } from 'node:path'
+import {
+  AST_ERROR_CODES,
+  AstError,
+  type RuntimeManifest,
+  type TaskPacket,
+} from '@ast/contracts'
+import type { DshSessionEvent } from '@ast/runtime-dsh/session'
+import type { ConductorEventBus } from '../api/events.js'
+import { delegateToolErrorResult, type DelegateToolResult } from '../delegate/result.js'
+import { DelegateServer } from '../delegate/server.js'
+import { ConductorRunError, createLinkedSignal, createRunId } from '../run/errors.js'
+import {
+  buildReceipt,
+  type ConductorReceipt,
+  type ReceiptLineage,
+} from '../run/receipt.js'
+import { RunRecorder } from '../run/recorder.js'
+import type { RunStore } from '../run/store.js'
+import { flushEventLoop } from './async.js'
+import { runDelegateToolCall } from './delegate-turn.js'
+import {
+  assertSafeChatId,
+  ChatRuntimeError,
+  SessionPool,
+  type ChatDshRuntimeOptions,
+} from './session-pool.js'
+import {
+  errorMessage,
+  normalizeChatFailure,
+  reasonText,
+  turnEvidence,
+  waitForChildren,
+  type ActiveChatTurn,
+  type ChatFailure,
+} from './turn-state.js'
+import type {
+  ChatTurnHandle,
+  ChatTurnInput,
+  ChatTurnResult,
+  DecisionRunResult,
+  ExecuteDecisionInput,
+} from './types.js'
+
+export interface DelegateServerRuntimeOptions {
+  readonly host?: string
+  readonly port?: number
+  readonly path?: string
+}
+
+export interface ConductorChatOptions {
+  readonly dsh?: ChatDshRuntimeOptions | undefined
+  readonly sessionPool?: SessionPool | undefined
+  readonly idleTtlMs?: number | undefined
+  readonly toolCallTimeoutMs?: number | undefined
+  readonly childRunTimeoutMs?: number | undefined
+  readonly now?: (() => number) | undefined
+  readonly delegateServer?: DelegateServerRuntimeOptions | undefined
+}
+
+export interface ChatControllerOptions {
+  readonly manifest: RuntimeManifest
+  readonly store: RunStore
+  readonly bus: ConductorEventBus
+  readonly executeDecision: (input: ExecuteDecisionInput) => Promise<DecisionRunResult>
+  readonly workspace?: string | undefined
+  readonly options?: ConductorChatOptions | undefined
+}
+
+/**
+ * Chat control plane: per-chat SessionPool + DelegateServer, chatTurn lifecycle,
+ * parent turn receipts with `children`, and delegation forwarding. Delegation
+ * execution and event forwarding live in ./delegate-turn.ts.
+ */
+export class ChatController {
+  private readonly manifest: RuntimeManifest
+  private readonly store: RunStore
+  private readonly bus: ConductorEventBus
+  private readonly executeDecision: (input: ExecuteDecisionInput) => Promise<DecisionRunResult>
+  private readonly defaultWorkspace: string
+  private readonly options: ConductorChatOptions
+  private readonly pool: SessionPool
+  private readonly delegateServers = new Map<string, DelegateServer>()
+  private readonly delegateStarting = new Map<string, Promise<DelegateServer>>()
+  private readonly activeTurns = new Map<string, ActiveChatTurn>()
+  private readonly turnsByRun = new Map<string, ActiveChatTurn>()
+  private readonly knownChats = new Set<string>()
+
+  constructor(options: ChatControllerOptions) {
+    this.manifest = options.manifest
+    this.store = options.store
+    this.bus = options.bus
+    this.executeDecision = options.executeDecision
+    this.defaultWorkspace = options.workspace ?? process.cwd()
+    this.options = options.options ?? {}
+    this.pool =
+      this.options.sessionPool ??
+      new SessionPool({
+        manifest: this.manifest,
+        dsh: this.options.dsh,
+        defaultWorkspace: this.defaultWorkspace,
+        idleTtlMs: this.options.idleTtlMs,
+        toolCallTimeoutMs: this.options.toolCallTimeoutMs,
+        childRunTimeoutMs: this.options.childRunTimeoutMs,
+        now: this.options.now,
+        delegateTarget: (chatId) => this.delegateTargetFor(chatId),
+      })
+  }
+
+  isActiveRun(runId: string): boolean {
+    return this.turnsByRun.has(runId)
+  }
+
+  getAgentSessions(chatId: string): Record<string, string> {
+    return this.pool.agentSessions(chatId)
+  }
+
+  restoreAgentSessions(chatId: string, agentSessions: Readonly<Record<string, string>>): void {
+    this.pool.restoreAgentSessions(chatId, agentSessions)
+  }
+
+  chatTurn(input: ChatTurnInput): ChatTurnHandle {
+    assertSafeChatId(input.chatId)
+    const agent = input.agent?.trim().length ? input.agent.trim() : this.manifest.hierarchy.coordinator
+    if (!this.manifest.roles.some((candidate) => candidate.id === agent)) {
+      throw new AstError(AST_ERROR_CODES.AST_UNKNOWN_ROLE, `manifest 中没有角色 ${JSON.stringify(agent)}`, { role: agent })
+    }
+    if (typeof input.message !== 'string' || input.message.trim().length === 0) {
+      throw new AstError(AST_ERROR_CODES.AST_SCHEMA_INVALID, 'chat 消息不能为空', { field: 'message' })
+    }
+    if (this.activeTurns.has(input.chatId)) {
+      throw new AstError(AST_ERROR_CODES.AST_SCHEMA_INVALID, `chat ${input.chatId} 已有进行中的回合`, {
+        chatId: input.chatId,
+      })
+    }
+    const workspace = resolve(
+      input.workspace !== undefined && input.workspace.trim().length > 0
+        ? input.workspace
+        : this.defaultWorkspace,
+    )
+    const linked = createLinkedSignal(undefined)
+    const runId = createRunId()
+    const events = this.bus.streamTurn(runId)
+    const recorder = new RunRecorder(runId, this.store, this.bus)
+    const turn: ActiveChatTurn = {
+      runId,
+      chatId: input.chatId,
+      agent,
+      workspace,
+      recorder,
+      linked,
+      children: [],
+      childRuns: new Map(),
+      agents: new Set([agent]),
+      delegations: new Map(),
+      session: undefined,
+      cancelled: false,
+      cancelReason: undefined,
+      terminal: false,
+      settled: false,
+    }
+    this.activeTurns.set(input.chatId, turn)
+    this.turnsByRun.set(runId, turn)
+    this.knownChats.add(input.chatId)
+
+    let externalListener: (() => void) | undefined
+    if (input.signal !== undefined) {
+      const onAbort = (): void => this.cancelTurn(runId, reasonText(input.signal?.reason))
+      if (input.signal.aborted) onAbort()
+      else {
+        externalListener = onAbort
+        input.signal.addEventListener('abort', onAbort, { once: true })
+      }
+    }
+
+    const result = this.executeTurn(runId, input, agent, turn).finally(() => {
+      turn.settled = true
+      this.turnsByRun.delete(runId)
+      if (this.activeTurns.get(input.chatId) === turn) this.activeTurns.delete(input.chatId)
+      linked.dispose()
+      if (externalListener !== undefined) input.signal?.removeEventListener('abort', externalListener)
+    })
+    // result is the primary error channel; avoid unhandled rejections for event-only consumers.
+    void result.catch(() => {})
+    turn.completion = result
+
+    return {
+      runId,
+      events,
+      result,
+      cancel: (reason?: string): void => this.cancelTurn(runId, reason),
+    }
+  }
+
+  async closeChat(chatId: string): Promise<void> {
+    const turn = this.activeTurns.get(chatId)
+    if (turn !== undefined) {
+      this.cancelTurn(turn.runId, 'chat closed')
+      if (turn.completion !== undefined) await turn.completion.catch(() => {})
+    }
+    const server = this.delegateServers.get(chatId)
+    this.delegateServers.delete(chatId)
+    if (server !== undefined) await server.close().catch(() => {})
+    await this.pool.closeChat(chatId)
+    this.knownChats.delete(chatId)
+  }
+
+  async shutdown(): Promise<void> {
+    const chats = new Set<string>([...this.knownChats, ...this.activeTurns.keys(), ...this.delegateServers.keys()])
+    const activeTurns = [...this.turnsByRun.values()]
+    for (const turn of activeTurns) this.cancelTurn(turn.runId, 'shutdown')
+    await Promise.allSettled(
+      activeTurns.map((turn) => Promise.resolve(turn.completion ?? Promise.resolve()).catch(() => {})),
+    )
+    await Promise.allSettled([...chats].map((chatId) => this.closeChat(chatId)))
+    await Promise.allSettled([...this.delegateStarting.values()])
+    await this.pool.shutdown()
+  }
+
+  // -------------------------------------------------------------------------
+  // Turn execution
+  // -------------------------------------------------------------------------
+
+  private cancelTurn(runId: string, reason?: string): void {
+    const turn = this.turnsByRun.get(runId)
+    if (turn === undefined || turn.settled || turn.cancelled) return
+    turn.cancelled = true
+    turn.cancelReason = reasonText(reason, 'Chat turn cancelled')
+    // Cancel in-flight child runs first (scheduler signal), then the active session.
+    for (const child of turn.childRuns.values()) {
+      if (!child.controller.signal.aborted) child.controller.abort(new Error(turn.cancelReason))
+    }
+    turn.linked.cancel(turn.cancelReason)
+    const session = turn.session
+    if (session !== undefined) {
+      void session.cancel(turn.cancelReason).catch(() => {})
+    }
+  }
+
+  private async executeTurn(
+    runId: string,
+    input: ChatTurnInput,
+    agent: string,
+    turn: ActiveChatTurn,
+  ): Promise<ChatTurnResult> {
+    const { recorder, linked } = turn
+    try {
+      if (input.agentSessions !== undefined) {
+        this.pool.restoreAgentSessions(input.chatId, input.agentSessions)
+      }
+      recorder.emit(
+        (base) => ({
+          ...base,
+          type: 'chat.turn.started',
+          chatId: input.chatId,
+          agent: agent as TaskPacket['role'],
+          userMessage: input.message,
+        }),
+        'chatting',
+      )
+      this.throwIfCancelled(turn)
+
+      if (agent === this.manifest.hierarchy.coordinator) {
+        await this.ensureDelegateServer(input.chatId)
+        this.throwIfCancelled(turn)
+      }
+
+      const session = await this.pool.acquire(input.chatId, agent, {
+        workspace: turn.workspace,
+        signal: linked.signal,
+      })
+      turn.session = session
+      if (linked.signal.aborted) {
+        await session.cancel(turn.cancelReason ?? 'Chat turn cancelled').catch(() => {})
+      }
+      this.throwIfCancelled(turn)
+
+      const message = input.message.trim()
+      const handover = typeof input.handover === 'string' ? input.handover : ''
+      const prompt = handover.trim().length > 0 ? `${handover.trimEnd()}\n\n${message}` : message
+      let streamedText = ''
+      const promptResult = await session.prompt(prompt, {
+        signal: linked.signal,
+        ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
+        onEvent: (event) => {
+          this.emitSessionEvent(turn, event, (text) => {
+            streamedText += text
+          })
+        },
+      })
+      await flushEventLoop()
+      await waitForChildren(turn)
+      this.throwIfCancelled(turn)
+
+      const text = promptResult.text.trim().length > 0 ? promptResult.text : streamedText
+      return this.completeSuccess(turn, text)
+    } catch (error) {
+      if (turn.terminal) throw error
+      const cancelled =
+        linked.signal.aborted || (error instanceof ChatRuntimeError && error.code === 'AST_EXECUTOR_CANCELLED')
+      const abortReason = cancelled ? turn.cancelReason ?? 'Chat turn cancelled' : errorMessage(error)
+      for (const child of turn.childRuns.values()) {
+        if (!child.controller.signal.aborted) child.controller.abort(new Error(abortReason))
+      }
+      await waitForChildren(turn)
+      const failure: ChatFailure = cancelled
+        ? { code: 'AST_EXECUTOR_CANCELLED', message: turn.cancelReason ?? errorMessage(error, 'Chat turn cancelled') }
+        : normalizeChatFailure(error)
+      this.completeFailure(turn, failure, cancelled)
+    }
+  }
+
+  private throwIfCancelled(turn: ActiveChatTurn): void {
+    if (turn.linked.signal.aborted) {
+      throw new ChatRuntimeError('AST_EXECUTOR_CANCELLED', turn.cancelReason ?? 'Chat turn cancelled')
+    }
+  }
+
+  private emitSessionEvent(
+    turn: ActiveChatTurn,
+    event: DshSessionEvent,
+    onText: (text: string) => void,
+  ): void {
+    const { recorder, runId, agent } = turn
+    switch (event.type) {
+      case 'text':
+        onText(event.text)
+        recorder.emit((base) => ({
+          ...base,
+          type: 'text',
+          taskId: runId,
+          role: agent as TaskPacket['role'],
+          text: event.text,
+        }))
+        return
+      case 'tool':
+        recorder.emit((base) => ({
+          ...base,
+          type: 'tool',
+          taskId: runId,
+          role: agent as TaskPacket['role'],
+          name: event.name,
+          phase: event.phase,
+          ...(event.input !== undefined ? { input: event.input } : {}),
+          ...(event.output !== undefined ? { output: event.output } : {}),
+          ...(event.error !== undefined ? { error: event.error } : {}),
+        }))
+        return
+      case 'delegation':
+        recorder.emit((base) => ({
+          ...base,
+          type: 'delegation',
+          taskId: runId,
+          role: agent as TaskPacket['role'],
+          toRole: (event.toRole !== undefined && event.toRole.length > 0 ? event.toRole : 'subagent') as TaskPacket['role'],
+          ...(event.taskId !== undefined ? { targetTaskId: event.taskId } : {}),
+          ...(event.summary !== undefined ? { summary: event.summary } : {}),
+        }))
+        return
+      case 'artifact':
+        recorder.emit((base) => ({
+          ...base,
+          type: 'artifact',
+          taskId: runId,
+          role: agent as TaskPacket['role'],
+          name: event.name,
+          ...(event.path !== undefined ? { path: event.path } : {}),
+          ...(event.sha256 !== undefined ? { sha256: event.sha256 } : {}),
+          ...(event.description !== undefined ? { description: event.description } : {}),
+        }))
+        return
+      case 'status':
+      case 'error':
+        // Status is UI activity only; terminal failures are recorded once from the thrown error.
+        return
+    }
+  }
+
+  private completeSuccess(turn: ActiveChatTurn, text: string): ChatTurnResult {
+    const agents = [...turn.agents]
+    const children = [...turn.children]
+    const delegations = [...turn.delegations.values()]
+    const receipt = buildReceipt({
+      run_id: turn.runId,
+      task_id: null,
+      status: 'pending',
+      contract_hash: this.manifest.contract_hash,
+      policy_hash: this.manifest.sources.policy_hash,
+      agents_invoked: agents,
+      children,
+      evidence: turnEvidence(turn),
+      completed_at: new Date().toISOString(),
+    })
+    const written = this.store.writeReceipt(turn.runId, receipt)
+    turn.terminal = true
+    turn.settled = true
+    turn.recorder.emit(
+      (base) => ({
+        ...base,
+        type: 'receipt',
+        receipt: written,
+        message: `Receipt ${written.receipt_id} (${written.status})`,
+      }),
+      'done',
+    )
+    return {
+      runId: turn.runId,
+      chatId: turn.chatId,
+      agent: turn.agent,
+      status: 'succeeded',
+      text,
+      receipt: written,
+      agents,
+      children,
+      delegations,
+      agentSessions: this.pool.agentSessions(turn.chatId),
+    }
+  }
+
+  private completeFailure(turn: ActiveChatTurn, failure: ChatFailure, cancelled: boolean): never {
+    turn.terminal = true
+    turn.settled = true
+    const agents = [...turn.agents]
+    const children = [...turn.children]
+    const delegations = [...turn.delegations.values()]
+    const lineage: ReceiptLineage = {
+      children,
+      ...(cancelled ? { cancelled: true } : {}),
+    }
+    let written: ConductorReceipt | undefined
+    try {
+      const receipt = buildReceipt({
+        run_id: turn.runId,
+        task_id: null,
+        status: 'failed',
+        contract_hash: this.manifest.contract_hash,
+        policy_hash: this.manifest.sources.policy_hash,
+        error: { code: failure.code, message: failure.message },
+        agents_invoked: agents,
+        evidence: turnEvidence(turn),
+        ...lineage,
+        completed_at: new Date().toISOString(),
+      })
+      const receiptWritten = this.store.writeReceipt(turn.runId, receipt)
+      written = receiptWritten
+      try {
+        turn.recorder.emit(
+          (base) => ({
+            ...base,
+            type: 'error',
+            code: failure.code,
+            message: failure.message,
+            ...(failure.details !== undefined ? { details: failure.details } : {}),
+          }),
+          turn.recorder.currentState === 'failed' ? undefined : 'failed',
+        )
+      } catch {
+        // Best-effort error event; the failed receipt still closes the stream.
+      }
+      turn.recorder.emit(
+        (base) => ({
+          ...base,
+          type: 'receipt',
+          receipt: receiptWritten,
+          message: `Receipt ${receiptWritten.receipt_id} (${receiptWritten.status})`,
+        }),
+        turn.recorder.currentState === 'failed' ? undefined : 'failed',
+      )
+    } catch {
+      // If the store is unavailable, still surface the failure and close live subscribers.
+      this.bus.closeRun(turn.runId)
+    }
+
+    const details: Record<string, unknown> = {
+      ...(failure.details ?? {}),
+      ...(cancelled ? { cancelled: true } : {}),
+      runId: turn.runId,
+      agent: turn.agent,
+      agentSessions: this.pool.agentSessions(turn.chatId),
+      children,
+      delegations,
+      ...(written !== undefined ? { receipt: written } : {}),
+    }
+    throw new ConductorRunError({
+      code: failure.code,
+      message: failure.message,
+      details,
+      runId: turn.runId,
+      receipt: written ?? null,
+    })
+  }
+
+  // -------------------------------------------------------------------------
+  // Delegation server
+  // -------------------------------------------------------------------------
+
+  private delegateTargetFor(chatId: string): { url: string; token: string } | undefined {
+    const server = this.delegateServers.get(chatId)
+    if (server === undefined || server.isClosed) return undefined
+    return { url: server.url, token: server.token }
+  }
+
+  private async ensureDelegateServer(chatId: string): Promise<DelegateServer> {
+    const existing = this.delegateServers.get(chatId)
+    if (existing !== undefined && !existing.isClosed) return existing
+    const pending = this.delegateStarting.get(chatId)
+    if (pending !== undefined) return pending
+    const serverOptions = this.options.delegateServer
+    const promise = DelegateServer.start({
+      chatId,
+      handler: (args) => this.handleDelegateCall(chatId, args),
+      ...(serverOptions?.host !== undefined ? { host: serverOptions.host } : {}),
+      ...(serverOptions?.port !== undefined ? { port: serverOptions.port } : {}),
+      ...(serverOptions?.path !== undefined ? { path: serverOptions.path } : {}),
+    }).then((server) => {
+      this.delegateServers.set(chatId, server)
+      this.delegateStarting.delete(chatId)
+      return server
+    })
+    this.delegateStarting.set(chatId, promise)
+    try {
+      return await promise
+    } catch (error) {
+      this.delegateStarting.delete(chatId)
+      throw error
+    }
+  }
+
+  private async handleDelegateCall(chatId: string, rawArgs: unknown): Promise<DelegateToolResult> {
+    const turn = this.activeTurns.get(chatId)
+    if (turn === undefined || turn.terminal) {
+      return delegateToolErrorResult(AST_ERROR_CODES.AST_DELEGATION_FORBIDDEN, '当前没有进行中的 CEO 回合，无法委派')
+    }
+    return runDelegateToolCall(
+      {
+        manifest: this.manifest,
+        pool: this.pool,
+        chatId,
+        executeDecision: this.executeDecision,
+      },
+      turn,
+      rawArgs,
+    )
+  }
+}

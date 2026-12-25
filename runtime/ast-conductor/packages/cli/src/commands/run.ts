@@ -1,6 +1,7 @@
-import { existsSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { existsSync, rmSync, rmdirSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import {
   AST_ERROR_CODES,
@@ -10,40 +11,39 @@ import {
   type RuntimeManifest,
 } from '@ast/contracts'
 import {
-  createChatClient,
   createConductor,
-  type ChatClient,
-  type ConductorEvent,
-  type ConductorRouter,
-  type RunResult,
+  type ChatTurnEvent,
+  type ChatTurnResult,
+  type Conductor,
 } from '@ast/conductor'
 import { DshExecutor } from '@ast/executors/dsh'
 import { MockExecutor, type MockEventTemplate, type MockScript } from '@ast/executors/mock'
-import { loadAstModelConfig, type AstModelConfig } from '@ast/runtime-dsh/provider-config'
+import type { DshSessionLike, DshSessionOptions } from '@ast/runtime-dsh/session'
+import { loadAstModelConfig } from '@ast/runtime-dsh/provider-config'
 import { redactPersonalPath } from '../config.js'
 import { errorInfo } from '../errors.js'
 import { DEFAULT_PROFILE_NAME } from '../paths.js'
 import { loadWorkspaceContext, resolveRunRoot } from '../workspace.js'
+import { createMockChatSessionFactory } from './chat-mock.js'
 import {
   buildRunErrorJson,
   buildRunJsonReport,
   renderRunReport,
-  UNEXPECTED_ERROR_CODE,
   type RunMode,
 } from '../render/plain.js'
 
 export const RUN_HELP = `Usage: ast run "<goal>" [options]
 
-One-shot end-to-end run: manifest + project config -> route -> plan/skills ->
-execute -> receipt on disk. Prints the routing hypothesis, plan, process events
-and receipt summary.
+One-shot run executed as a single CEO chatTurn session: the coordinator answers
+directly or delegates via ast_delegate (child runs), then prints the session
+turn, delegations, process events and receipt summary.
 
 Options:
   --workspace <dir>   Project workspace (default: current directory)
   --kit <id>          Starter kit id override (default: project config kit)
-  --mock              Offline mode: fixed valid route + MockExecutor (no network, no dsh)
+  --mock              Offline mode: scripted CEO session + MockExecutor (no network, no dsh)
   --json              Machine-readable JSON output (no ANSI)
-  --timeout-ms <ms>   Per-run timeout passed to the scheduler
+  --timeout-ms <ms>   Per-turn timeout passed to the CEO session
   --manifest <path>   runtime-manifest path (default: generated/runtime-manifest.json)
   --runs-dir <dir>    Run store root (default: <workspace>/.ast/runs)
   -h, --help          Show this help
@@ -51,6 +51,9 @@ Options:
 Live mode (without --mock) requires model config in ~/.ast/config.json,
 <workspace>/.ast/config.json or AST_CONFIG (models.baseURL / apiKeyEnv /
 defaultModel), the apiKeyEnv environment variable, and a dsh profile.
+
+The one-shot chat home lives under <workspace>/.ast/dsh-home/run-<uuid>/ and is
+removed when the run finishes; ast run never writes to .ast/chat-sessions.
 
 Examples:
   ast run "梳理内部技术文档结构并给出技术方案" --workspace examples/project-overlay --mock --runs-dir /tmp/ast-runs
@@ -70,6 +73,8 @@ export interface RunDeps {
   readonly cwd?: string
   readonly home?: string
   readonly env?: Readonly<Record<string, string | undefined>>
+  /** Test seam: replace the mock / real dsh session driver with a scripted one. */
+  readonly sessionFactory?: (options: DshSessionOptions) => DshSessionLike
 }
 
 interface RunFlags {
@@ -235,15 +240,23 @@ function emitError(error: unknown, json: boolean, io: RunIo, home: string, runRo
 // Dependency construction
 // ---------------------------------------------------------------------------
 
-export function buildLiveChatClient(modelConfig: AstModelConfig, env: Readonly<Record<string, string | undefined>>): ChatClient {
-  return createChatClient({
-    baseURL: modelConfig.baseURL,
-    apiKeyEnv: modelConfig.apiKeyEnv,
-    defaultModel: modelConfig.defaultModel,
-    ...(modelConfig.roleModels !== undefined ? { roleModels: { ...modelConfig.roleModels } } : {}),
-    ...(modelConfig.timeoutMs !== undefined ? { timeoutMs: modelConfig.timeoutMs } : {}),
-    env,
-  })
+/**
+ * One-shot chat home: SessionPool stores it at `<workspace>/.ast/dsh-home/<chatId>`.
+ * Only this run's unique chat dir is removed, then the parent if now empty, so
+ * other chats' persistent dsh homes are never touched.
+ */
+function removeRunDshHome(workspace: string, chatId: string): void {
+  const dshHomeRoot = join(resolve(workspace), '.ast', 'dsh-home')
+  try {
+    rmSync(join(dshHomeRoot, chatId), { recursive: true, force: true })
+  } catch {
+    // Best-effort cleanup; the directory belongs to this one-shot run only.
+  }
+  try {
+    rmdirSync(dshHomeRoot)
+  } catch {
+    // Absent or still holds other chats' homes.
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -273,6 +286,16 @@ export async function runRun(argv: string[], deps: RunDeps = {}, io: RunIo = def
   const home = deps.home ?? homedir()
   const env = deps.env ?? process.env
   let runRoot: string | undefined
+  let conductor: Conductor | undefined
+  let effectiveWorkspace: string | undefined
+  let chatId: string | undefined
+
+  const abort = new AbortController()
+  const onSignal = (): void => {
+    if (!abort.signal.aborted) abort.abort(new Error('运行被用户中断'))
+  }
+  process.once('SIGINT', onSignal)
+  process.once('SIGTERM', onSignal)
 
   try {
     if (flags.goal.length === 0) {
@@ -286,68 +309,77 @@ export async function runRun(argv: string[], deps: RunDeps = {}, io: RunIo = def
       ...(flags.manifest !== undefined ? { manifest: flags.manifest } : {}),
       ...(flags.kit !== undefined ? { kit: flags.kit } : {}),
     })
-    const { manifest, projectConfig, effectiveWorkspace, kitId } = context
+    const { manifest, projectConfig, kitId } = context
+    effectiveWorkspace = context.effectiveWorkspace
     runRoot = resolveRunRoot(context, flags.runsDir)
     const mode: RunMode = flags.mock ? 'mock' : 'live'
-
-    let executor: MockExecutor | DshExecutor
-    let router: ConductorRouter | undefined
-    let llm: ChatClient | undefined
-    let modelConfig: AstModelConfig | undefined
+    const coordinator = manifest.hierarchy.coordinator
+    chatId = `run-${randomUUID()}`
 
     if (flags.mock) {
       const mockDecision = buildMockDecision(manifest, flags.goal)
-      router = { route: () => Promise.resolve(mockDecision) }
-      executor = new MockExecutor({
+      const executor = new MockExecutor({
         id: 'mock',
         scripts: buildMockScripts(manifest, mockDecision),
         defaultScript: { text: '[mock] done' },
       })
+      const sessionFactory = deps.sessionFactory ?? createMockChatSessionFactory({ coordinatorId: coordinator })
+      conductor = createConductor({
+        manifest,
+        executor,
+        runRoot,
+        workspace: effectiveWorkspace,
+        chat: {
+          dsh: { sessionFactory },
+          delegateServer: { port: 0 },
+        },
+      })
     } else {
       const loadedConfig = loadAstModelConfig({ cwd: context.workspace, home, env, requireCredentials: true })
-      modelConfig = loadedConfig.config
-      llm = buildLiveChatClient(modelConfig, env)
-      executor = new DshExecutor({
+      const modelConfig = loadedConfig.config
+      const profile = projectConfig?.execution.profile ?? DEFAULT_PROFILE_NAME
+      const executor = new DshExecutor({ manifest, profile, modelConfig, env })
+      conductor = createConductor({
         manifest,
-        profile: projectConfig?.execution.profile ?? DEFAULT_PROFILE_NAME,
-        modelConfig,
-        env,
-        // dshHome is omitted on purpose: each role session creates its own
-        // temporary isolated DSH_HOME, so the user's ~/.dsh is never touched.
+        executor,
+        runRoot,
+        workspace: effectiveWorkspace,
+        model: modelConfig.defaultModel,
+        chat: {
+          dsh: {
+            modelConfig,
+            env,
+            profile,
+            ...(deps.sessionFactory !== undefined ? { sessionFactory: deps.sessionFactory } : {}),
+          },
+          delegateServer: { port: 0 },
+        },
       })
     }
 
-    const conductor = createConductor({
-      manifest,
-      executor,
-      runRoot,
+    const handle = conductor.chatTurn({
+      chatId,
+      agent: coordinator,
+      message: flags.goal,
       workspace: effectiveWorkspace,
-      ...(flags.mock ? { router } : { llm }),
-      ...(modelConfig !== undefined ? { model: modelConfig.defaultModel } : {}),
-    })
-
-    const handle = conductor.submit({
-      goal: flags.goal,
-      workspace: effectiveWorkspace,
-      ...(kitId !== undefined ? { kitId } : {}),
+      signal: abort.signal,
       ...(flags.timeoutMs !== undefined ? { timeoutMs: flags.timeoutMs } : {}),
     })
 
-    const events: ConductorEvent[] = []
+    const events: ChatTurnEvent[] = []
     for await (const event of handle.events) events.push(event)
-    const result: RunResult = await handle.result
+    const turn: ChatTurnResult = await handle.result
 
     const root = resolve(runRoot)
-    const receiptPath = resolve(root, result.runId, 'receipt.json')
-    const eventsPath = resolve(root, result.runId, 'events.jsonl')
+    const receiptPath = resolve(root, turn.runId, 'receipt.json')
+    const eventsPath = resolve(root, turn.runId, 'events.jsonl')
     const reportInput = {
       mode,
       workspace: effectiveWorkspace,
       home,
       goal: flags.goal,
       kitId: kitId ?? null,
-      runId: result.runId,
-      result,
+      turn,
       events,
       receiptPath,
       eventsPath,
@@ -360,5 +392,18 @@ export async function runRun(argv: string[], deps: RunDeps = {}, io: RunIo = def
     return 0
   } catch (error) {
     return emitError(error, flags.json, io, home, runRoot)
+  } finally {
+    process.removeListener('SIGINT', onSignal)
+    process.removeListener('SIGTERM', onSignal)
+    if (conductor !== undefined) {
+      try {
+        await conductor.shutdown()
+      } catch {
+        // Shutdown is best-effort; the turn result/error already determined the exit code.
+      }
+    }
+    if (effectiveWorkspace !== undefined && chatId !== undefined) {
+      removeRunDshHome(effectiveWorkspace, chatId)
+    }
   }
 }

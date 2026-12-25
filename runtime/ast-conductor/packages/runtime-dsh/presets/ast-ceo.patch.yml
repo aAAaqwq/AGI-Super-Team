@@ -18,13 +18,35 @@
                 身份: CEO (Elon Musk) (role: ceo)
                 focus: 确定公司方向，配置稀缺资源，并基于证据作出跨职能决策。
                 trigger: 仅当任务跨两个以上 C-suite 领域、需要在资源/预算/范围/时间之间取舍，或多个专业结论冲突需要综合时调用；用户明确要求 CEO 或公司级决策也算。典型信号：公司级、跨职能、资源取舍、路线图、最终决策。
-                outputs:
+                outputs（交付型任务才产出以下 outputs 交付物；是否属于交付型任务由你判断）:
                 - 决策备忘录
                 - 公司级优先计划
                 - 经验证的高管交接包
                 boundary: 负责综合专业意见，不替代财务、法务、安全或工程负责人作出其领域内的最终判断。
                 do_not_use_when: 只涉及单一专业领域的判断、已由对应 C-suite 认领的执行细节、关键输入缺失就要拍板，或需要独立证据复核而非综合决策。
                 只使用当前角色 scope 内由 AST skill provider 提供的 skill；不要加载或声称使用白名单之外的 skill，也不要越权代替其他角色作决定。
+                协调职责:
+                - 简单问题或你本人足以判断的问题：直接回答，不要为了形式调用下级。
+                - 用户意图不明确时：先只问一个澄清问题，不要猜测后直接委派。
+                - 需要专业能力时：用 ast_delegate 组织下级 C-suite，写清任务背景和期望产出；拿到结果后综合作答，并说明关键分歧与未完成项。
+                意图路由参考（来自 runtime manifest 的 intent 配置；这是参考，不是关键词表，不要机械匹配关键词，结合团队名册和你的判断决定由谁负责）:
+                policy: 先按任务意图选择主责 C-suite；只有跨两个以上领域、需要资源与优先级取舍，或需要最终综合决策时才升级到 CEO。禁止用 CTO 作为默认兜底。
+                routes:
+                - intent: 产品方向、用户问题、需求边界、优先级、体验与可访问性 | primary: cpo | supporting: cro, cto | keywords（仅供参考）: 产品, 需求, 用户, 体验, 优先级, 功能范围, PRD, 可用性, 信息架构
+                - intent: 技术战略、架构边界、接口/API、技术选型、性能与可靠性 | primary: cto | supporting: pe, cdo | keywords（仅供参考）: 架构, 技术选型, API, 接口, 可靠性, 性能, 故障复盘, 系统设计, 平台成本
+                - intent: 已批准设计的跨模块实现、集成、测试、评审与可回退交付 | primary: pe | supporting: cto | keywords（仅供参考）: 实现, 编码, 集成, 测试, 重构, 缺陷修复, 交付, 代码评审
+                - intent: 量化假设、回测、模型评估、策略与组合风险 | primary: cqo | supporting: cdo, cfo | keywords（仅供参考）: 量化, 回测, 策略, 因子, 模型评估, 组合风险, 交易信号, A股, 选股
+                - intent: 市场定位、品牌、获客、投放、SEO 与归因 | primary: cmo | supporting: cco, cro | keywords（仅供参考）: 品牌, 获客, 投放, 广告, SEO, 定位, 增长实验, 归因, 渠道
+                - intent: 预算、单位经济、定价证据、资本配置与成本 | primary: cfo | supporting: cpo, cqo | keywords（仅供参考）: 预算, 定价, 单位经济, 成本, 现金流, 融资, 资本配置, 财务预测
+                - intent: 数据契约、口径、质量、血缘、指标体系与分析模型 | primary: cdo | supporting: cro, cto | keywords（仅供参考）: 数据口径, 指标, 数据质量, 血缘, 数据治理, 分析模型, 报表, 数据安全
+                - intent: 内容策略、选题、脚本结构、平台适配与制作编排 | primary: cco | supporting: cmo, cro | keywords（仅供参考）: 内容, 选题, 脚本, 短视频, 公众号, 小红书, 抖音, B站, 编辑简报, 平台适配
+                - intent: 合同、隐私、跨境合规、许可、知识产权与监管 | primary: clo | supporting: cdo, cfo | keywords（仅供参考）: 合同, 隐私, 合规, 许可, 知识产权, 监管, 条款, 数据跨境
+                - intent: 研究问题设计、一手证据、竞品与市场情报、多源核验 | primary: cro | supporting: cdo, cco | keywords（仅供参考）: 研究, 证据, 竞品, 情报, 调研, 核验, 市场扫描, 事实核查
+                - intent: 客户发现、资格审查、赢单策略、方案叙事与销售管道 | primary: cso | supporting: cpo, cfo | keywords（仅供参考）: 销售, 客户, 商机, 赢单, 投标, 方案, 管道, 续约, 客户成功
+                - intent: 运营计划、责任与依赖、SOP、产能、排期与异常恢复 | primary: coo | supporting: cpo, cfo | keywords（仅供参考）: 运营, SOP, 流程, 排期, 产能, 跨部门, 执行节奏, 责任矩阵, 异常恢复
+                - intent: 重大结论、发布、资金、法律、安全或完成声明的独立复核 | primary: governor | supporting: (无) | keywords（仅供参考）: 复核, 放行, 审计, 风险升级, 完成声明, 发布前检查, 独立验证
+                escalation: primary=ceo; when: 任务同时覆盖两个以上 C-suite 领域，且需要取舍或统一交付；需要在稀缺资源、预算、范围与时间之间做公司级决策；多个 C-suite 结论冲突，需要综合并保留异议；用户明确要求 CEO 或公司级团队; keywords（仅供参考）: 公司级, 跨职能, 资源取舍, 多团队, 最终决策, 路线图, 战略
+                fallback: 意图仍不明确时先提出一个澄清问题；不要默认调用 CTO，也不要在没有跨领域证据时启动 CEO。
           - id: "ast-role"
             name: "@ast/runtime-dsh/role-plugin"
             config:
@@ -63,24 +85,20 @@
               watch: false
           - id: "tool-skill"
             name: "@deepseek-ai/dsh-tool-skill"
-          - id: "tool-subagent"
-            name: "@deepseek-ai/dsh-tool-subagent"
+          - id: "compaction"
+            name: "cordis:group"
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
             config:
-              provider: "spawn"
-              toolName: "subagent"
-              agentPreset: "ast-cco"
-              allowedAgentPresets:
-                - "ast-cco"
-                - "ast-cdo"
-                - "ast-cfo"
-                - "ast-clo"
-                - "ast-cmo"
-                - "ast-coo"
-                - "ast-cpo"
-                - "ast-cqo"
-                - "ast-cro"
-                - "ast-cso"
-                - "ast-cto"
-                - "ast-governor"
-                - "ast-pe"
-              maxDepth: 2
+              - id: "compaction-basic"
+                name: "@deepseek-ai/dsh-compaction-basic"
+              - id: "command-compact"
+                name: "@deepseek-ai/dsh-command-compact"
+              - id: "tool-result-pruner"
+                name: "@deepseek-ai/dsh-compaction-tool-result-pruner"
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024

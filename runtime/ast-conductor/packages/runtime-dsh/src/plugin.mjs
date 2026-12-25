@@ -27,6 +27,7 @@
 import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { AST_PRESET_PREFIX, buildRoleDelegationPolicy, presetIdForRoleId } from './delegation-policy.mjs'
 import { createPolicyEvaluator } from './hooks/guard.mjs'
 import { createEvidenceCollector } from './hooks/evidence.mjs'
 
@@ -170,6 +171,110 @@ export function resolveRole({ agent, ctx, config = {}, manifest, env = process.e
   return null
 }
 
+export const CALLABLE_MARKER = '[可调用]'
+export const COORDINATOR_CALLABLE_MARKER = '[可调用：通过 ast_delegate 调用]'
+
+function manifestField(value) {
+  return typeof value === 'string' && value.trim().length > 0 ? value : '(未提供)'
+}
+
+function callableMarkerFor(targetId, delegation) {
+  // Only targets with a generated dsh preset can actually be spawned. The guard's
+  // allowedTargets also names specialists that have no preset yet (spawning them
+  // fails AST_UNKNOWN_ROLE), so markers follow allowedAgentPresets — the same set
+  // tool-subagent is allowed to launch.
+  if (!delegation.allowedAgentPresets.includes(presetIdForRoleId(targetId))) return ''
+  return delegation.kind === 'coordinator' ? `${COORDINATOR_CALLABLE_MARKER} ` : `${CALLABLE_MARKER} `
+}
+
+function callableTargetIds(delegation) {
+  return delegation.allowedAgentPresets
+    .map((presetId) => presetId.slice(AST_PRESET_PREFIX.length))
+    .sort()
+}
+
+/**
+ * Team cognition block: manifest-derived roster (A), the role's own direct
+ * specialists (B, managers only), other roles' specialists (C, names only), and
+ * callable markers (D) derived from the shared delegation policy.
+ */
+export function buildTeamSection(manifest, role, delegation = buildRoleDelegationPolicy(manifest, role.id)) {
+  const roleEntries = (Array.isArray(manifest.roles) ? manifest.roles : []).filter(
+    (entry) => isRecord(entry) && typeof entry.id === 'string',
+  )
+  const rolesById = new Map(roleEntries.map((entry) => [entry.id, entry]))
+  const managers = isRecord(manifest.hierarchy?.managers) ? manifest.hierarchy.managers : {}
+  const specialistGroups = isRecord(manifest.specialists) ? manifest.specialists : {}
+  const lines = ['## 团队认知（全部由 runtime manifest 生成；知道全部成员 ≠ 能直接调用）']
+
+  lines.push(`### A. 核心团队（${roleEntries.length} 个角色）`)
+  for (const entry of roleEntries) {
+    const marker = callableMarkerFor(entry.id, delegation)
+    lines.push(
+      `- ${marker}${entry.id} | ${manifestField(entry.name)} | ${manifestField(entry.focus)} | ${manifestField(entry.boundary)} | ${manifestField(entry.do_not_use_when)}`,
+    )
+  }
+
+  const manager = managers[role.id]
+  if (isRecord(manager)) {
+    const ownGroup = specialistGroups[role.id]
+    const ownSpecialists = (Array.isArray(ownGroup?.specialists) ? ownGroup.specialists : []).filter(
+      (entry) => isRecord(entry) && typeof entry.id === 'string',
+    )
+    lines.push(`### B. 本角色直属专家（${ownSpecialists.length} 位）`)
+    if (ownSpecialists.length === 0) lines.push('- (manifest 未列出直属专家)')
+    for (const specialist of ownSpecialists) {
+      const marker = callableMarkerFor(specialist.id, delegation)
+      lines.push(
+        `- ${marker}${specialist.id} | ${manifestField(specialist.name)} | ${manifestField(specialist.trigger)} | ${manifestField(specialist.do_not_use_when)}`,
+      )
+    }
+  }
+
+  const otherGroups = Object.keys(specialistGroups)
+    .filter((groupId) => groupId !== role.id)
+    .sort()
+    .map((groupId) => {
+      const group = specialistGroups[groupId]
+      const specialists = (Array.isArray(group?.specialists) ? group.specialists : []).filter(
+        (entry) => isRecord(entry) && typeof entry.id === 'string',
+      )
+      return { groupId, specialists }
+    })
+  const otherCount = otherGroups.reduce((sum, group) => sum + group.specialists.length, 0)
+  lines.push(`### C. 其他角色的下属专家（共 ${otherCount} 位，按所属角色分组；只列名称，由所属角色管理）`)
+  if (otherGroups.length === 0) lines.push('- (无)')
+  for (const { groupId, specialists } of otherGroups) {
+    const owner = rolesById.get(groupId)
+    const ownerLabel = owner === undefined ? groupId : `${groupId} ${manifestField(owner.name)}`
+    const names = specialists.map((specialist) => manifestField(specialist.name)).join('、') || '(无)'
+    lines.push(`- ${ownerLabel}（${specialists.length} 位）: ${names}`)
+  }
+
+  lines.push('### D. 我能直接调用谁')
+  lines.push(
+    '调用权限来自运行时委派策略（buildRoleDelegationPolicy，与工具守卫同源）；只有 A/B 段中标 [可调用] 的条目可直接调用，其余角色和专家只能通过其所属 manager 或 CEO 协调。',
+  )
+  if (delegation.kind === 'coordinator') {
+    lines.push(
+      `你是协调者（${role.id}）：A 段中标注 [可调用：通过 ast_delegate 调用] 的角色即全部可调用对象；下属专家由各自的 manager 调用，你通过 manager 协调。`,
+    )
+  } else if (delegation.kind === 'manager') {
+    lines.push(`你是 manager（${role.id}）：D 段「可直接调用」清单里的直属角色与专家可直接调用（即 A/B 段中标 [可调用] 的条目）。`)
+  } else {
+    lines.push('本角色没有委派调用权：不能直接调用其他角色或专家。')
+  }
+  const callableIds = callableTargetIds(delegation)
+  lines.push(`可直接调用（${callableIds.length}）: ${callableIds.join(', ') || '(无)'}`)
+  if (delegation.kind === 'manager' && delegation.allowedTargets.length > callableIds.length) {
+    lines.push('注意: B 段中未标 [可调用] 的直属专家尚未接入运行时 preset，当前不能被调用；不要声称可以调用，可告知用户该专家尚未接入。')
+  }
+  lines.push(
+    '越界规则: 遇到不属于本角色职责的问题，在回答里说明这件事归谁负责（对照 A/B/C 段）以及原因，交由 CEO 或用户决定是否转交；只建议，不自动转交，也不要声称可以调用未标 [可调用] 的角色或专家。',
+  )
+  return lines
+}
+
 /**
  * Build the stable section (cached system prompt) and dynamic context (runtime
  * user snapshot) text for one role.
@@ -205,14 +310,9 @@ export function buildRolePrompt(manifest, roleId, evaluator) {
     maxConcurrentChildren: null,
     declaredTools: [],
   }
-  const manager = manifest.hierarchy?.managers?.[roleId]
-  const delegationTargets =
-    roleId === manifest.hierarchy?.coordinator
-      ? (manifest.roster?.ids ?? []).filter((id) => id !== roleId)
-      : [
-          ...(Array.isArray(manager?.subagents) ? manager.subagents : []),
-          ...(Array.isArray(manager?.role_refs) ? manager.role_refs : []),
-        ]
+  // Single source of truth: the same policy drives generated preset rows and
+  // the runtime delegation guard, so prompt markers cannot drift from policy.
+  const delegation = buildRoleDelegationPolicy(manifest, role.id)
   const declaredTools = evaluator?.declaredToolsFor?.(roleId) ?? summary.declaredTools
 
   const stable = [
@@ -224,12 +324,12 @@ export function buildRolePrompt(manifest, roleId, evaluator) {
     `允许 skill 目录（仅这些可加载）: ${allowedSkills.join(', ') || '(无)'}`,
     `记忆引用（只读）: ${memoryRef}；运行时不得修改 AGI canonical MEMORY.md 或 vault 全局知识库，候选记忆只写入项目 .ast/。`,
     '执行约束: 只使用本角色 scope 白名单内的 skill/工具/子代理；未声明项一律拒绝；不可逆动作必须等待人类批准。',
+    ...buildTeamSection(manifest, role, delegation),
   ].join('\n')
 
   const dynamic = [
     `AST scope: role=${role.id}`,
     `需人工批准的动作类别: ${summary.humanApprovalRequired.join(', ') || '(无)'}`,
-    `委派白名单: ${delegationTargets.join(', ') || '(禁止再委派)'}`,
     `已声明工具: ${declaredTools.join(', ') || '(无)'}`,
     `委派深度上限: ${String(summary.maxDepth)}`,
   ].join('\n')

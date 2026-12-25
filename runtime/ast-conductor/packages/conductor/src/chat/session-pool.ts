@@ -1,0 +1,702 @@
+import { randomUUID } from 'node:crypto'
+import { mkdirSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { AST_ERROR_CODES, AstError, type RuntimeManifest } from '@ast/contracts'
+import { DELEGATE_TOKEN_ENV } from '@ast/runtime-dsh/delegate-mcp'
+import { PROFILE_NAME, initProfile } from '@ast/runtime-dsh/profile'
+import type { AstModelConfig } from '@ast/runtime-dsh/provider-config'
+import {
+  DSH_SESSION_ERROR_CODES,
+  DshSession,
+  DshSessionError,
+  type DshApprovalHandler,
+  type DshPromptOptions,
+  type DshPromptResult,
+  type DshSessionEvent,
+  type DshSessionLike,
+  type DshSessionOptions,
+  type DshSpawnImpl,
+} from '@ast/runtime-dsh/session'
+
+/**
+ * Chat SessionPool: one persistent dsh process per (chatId, role).
+ *
+ * M1a gap note: `DshExecutor` is a one-prompt-per-session Scheduler adapter
+ * (`promptStarted` is never reset), so multi-turn persistent sessions cannot be
+ * driven through it without touching @ast/executors. SessionPool therefore uses
+ * the same `@ast/runtime-dsh` `DshSession` client directly with the exact launch
+ * options M1a added (persistent dshHome, sessionId, resume, delegateMcp,
+ * agentsHome, approvalHandler). Every role still gets its own dsh process:
+ * resume restores the recorded preset, while new sessions rely on the process
+ * default preset from the role model patch.
+ */
+
+const SAFE_CHAT_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
+
+export function assertSafeChatId(chatId: string): void {
+  if (typeof chatId !== 'string' || !SAFE_CHAT_ID_RE.test(chatId)) {
+    throw new AstError(AST_ERROR_CODES.AST_ABSOLUTE_PATH_FORBIDDEN, `不安全的 chatId：${String(chatId)}`, {
+      chatId,
+    })
+  }
+}
+
+export const DEFAULT_IDLE_SESSION_TTL_MS = 10 * 60 * 1000
+export const DEFAULT_DELEGATE_CHILD_TIMEOUT_MS = 300_000
+export const DEFAULT_DELEGATE_TOOL_TIMEOUT_MS = 600_000
+
+export class ChatRuntimeError extends Error {
+  readonly code: string
+  readonly details: Readonly<Record<string, unknown>> | undefined
+
+  constructor(code: string, message: string, details?: Readonly<Record<string, unknown>>) {
+    super(message)
+    this.name = 'ChatRuntimeError'
+    this.code = code
+    this.details = details
+  }
+}
+
+export interface ChatDshRuntimeOptions {
+  readonly dshBin?: string
+  readonly profile?: string
+  readonly modelConfig?: AstModelConfig
+  readonly runtimePackageDir?: string
+  readonly env?: Readonly<Record<string, string | undefined>>
+  readonly approvalHandler?: DshApprovalHandler
+  readonly spawnImpl?: DshSpawnImpl
+  readonly verifyDsh?: boolean
+  readonly requestTimeoutMs?: number
+  readonly initializeTimeoutMs?: number
+  readonly promptTimeoutMs?: number
+  readonly closeTimeoutMs?: number
+  readonly killTimeoutMs?: number
+  /** Test seam: replace real DshSession construction with a fake driver. */
+  readonly sessionFactory?: (options: DshSessionOptions) => DshSessionLike
+  /** Force/skip profile init (defaults to on for real dsh sessions, off with sessionFactory). */
+  readonly initProfile?: boolean
+}
+
+export interface DelegateMcpTarget {
+  readonly url: string
+  readonly token: string
+}
+
+export interface SessionPoolOptions {
+  readonly manifest: RuntimeManifest
+  readonly dsh?: ChatDshRuntimeOptions | undefined
+  readonly defaultWorkspace?: string | undefined
+  /** 0 disables idle reclamation. Coordinator sessions are never idle-reclaimed. */
+  readonly idleTtlMs?: number | undefined
+  readonly coordinatorId?: string | undefined
+  readonly toolCallTimeoutMs?: number | undefined
+  readonly childRunTimeoutMs?: number | undefined
+  readonly delegateTarget?: ((chatId: string) => DelegateMcpTarget | undefined) | undefined
+  readonly now?: (() => number) | undefined
+}
+
+interface RoleBinding {
+  sessionId: string
+  /** Session id came from persisted agentSessions; resume is required. */
+  restored: boolean
+  /** At least one prompt started on this binding, so a persisted session exists. */
+  prompted: boolean
+}
+
+interface ChatState {
+  readonly chatId: string
+  readonly workspace: string
+  readonly dshHome: string
+  profileInitialized: boolean
+  readonly bindings: Map<string, RoleBinding>
+  readonly live: Map<string, PooledRoleSession>
+}
+
+export interface PooledSessionPromptOptions extends DshPromptOptions {
+  /** Per-prompt session-event observer (attached while this prompt runs). */
+  readonly onEvent?: (event: DshSessionEvent) => void
+}
+
+const DEAD_AFTER_PROMPT_ERROR_CODES: ReadonlySet<string> = new Set([
+  DSH_SESSION_ERROR_CODES.AST_DSH_CANCELLED,
+  DSH_SESSION_ERROR_CODES.AST_DSH_ABORTED,
+  DSH_SESSION_ERROR_CODES.AST_DSH_TIMEOUT,
+  DSH_SESSION_ERROR_CODES.AST_DSH_PROCESS_EXITED,
+  DSH_SESSION_ERROR_CODES.AST_DSH_PROTOCOL_ERROR,
+  DSH_SESSION_ERROR_CODES.AST_DSH_CLOSED,
+  DSH_SESSION_ERROR_CODES.AST_DSH_RPC_TIMEOUT,
+])
+
+function isSignalAborted(signal: AbortSignal | undefined): boolean {
+  return signal?.aborted === true
+}
+
+function abortMessage(reason: unknown, fallback: string): string {
+  if (typeof reason === 'string' && reason.length > 0) return reason
+  if (reason instanceof Error && reason.message.length > 0) return reason.message
+  return fallback
+}
+
+function abortedError(reason: unknown, fallback = 'Session prompt aborted'): DshSessionError {
+  return new DshSessionError(DSH_SESSION_ERROR_CODES.AST_DSH_ABORTED, abortMessage(reason, fallback))
+}
+
+/**
+ * One live persistent dsh process for a (chatId, role). Serializes prompts,
+ * forwards session events to per-prompt listeners and schedules idle recycling.
+ */
+export class PooledRoleSession {
+  private readonly pool: SessionPool
+  private readonly state: ChatState
+  private readonly binding: RoleBinding
+  private readonly idleTtlMs: number
+  private readonly recycleIdle: boolean
+  private driver: DshSessionLike | undefined
+  private alive = false
+  private startPromise: Promise<void> | undefined
+  private forwarder: Promise<void> | undefined
+  private queue: Promise<void> = Promise.resolve()
+  private pendingPrompts = 0
+  private idleTimer: ReturnType<typeof setTimeout> | undefined
+  private readonly listeners = new Set<(event: DshSessionEvent) => void>()
+
+  constructor(pool: SessionPool, state: ChatState, role: string, binding: RoleBinding, options: {
+    readonly idleTtlMs: number
+    readonly recycleIdle: boolean
+  }) {
+    this.pool = pool
+    this.state = state
+    this.roleId = role
+    this.binding = binding
+    this.idleTtlMs = options.idleTtlMs
+    this.recycleIdle = options.recycleIdle
+  }
+
+  readonly roleId: string
+
+  get sessionId(): string {
+    return this.binding.sessionId
+  }
+
+  get chatId(): string {
+    return this.state.chatId
+  }
+
+  get dshHome(): string {
+    return this.state.dshHome
+  }
+
+  isAlive(): boolean {
+    return this.alive && this.driver !== undefined
+  }
+
+  isBusy(): boolean {
+    return this.pendingPrompts > 0
+  }
+
+  /** Start (or resume) the process eagerly so profile/resume failures are loud before prompting. */
+  async ensureStarted(): Promise<void> {
+    if (this.alive && this.driver !== undefined) return
+    if (this.startPromise !== undefined) return this.startPromise
+    this.startPromise = this.doStart().finally(() => {
+      this.startPromise = undefined
+    })
+    return this.startPromise
+  }
+
+  private async doStart(): Promise<void> {
+    const resume = this.binding.restored || this.binding.prompted
+    let driver: DshSessionLike
+    try {
+      driver = this.pool.createDriver(this.state, this.roleId, this.binding.sessionId, resume)
+    } catch (error) {
+      this.markDead()
+      throw error
+    }
+    this.driver = driver
+    this.forwarder = this.forwardDriver(driver)
+    try {
+      await driver.start()
+    } catch (error) {
+      if (this.driver === driver) {
+        this.alive = false
+        this.driver = undefined
+      }
+      await driver.close().catch(() => {})
+      throw error
+    }
+    if (this.driver !== driver) {
+      // Cancelled/closed while starting.
+      await driver.close().catch(() => {})
+      throw new DshSessionError(DSH_SESSION_ERROR_CODES.AST_DSH_CLOSED, 'Session was closed while starting')
+    }
+    this.alive = true
+    this.touch()
+  }
+
+  private async forwardDriver(driver: DshSessionLike): Promise<void> {
+    try {
+      for await (const event of driver.events()) {
+        for (const listener of [...this.listeners]) {
+          try {
+            listener(event)
+          } catch {
+            // Listener failures must not break event forwarding.
+          }
+        }
+      }
+    } catch {
+      // Event stream failure is surfaced through prompt/start errors.
+    } finally {
+      if (this.driver === driver) {
+        this.alive = false
+        this.driver = undefined
+        this.clearIdleTimer()
+        this.pool.notifyClosed(this.state, this.roleId, this)
+      }
+    }
+  }
+
+  /**
+   * Queue a prompt on this persistent session callable multiple times per
+   * process. Options.signal is forwarded to dsh; aborting it terminates the
+   * process (dsh has no cancel RPC) and the next acquire resumes.
+   */
+  async prompt(
+    input: string,
+    options: PooledSessionPromptOptions = {},
+  ): Promise<DshPromptResult> {
+    this.pendingPrompts += 1
+    this.clearIdleTimer()
+    const previous = this.queue
+    let release!: () => void
+    const gate = new Promise<void>((resolveGate) => {
+      release = resolveGate
+    })
+    this.queue = previous.then(() => gate)
+
+    const { onEvent, ...dshOptions } = options
+    try {
+      await previous
+      if (isSignalAborted(dshOptions.signal)) {
+        throw abortedError(dshOptions.signal?.reason)
+      }
+      await this.ensureStarted()
+      if (isSignalAborted(dshOptions.signal)) {
+        throw abortedError(dshOptions.signal?.reason)
+      }
+      const driver = this.driver
+      if (!this.alive || driver === undefined) {
+        throw new DshSessionError(DSH_SESSION_ERROR_CODES.AST_DSH_CLOSED, `Session ${this.sessionId} is not running`)
+      }
+      this.binding.prompted = true
+      const listener =
+        onEvent === undefined
+          ? undefined
+          : (event: DshSessionEvent): void => {
+              onEvent(event)
+            }
+      if (listener !== undefined) this.listeners.add(listener)
+      try {
+        return await driver.prompt(input, dshOptions)
+      } finally {
+        if (listener !== undefined) this.listeners.delete(listener)
+      }
+    } catch (error) {
+      if (this.alive) {
+        const code = error instanceof DshSessionError ? error.code : undefined
+        if (code !== undefined && DEAD_AFTER_PROMPT_ERROR_CODES.has(code)) {
+          this.markDead()
+        }
+      }
+      throw error
+    } finally {
+      release()
+      this.pendingPrompts -= 1
+      if (this.alive) this.touch()
+    }
+  }
+
+  /** Terminate the dsh process (protocol has no cancel); persisted home is kept. */
+  async cancel(reason?: string): Promise<void> {
+    this.clearIdleTimer()
+    this.alive = false
+    const driver = this.driver
+    this.driver = undefined
+    this.pool.notifyClosed(this.state, this.roleId, this)
+    if (driver === undefined) return
+    try {
+      await driver.cancel(reason)
+    } catch {
+      // Cancellation is best-effort; the process exit path converges cleanup.
+    }
+  }
+
+  /** Graceful close (used for idle reclamation and chat shutdown). */
+  async close(): Promise<void> {
+    this.clearIdleTimer()
+    this.alive = false
+    const driver = this.driver
+    this.driver = undefined
+    this.pool.notifyClosed(this.state, this.roleId, this)
+    if (driver === undefined) return
+    try {
+      await driver.close()
+    } catch {
+      // Best-effort cleanup.
+    }
+  }
+
+  private markDead(): void {
+    this.alive = false
+    this.clearIdleTimer()
+    const driver = this.driver
+    this.driver = undefined
+    this.pool.notifyClosed(this.state, this.roleId, this)
+    if (driver !== undefined) void driver.close().catch(() => {})
+  }
+
+  /** Refresh the idle deadline after a prompt/acquire. */
+  touch(): void {
+    this.clearIdleTimer()
+    if (!this.recycleIdle || this.idleTtlMs <= 0 || !this.alive) return
+    const timer = setTimeout(() => {
+      this.idleTimer = undefined
+      if (this.pendingPrompts > 0 || !this.alive) return
+      void this.close()
+    }, this.idleTtlMs)
+    timer.unref?.()
+    this.idleTimer = timer
+  }
+
+  private clearIdleTimer(): void {
+    if (this.idleTimer !== undefined) {
+      clearTimeout(this.idleTimer)
+      this.idleTimer = undefined
+    }
+  }
+}
+
+export class SessionPool {
+  readonly manifest: RuntimeManifest
+  private readonly dsh: ChatDshRuntimeOptions | undefined
+  private readonly defaultWorkspace: string
+  private readonly idleTtlMs: number
+  private readonly coordinatorId: string
+  private readonly toolCallTimeoutMs: number
+  private readonly childRunTimeoutMs: number
+  private readonly delegateTarget: ((chatId: string) => DelegateMcpTarget | undefined) | undefined
+  private readonly now: () => number
+  private readonly states = new Map<string, ChatState>()
+  private readonly pendingRestores = new Map<string, Record<string, string>>()
+  private readonly acquiring = new Map<string, Promise<PooledRoleSession>>()
+  private closed = false
+
+  constructor(options: SessionPoolOptions) {
+    this.manifest = options.manifest
+    this.dsh = options.dsh
+    this.defaultWorkspace = options.defaultWorkspace ?? process.cwd()
+    const idleTtlMs = options.idleTtlMs ?? DEFAULT_IDLE_SESSION_TTL_MS
+    if (!Number.isFinite(idleTtlMs) || idleTtlMs < 0) {
+      throw new AstError(AST_ERROR_CODES.AST_SCHEMA_INVALID, 'idleTtlMs must be a non-negative finite number', {
+        idleTtlMs,
+      })
+    }
+    this.idleTtlMs = idleTtlMs
+    this.coordinatorId = options.coordinatorId ?? this.manifest.hierarchy.coordinator
+    this.toolCallTimeoutMs = options.toolCallTimeoutMs ?? DEFAULT_DELEGATE_TOOL_TIMEOUT_MS
+    this.childRunTimeoutMs = options.childRunTimeoutMs ?? DEFAULT_DELEGATE_CHILD_TIMEOUT_MS
+    const validTimeout = (value: number): boolean => Number.isInteger(value) && value > 0
+    if (!validTimeout(this.toolCallTimeoutMs)) {
+      throw new ChatRuntimeError(DSH_SESSION_ERROR_CODES.AST_DSH_CONFIG_INVALID, 'toolCallTimeoutMs 必须是正整数（毫秒）')
+    }
+    if (!validTimeout(this.childRunTimeoutMs)) {
+      throw new ChatRuntimeError(DSH_SESSION_ERROR_CODES.AST_DSH_CONFIG_INVALID, 'childRunTimeoutMs 必须是正整数（毫秒）')
+    }
+    if (this.toolCallTimeoutMs <= this.childRunTimeoutMs) {
+      throw new ChatRuntimeError(
+        DSH_SESSION_ERROR_CODES.AST_DSH_CONFIG_INVALID,
+        `ast_delegate toolCallTimeoutMs (${this.toolCallTimeoutMs}ms) 必须大于子 run timeoutMs (${this.childRunTimeoutMs}ms)`,
+      )
+    }
+    this.delegateTarget = options.delegateTarget
+    this.now = options.now ?? (() => Date.now())
+  }
+
+  get idleSessionTtlMs(): number {
+    return this.idleTtlMs
+  }
+
+  get delegateMcpTimeouts(): { readonly toolCallTimeoutMs: number; readonly childRunTimeoutMs: number } {
+    return { toolCallTimeoutMs: this.toolCallTimeoutMs, childRunTimeoutMs: this.childRunTimeoutMs }
+  }
+
+  get approvalEnabled(): boolean {
+    return this.dsh?.approvalHandler !== undefined
+  }
+
+  /** Current per-role dsh session ids for a chat (persist as ChatSession.agentSessions). */
+  agentSessions(chatId: string): Record<string, string> {
+    this.assertChatId(chatId)
+    const out: Record<string, string> = { ...(this.pendingRestores.get(chatId) ?? {}) }
+    const state = this.states.get(chatId)
+    if (state !== undefined) {
+      for (const [role, binding] of state.bindings) out[role] = binding.sessionId
+    }
+    return out
+  }
+
+  restoreAgentSessions(chatId: string, sessions: Readonly<Record<string, string>>): void {
+    this.assertChatId(chatId)
+    if (typeof sessions !== 'object' || sessions === null || Array.isArray(sessions)) {
+      throw new AstError(AST_ERROR_CODES.AST_SCHEMA_INVALID, 'agentSessions must be a role -> sessionId object')
+    }
+    const knownRoles = new Set(this.manifest.roles.map((role) => role.id))
+    const clean: Record<string, string> = {}
+    for (const [role, sessionId] of Object.entries(sessions)) {
+      if (!knownRoles.has(role)) continue
+      if (typeof sessionId !== 'string' || sessionId.trim().length === 0) {
+        throw new AstError(AST_ERROR_CODES.AST_SCHEMA_INVALID, `agentSessions[${role}] must be a non-empty sessionId`, {
+          role,
+        })
+      }
+      clean[role] = sessionId.trim()
+    }
+    const merged = { ...(this.pendingRestores.get(chatId) ?? {}), ...clean }
+    this.pendingRestores.set(chatId, merged)
+    const state = this.states.get(chatId)
+    if (state !== undefined) this.applyRestores(state, clean)
+  }
+
+  private applyRestores(state: ChatState, sessions: Readonly<Record<string, string>>): void {
+    for (const [role, sessionId] of Object.entries(sessions)) {
+      const live = state.live.get(role)
+      const binding = state.bindings.get(role)
+      if (live !== undefined && live.isAlive()) continue
+      if (binding !== undefined && binding.sessionId === sessionId && (binding.restored || binding.prompted)) continue
+      state.bindings.set(role, { sessionId, restored: true, prompted: false })
+    }
+  }
+
+  getSessionId(chatId: string, role: string): string | undefined {
+    return this.states.get(chatId)?.bindings.get(role)?.sessionId
+  }
+
+  /**
+   * Acquire the persistent session for (chatId, role): reuse live process,
+   * otherwise spawn (new binding) or resume (persisted/restored/previously used).
+   * Resume failure propagates loud (AST_DSH_RESUME_FAILED with /new guidance).
+   */
+  async acquire(
+    chatId: string,
+    role: string,
+    options: { readonly workspace?: string | undefined; readonly signal?: AbortSignal | undefined } = {},
+  ): Promise<PooledRoleSession> {
+    if (this.closed) {
+      throw new ChatRuntimeError(DSH_SESSION_ERROR_CODES.AST_DSH_CLOSED, 'SessionPool 已关闭')
+    }
+    if (!this.manifest.roles.some((candidate) => candidate.id === role)) {
+      throw new AstError(AST_ERROR_CODES.AST_UNKNOWN_ROLE, `manifest 中没有角色 ${JSON.stringify(role)}`, { role })
+    }
+    if (isSignalAborted(options.signal)) {
+      throw new ChatRuntimeError('AST_EXECUTOR_CANCELLED', abortMessage(options.signal?.reason, 'Session acquire cancelled'))
+    }
+    const state = this.ensureChatState(chatId, options.workspace)
+    const existing = state.live.get(role)
+    if (existing !== undefined) {
+      if (existing.isAlive()) {
+        existing.touch()
+        return existing
+      }
+      state.live.delete(role)
+    }
+    const key = `${chatId}\u0000${role}`
+    const pendingAcquire = this.acquiring.get(key)
+    if (pendingAcquire !== undefined) return pendingAcquire
+    const promise = this.acquireNewSession(state, role, options).finally(() => {
+      if (this.acquiring.get(key) === promise) this.acquiring.delete(key)
+    })
+    this.acquiring.set(key, promise)
+    return promise
+  }
+
+  private async acquireNewSession(
+    state: ChatState,
+    role: string,
+    options: { readonly workspace?: string | undefined; readonly signal?: AbortSignal | undefined },
+  ): Promise<PooledRoleSession> {
+    let binding = state.bindings.get(role)
+    if (binding === undefined) {
+      binding = { sessionId: `ast-${role}-${randomUUID()}`, restored: false, prompted: false }
+      state.bindings.set(role, binding)
+    }
+    await this.ensureProfile(state)
+    const session = new PooledRoleSession(this, state, role, binding, {
+      idleTtlMs: this.idleTtlMs,
+      recycleIdle: role !== this.coordinatorId,
+    })
+    try {
+      await session.ensureStarted()
+    } catch (error) {
+      if (
+        isSignalAborted(options.signal) &&
+        !(error instanceof DshSessionError && error.code === DSH_SESSION_ERROR_CODES.AST_DSH_RESUME_FAILED)
+      ) {
+        await session.cancel(abortMessage(options.signal?.reason, 'Session acquire cancelled')).catch(() => {})
+        throw new ChatRuntimeError('AST_EXECUTOR_CANCELLED', abortMessage(options.signal?.reason, 'Session acquire cancelled'))
+      }
+      throw error
+    }
+    if (isSignalAborted(options.signal)) {
+      await session.cancel(abortMessage(options.signal?.reason, 'Session acquire cancelled')).catch(() => {})
+      throw new ChatRuntimeError('AST_EXECUTOR_CANCELLED', abortMessage(options.signal?.reason, 'Session acquire cancelled'))
+    }
+    state.live.set(role, session)
+    session.touch()
+    return session
+  }
+
+  /** Called by PooledRoleSession when a driver exits/cancels/closes. */
+  notifyClosed(state: ChatState, role: string, session: PooledRoleSession): void {
+    const current = state.live.get(role)
+    if (current === session) state.live.delete(role)
+  }
+
+  /** Create the DshSession (or injected test driver) for a pooled role process. */
+  createDriver(state: ChatState, role: string, sessionId: string, resume: boolean): DshSessionLike {
+    const dsh = this.dsh
+    if (dsh === undefined) {
+      throw new ChatRuntimeError(
+        DSH_SESSION_ERROR_CODES.AST_DSH_CONFIG_INVALID,
+        'chat 需要 dsh 运行时配置（至少提供 modelConfig 或 sessionFactory）',
+      )
+    }
+    const target = role === this.coordinatorId ? this.delegateTarget?.(state.chatId) : undefined
+    const env: Record<string, string | undefined> = { ...(dsh.env ?? {}) }
+    if (target !== undefined) env[DELEGATE_TOKEN_ENV] = target.token
+    const delegateMcp =
+      target === undefined
+        ? undefined
+        : {
+            url: target.url,
+            toolCallTimeoutMs: this.toolCallTimeoutMs,
+            childRunTimeoutMs: this.childRunTimeoutMs,
+            env: { [DELEGATE_TOKEN_ENV]: target.token },
+          }
+    const options: DshSessionOptions = {
+      profile: dsh.profile ?? PROFILE_NAME,
+      roleId: role,
+      manifest: this.manifest,
+      dshHome: state.dshHome,
+      workspace: state.workspace,
+      modelConfig: dsh.modelConfig as AstModelConfig,
+      sessionId,
+      resume,
+      agentsHome: join(state.dshHome, 'agents-home', role),
+      env,
+      ...(dsh.dshBin !== undefined ? { dshBin: dsh.dshBin } : {}),
+      ...(dsh.runtimePackageDir !== undefined ? { runtimePackageDir: dsh.runtimePackageDir } : {}),
+      ...(dsh.approvalHandler !== undefined ? { approvalHandler: dsh.approvalHandler } : {}),
+      ...(dsh.spawnImpl !== undefined ? { spawnImpl: dsh.spawnImpl } : {}),
+      ...(dsh.verifyDsh !== undefined ? { verifyDsh: dsh.verifyDsh } : {}),
+      ...(dsh.requestTimeoutMs !== undefined ? { requestTimeoutMs: dsh.requestTimeoutMs } : {}),
+      ...(dsh.initializeTimeoutMs !== undefined ? { initializeTimeoutMs: dsh.initializeTimeoutMs } : {}),
+      ...(dsh.promptTimeoutMs !== undefined ? { promptTimeoutMs: dsh.promptTimeoutMs } : {}),
+      ...(dsh.closeTimeoutMs !== undefined ? { closeTimeoutMs: dsh.closeTimeoutMs } : {}),
+      ...(dsh.killTimeoutMs !== undefined ? { killTimeoutMs: dsh.killTimeoutMs } : {}),
+      ...(delegateMcp !== undefined ? { delegateMcp } : {}),
+    }
+    if (dsh.sessionFactory !== undefined) return dsh.sessionFactory(options)
+    if (dsh.modelConfig === undefined) {
+      throw new ChatRuntimeError(
+        DSH_SESSION_ERROR_CODES.AST_DSH_CONFIG_INVALID,
+        'chat 需要 dsh.modelConfig（使用真实 dsh 时）',
+      )
+    }
+    return new DshSession(options)
+  }
+
+  /** Close live processes for one chat; persisted bindings/homes are kept for resume. */
+  async closeChat(chatId: string): Promise<void> {
+    this.assertChatId(chatId)
+    const state = this.states.get(chatId)
+    if (state === undefined) return
+    const live = [...state.live.values()]
+    state.live.clear()
+    await Promise.allSettled(live.map((session) => session.close()))
+  }
+
+  /** Close every live session (call on CLI exit). */
+  async shutdown(): Promise<void> {
+    this.closed = true
+    const chats = [...this.states.keys()]
+    await Promise.allSettled(chats.map((chatId) => this.closeChat(chatId)))
+  }
+
+  private ensureChatState(chatId: string, workspace: string | undefined): ChatState {
+    this.assertChatId(chatId)
+    const requested = resolve(workspace?.trim().length ? workspace : this.defaultWorkspace)
+    const existing = this.states.get(chatId)
+    if (existing !== undefined) {
+      if (workspace !== undefined && requested !== existing.workspace) {
+        throw new ChatRuntimeError(
+          DSH_SESSION_ERROR_CODES.AST_DSH_CONFIG_INVALID,
+          `chat ${chatId} 的 workspace 必须保持稳定（已有 ${existing.workspace}，收到 ${requested}）`,
+          { chatId, existingWorkspace: existing.workspace, requestedWorkspace: requested },
+        )
+      }
+      return existing
+    }
+    const dshHome = join(requested, '.ast', 'dsh-home', chatId)
+    mkdirSync(dshHome, { recursive: true })
+    const state: ChatState = {
+      chatId,
+      workspace: requested,
+      dshHome,
+      profileInitialized: false,
+      bindings: new Map(),
+      live: new Map(),
+    }
+    this.states.set(chatId, state)
+    const pending = this.pendingRestores.get(chatId)
+    if (pending !== undefined) this.applyRestores(state, pending)
+    return state
+  }
+
+  private async ensureProfile(state: ChatState): Promise<void> {
+    if (state.profileInitialized) return
+    const dsh = this.dsh
+    if (dsh === undefined) {
+      throw new ChatRuntimeError(
+        DSH_SESSION_ERROR_CODES.AST_DSH_CONFIG_INVALID,
+        'chat 需要 dsh 运行时配置（至少提供 modelConfig 或 sessionFactory）',
+      )
+    }
+    const skipInit = dsh.sessionFactory !== undefined && dsh.initProfile !== true
+    if (skipInit) {
+      state.profileInitialized = true
+      return
+    }
+    const result = initProfile({
+      dshHome: state.dshHome,
+      ...(dsh.dshBin !== undefined ? { dshBin: dsh.dshBin } : {}),
+      ...(dsh.runtimePackageDir !== undefined ? { runtimePackageDir: dsh.runtimePackageDir } : {}),
+      ...(dsh.env !== undefined ? { env: { ...process.env, ...dsh.env } } : {}),
+    })
+    if (!result.ok) {
+      const code =
+        result.issues.find((item) => item.code.startsWith('AST_DSH_'))?.code ??
+        'AST_DSH_PROFILE_MISSING'
+      const detail = result.issues.map((item) => `${item.code}:${item.message}`).join('; ')
+      throw new ChatRuntimeError(code, `无法初始化 chat dsh profile：${detail || code}`, {
+        dshHome: state.dshHome,
+        issues: result.issues.map((item) => item.code),
+      })
+    }
+    state.profileInitialized = true
+  }
+
+  private assertChatId(chatId: string): void {
+    assertSafeChatId(chatId)
+  }
+}

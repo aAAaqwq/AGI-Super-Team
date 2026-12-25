@@ -9,6 +9,7 @@
 import type { RuntimeManifest, TaskPacket } from '@ast/contracts'
 import { PROFILE_NAME } from '@ast/runtime-dsh/profile'
 import { loadAstModelConfig, resolveModelForRole, type AstModelConfig } from '@ast/runtime-dsh/provider-config'
+import type { DelegateMcpLaunchOptions } from '@ast/runtime-dsh/delegate-mcp'
 import {
   DSH_SESSION_ERROR_CODES,
   DshSession,
@@ -49,6 +50,15 @@ export interface DshExecutorOptions {
   readonly spawnImpl?: DshSpawnImpl
   readonly sessionFactory?: DshSessionFactory
   readonly env?: Readonly<Record<string, string | undefined>>
+  /** Default for sessions that omit `resume`. */
+  readonly resume?: boolean
+  /** Default extra `--patch` YAML texts combined with per-session extras. */
+  readonly extraPatches?: readonly string[]
+  /** Default extra `--patch` YAML files combined with per-session extras. */
+  readonly extraPatchFiles?: readonly string[]
+  readonly agentsHome?: string
+  /** Default coordinator-only ast_delegate MCP launch patch options. */
+  readonly delegateMcp?: DelegateMcpLaunchOptions
   readonly requestTimeoutMs?: number
   readonly initializeTimeoutMs?: number
   readonly promptTimeoutMs?: number
@@ -62,7 +72,7 @@ export interface DshExecutorOptions {
 const DEFAULT_CAPABILITIES: Omit<ExecutorCapabilities, 'approval'> = {
   streaming: true,
   cancel: true,
-  resume: false,
+  resume: true,
   tools: true,
   delegation: true,
   artifacts: true,
@@ -185,6 +195,9 @@ function mapDshError(error: unknown): ExecutorAdapterError {
       case DSH_SESSION_ERROR_CODES.AST_DSH_INVALID_STATE:
         mapped = EXECUTOR_ERROR_CODES.INVALID_STATE
         break
+      case DSH_SESSION_ERROR_CODES.AST_DSH_RESUME_FAILED:
+        mapped = EXECUTOR_ERROR_CODES.RESUME_FAILED
+        break
       case DSH_SESSION_ERROR_CODES.AST_DSH_TURN_ERROR:
       case DSH_SESSION_ERROR_CODES.AST_DSH_PROCESS_EXITED:
       default:
@@ -240,6 +253,13 @@ export class DshExecutor implements ExecutorAdapter {
       throw new ExecutorAdapterError(EXECUTOR_ERROR_CODES.SESSION_FAILED, '模型 id 不能为空')
     }
 
+    const dshHome = input.dshHome ?? this.options.dshHome
+    const resume = input.resume ?? this.options.resume
+    const agentsHome = input.agentsHome ?? this.options.agentsHome
+    const delegateMcp = input.delegateMcp ?? this.options.delegateMcp
+    const extraPatches = [...(this.options.extraPatches ?? []), ...(input.extraPatches ?? [])]
+    const extraPatchFiles = [...(this.options.extraPatchFiles ?? []), ...(input.extraPatchFiles ?? [])]
+
     const sessionOptions: DshSessionOptions = {
       profile: this.options.profile ?? PROFILE_NAME,
       roleId: input.role,
@@ -248,7 +268,13 @@ export class DshExecutor implements ExecutorAdapter {
       modelConfig,
       model,
       ...(this.options.dshBin !== undefined ? { dshBin: this.options.dshBin } : {}),
-      ...(this.options.dshHome !== undefined ? { dshHome: this.options.dshHome } : {}),
+      ...(dshHome !== undefined ? { dshHome } : {}),
+      ...(input.sessionId !== undefined ? { sessionId: input.sessionId } : {}),
+      ...(resume !== undefined ? { resume } : {}),
+      ...(extraPatches.length > 0 ? { extraPatches } : {}),
+      ...(extraPatchFiles.length > 0 ? { extraPatchFiles } : {}),
+      ...(agentsHome !== undefined ? { agentsHome } : {}),
+      ...(delegateMcp !== undefined ? { delegateMcp } : {}),
       ...(this.options.routeName !== undefined ? { routeName: this.options.routeName } : {}),
       ...(this.options.approvalHandler !== undefined ? { approvalHandler: this.options.approvalHandler } : {}),
       ...(this.options.spawnImpl !== undefined ? { spawnImpl: this.options.spawnImpl } : {}),

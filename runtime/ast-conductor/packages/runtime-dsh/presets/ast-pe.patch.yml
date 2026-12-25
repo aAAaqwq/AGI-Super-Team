@@ -18,7 +18,7 @@
                 身份: PE (Linus Torvalds) (role: pe)
                 focus: 把已批准的设计转化为可维护、可测试、可审查且可安全交付的软件。
                 trigger: 已批准的设计需要跨模块实现、集成、测试、代码评审、缺陷修复或可回退交付时调用。典型信号：实现、编码、集成、测试、重构、缺陷修复、交付。
-                outputs:
+                outputs（交付型任务才产出以下 outputs 交付物；是否属于交付型任务由你判断）:
                 - 可运行实现
                 - 回归测试
                 - 可供评审的变更集
@@ -67,3 +67,20 @@
               watch: false
           - id: "tool-skill"
             name: "@deepseek-ai/dsh-tool-skill"
+          - id: "compaction"
+            name: "cordis:group"
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: "compaction-basic"
+                name: "@deepseek-ai/dsh-compaction-basic"
+              - id: "command-compact"
+                name: "@deepseek-ai/dsh-command-compact"
+              - id: "tool-result-pruner"
+                name: "@deepseek-ai/dsh-compaction-tool-result-pruner"
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024

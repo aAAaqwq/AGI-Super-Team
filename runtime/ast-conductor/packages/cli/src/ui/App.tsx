@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react'
-import { Box, Text, useApp, useInput } from 'ink'
-import type { Conductor, SubmitHandle } from '@ast/conductor'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
+import { Box, Text, useApp, useInput, useWindowSize } from 'ink'
+import type { ChatTurnDelegation, ChatTurnEvent, ChatTurnHandle, ChatTurnResult, Conductor } from '@ast/conductor'
 import type { ApprovalPromptResult, ApprovalPromptView } from '@ast/conductor/approval'
 import type { Receipt, RuntimeManifest } from '@ast/contracts'
 import type { ChatRunRecord, ChatRunStatus, ChatSession, ChatSessionEvent, SessionStore } from '../sessions/store.js'
@@ -8,21 +8,45 @@ import type { ApprovalBroker } from '../approval/bridge.js'
 import { errorInfo } from '../errors.js'
 import {
   applyConductorEvent,
+  chatErrorText,
   chatItemsFromSession,
   chatPlanTasksFromPlan,
   formatApprovalRecordLine,
   type ChatItem,
   type ChatTone,
 } from '../render/chat.js'
-import { executeSlashCommand } from '../commands/chat-commands.js'
+import {
+  SLASH_COMMANDS,
+  executeSlashCommand,
+  parseSlashCommand,
+} from '../commands/chat-commands.js'
+import { buildRoleIndex } from '../commands/agent-index.js'
+import { buildHandoverBlock, countVisibleMessages } from '../sessions/handover.js'
 import { ApprovalPrompt } from './ApprovalPrompt.js'
-import { EventList } from './EventList.js'
+import { EventList, settleUnfinishedItems } from './EventList.js'
+import {
+  closeChatSafe,
+  currentAgentSessions,
+  normalizeSession,
+  resolveSessionAgent,
+  shutdownConductorSafe,
+} from './chat-session.js'
+import { Mascot, type MascotState } from './Mascot.js'
+import { PromptInput } from './PromptInput.js'
+import {
+  createInputState,
+  reduceInput,
+  type CompletionConfig,
+  type InputAction,
+  type InputState,
+} from './input-model.js'
 
 export interface ChatAppProps {
   readonly session: ChatSession
   readonly resumed: boolean
   readonly mode: 'mock' | 'live'
   readonly workspace: string
+  readonly configWorkspace?: string
   readonly kitId?: string
   readonly timeoutMs?: number
   readonly conductor: Conductor
@@ -30,6 +54,10 @@ export interface ChatAppProps {
   readonly sessionStore: SessionStore
   readonly manifest: RuntimeManifest
   readonly shutdownSignal?: AbortSignal
+  readonly model?: string
+  readonly version?: string
+  readonly home?: string
+  readonly activeAgent?: string
 }
 
 const SPINNER_FRAMES = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏']
@@ -59,6 +87,21 @@ function withRunPatch(session: ChatSession, runId: string, patch: Partial<ChatRu
   }
 }
 
+function restoreItemsFor(session: ChatSession, resumed: boolean, mode: 'mock' | 'live'): ChatItem[] {
+  const restored = chatItemsFromSession(session, { resumed })
+  if (resumed) return restored
+  return [
+    {
+      kind: 'system',
+      id: 'welcome',
+      text: `会话 ${session.id} · 模式 ${mode} · /help 查看命令 · --resume ${session.id} 可恢复`,
+      at: session.createdAt,
+      tone: 'info',
+    },
+    ...restored,
+  ]
+}
+
 interface PendingApprovalState {
   readonly view: ApprovalPromptView
   readonly settle: (result: ApprovalPromptResult) => void
@@ -66,37 +109,38 @@ interface PendingApprovalState {
 
 interface ActiveRun {
   readonly runId: string
-  readonly handle: SubmitHandle
+  readonly handle: ChatTurnHandle
 }
 
 export function App(props: ChatAppProps): ReactElement {
   const { conductor, broker, sessionStore, manifest, workspace, mode, session: initialSession } = props
   const { exit } = useApp()
   const shutdownSignal = props.shutdownSignal
+  const windowSize = useWindowSize()
+  const columns = windowSize.columns > 0 ? windowSize.columns : 80
+  const windowRows = windowSize.rows > 0 ? windowSize.rows : 24
+  const inputMaxRows = Math.max(1, Math.min(8, windowRows - 14))
 
-  const sessionRef = useRef<ChatSession>(initialSession)
-  const [items, setItems] = useState<ChatItem[]>(() => {
-    const restored = chatItemsFromSession(initialSession, { resumed: props.resumed })
-    if (props.resumed) return restored
-    return [
-      {
-        kind: 'system',
-        id: 'welcome',
-        text: `会话 ${initialSession.id} · 模式 ${mode} · /help 查看命令 · --resume ${initialSession.id} 可恢复`,
-        at: initialSession.createdAt,
-        tone: 'info' as const,
-      },
-      ...restored,
-    ]
-  })
+  const initialAgent = resolveSessionAgent(initialSession, manifest, props.activeAgent)
+  const normalizedInitialSession = normalizeSession(initialSession, initialAgent)
+  const sessionRef = useRef<ChatSession>(normalizedInitialSession)
+  const [items, setItems] = useState<ChatItem[]>(() => restoreItemsFor(normalizedInitialSession, props.resumed, mode))
   const itemsRef = useRef<ChatItem[]>(items)
-  const [input, setInput] = useState('')
+  const [viewEpoch, setViewEpoch] = useState(0)
+  const [inputState, setInputState] = useState<InputState>(() =>
+    createInputState({ history: initialSession.messages.filter((message) => message.role === 'user').map((message) => message.text) }),
+  )
+  const inputStateRef = useRef(inputState)
   const [busy, setBusy] = useState(false)
+  const [activeRunId, setActiveRunId] = useState<string | undefined>(undefined)
+  const [runOutcome, setRunOutcome] = useState<'idle' | 'succeeded' | 'failed' | 'cancelled'>('idle')
   const [activity, setActivity] = useState<string | undefined>(undefined)
   const [pendingApproval, setPendingApproval] = useState<PendingApprovalState | undefined>(undefined)
+  const [activeAgent, setActiveAgent] = useState<string>(initialAgent)
 
   const pendingRef = useRef<PendingApprovalState | undefined>(undefined)
   const activeRef = useRef<ActiveRun | undefined>(undefined)
+  const activeAgentRef = useRef(initialAgent)
   const runPromiseRef = useRef<Promise<void> | undefined>(undefined)
   const shutdownRef = useRef(false)
   const mountedRef = useRef(true)
@@ -223,11 +267,11 @@ export function App(props: ChatAppProps): ReactElement {
   const gracefulShutdown = useCallback(async () => {
     if (shutdownRef.current) return
     shutdownRef.current = true
+    const active = activeRef.current
+    if (active !== undefined) active.handle.cancel('用户 Ctrl-C')
     broker.cancelPending()
     pendingRef.current?.settle({ granted: false, note: '用户中断（Ctrl-C）' })
-    const active = activeRef.current
     if (active !== undefined) {
-      active.handle.cancel('用户中断（Ctrl-C）')
       const timeout = new Promise<void>((resolve) => setTimeout(resolve, 2000))
       await Promise.race([
         Promise.resolve(active.handle.result)
@@ -243,8 +287,9 @@ export function App(props: ChatAppProps): ReactElement {
         new Promise<void>((resolve) => setTimeout(resolve, 2000)),
       ])
     }
+    await shutdownConductorSafe(conductor)
     if (mountedRef.current) exit()
-  }, [broker, exit])
+  }, [broker, conductor, exit])
 
   useEffect(() => {
     mountedRef.current = true
@@ -253,8 +298,9 @@ export function App(props: ChatAppProps): ReactElement {
       activeRef.current?.handle.cancel('界面关闭')
       broker.cancelPending()
       pendingRef.current?.settle({ granted: false, note: '界面关闭（fail-closed）' })
+      if (!shutdownRef.current) void shutdownConductorSafe(conductor)
     }
-  }, [broker])
+  }, [broker, conductor])
 
   useEffect(() => {
     if (shutdownSignal === undefined) return
@@ -270,7 +316,13 @@ export function App(props: ChatAppProps): ReactElement {
   }, [gracefulShutdown, shutdownSignal])
 
   const startRun = useCallback(
-    async (message: string) => {
+    async (message: string, turnOptions?: { readonly agent?: string }) => {
+      const chatId = sessionRef.current.id
+      const activeAgentAtStart = activeAgentRef.current
+      // /ask overrides the role for this turn only; activeAgentRef stays put.
+      const agent = turnOptions?.agent ?? activeAgentAtStart
+      const persistedAgentSessions = { ...(sessionRef.current.agentSessions ?? {}) }
+      const handover = buildHandoverBlock(sessionRef.current, agent)
       const userAt = new Date().toISOString()
       appendItem({
         kind: 'user',
@@ -279,12 +331,15 @@ export function App(props: ChatAppProps): ReactElement {
         at: userAt,
       })
 
-      let handle: SubmitHandle
+      let handle: ChatTurnHandle
       try {
-        handle = conductor.startChat({
+        handle = conductor.chatTurn({
+          chatId,
+          agent,
           message,
+          ...(handover.text.length > 0 ? { handover: handover.text } : {}),
           workspace,
-          ...(props.kitId !== undefined ? { kitId: props.kitId } : {}),
+          agentSessions: persistedAgentSessions,
           ...(props.timeoutMs !== undefined ? { timeoutMs: props.timeoutMs } : {}),
         })
       } catch (error) {
@@ -293,44 +348,58 @@ export function App(props: ChatAppProps): ReactElement {
           kind: 'error',
           id: `error-${Date.now()}`,
           code: info.code,
-          message: info.message,
+          message: chatErrorText(info.code, info.message),
           at: new Date().toISOString(),
         })
+        setRunOutcome('failed')
         return
       }
 
       const runId = handle.runId
+      // The turn rejects independently of event consumption; mark it handled
+      // now so an event-stream error cannot surface an unhandled rejection.
+      void handle.result.catch(() => {})
       activeRef.current = { runId, handle }
       broker.beginRun(runId)
+      setActiveRunId(runId)
       setBusy(true)
-      setActivity('路由中')
+      setActivity(`思考中 · ${agent}`)
 
       mutateSession((session) => {
         const startedAt = new Date().toISOString()
         const withUser: ChatSession = {
           ...session,
+          activeAgent: activeAgentAtStart,
           messages: [
             ...session.messages,
             { id: `msg-user-${Date.now()}`, role: 'user', text: message, at: userAt },
           ],
           runs: [
             ...session.runs,
-            { runId, goal: message, mode, startedAt, status: 'running' },
+            { runId, goal: message, mode, startedAt, status: 'running', agent },
           ],
         }
-        return withEvent(withUser, { type: 'run.started', runId, message: `mode=${mode}` }, startedAt)
+        return withEvent(withUser, { type: 'run.started', runId, message: `mode=${mode} · agent=${agent}` }, startedAt)
       })
 
       let latestReceipt: Receipt | null = null
       let assistantText = ''
       let lastTextRole: string | undefined
+      let previousEventType: ChatTurnEvent['type'] | undefined
       let failure: { readonly code: string; readonly message: string } | undefined
       let runStatus: ChatRunStatus = 'running'
+      let turnResult: ChatTurnResult | undefined
+      // Fallback for cancelled/failed turns where handle.result rejects before a
+      // ChatTurnResult exists; successful turns persist turnResult.delegations.
+      const eventDelegations: ChatTurnDelegation[] = []
 
       try {
         for await (const event of handle.events) {
           setItemsSafe(applyConductorEvent(itemsRef.current, event))
           switch (event.type) {
+            case 'chat.turn.started':
+              setActivity(`思考中 · ${event.agent}`)
+              break
             case 'routing':
               mutateSession((session) => withRunPatch(session, runId, { routing: event.decision }))
               setActivity('规划团队')
@@ -342,7 +411,10 @@ export function App(props: ChatAppProps): ReactElement {
               break
             }
             case 'text':
-              if (assistantText.length > 0 && lastTextRole !== undefined && lastTextRole !== event.role) {
+              if (
+                assistantText.length > 0 &&
+                (previousEventType !== 'text' || (lastTextRole !== undefined && lastTextRole !== event.role))
+              ) {
                 assistantText += '\n'
               }
               assistantText += event.text
@@ -358,6 +430,24 @@ export function App(props: ChatAppProps): ReactElement {
             case 'delegation':
               setActivity(`委派 · ${event.role} → ${event.toRole}`)
               break
+            case 'delegation.started':
+              setActivity(
+                `委派 · ${event.fromRole.toUpperCase()} → ${event.children.map((role) => role.toUpperCase()).join('、')}`,
+              )
+              break
+            case 'delegation.finished':
+              eventDelegations.push({
+                childRunId: event.childRunId,
+                status: event.status,
+                receiptStatus: event.receiptStatus,
+                primary: event.primary,
+                supporting: event.supporting,
+                roles: event.children,
+                governor: event.governor ?? null,
+                error: event.error ?? null,
+              })
+              setActivity('收尾')
+              break
             case 'receipt':
               latestReceipt = event.receipt
               setActivity('收尾')
@@ -368,49 +458,77 @@ export function App(props: ChatAppProps): ReactElement {
             case 'artifact':
               break
           }
+          previousEventType = event.type
         }
         const result = await handle.result
+        turnResult = result
         latestReceipt = result.receipt
-        runStatus = 'succeeded'
-        if (assistantText.length === 0) {
-          const summaryText = result.summary.tasks
-            .map((task) => task.text.trim())
-            .filter((text) => text.length > 0)
-            .join('\n')
-          if (summaryText.length > 0) {
-            assistantText = summaryText
+        if (result.status === 'succeeded') {
+          runStatus = 'succeeded'
+          setRunOutcome('succeeded')
+          if (assistantText.length === 0 && result.text.trim().length > 0) {
+            const resultText = result.text.trim()
+            assistantText = resultText
             appendItem({
               kind: 'assistant',
-              id: `${runId}:summary`,
+              id: `${runId}:result`,
               runId,
               taskId: runId,
-              role: 'summary',
-              text: summaryText,
+              role: result.agent,
+              text: resultText,
               at: new Date().toISOString(),
               streaming: false,
+            })
+          }
+        } else {
+          runStatus = result.status
+          setRunOutcome(result.status === 'cancelled' ? 'cancelled' : 'failed')
+          const code =
+            result.receipt.error?.code ??
+            (result.status === 'cancelled' ? 'AST_EXECUTOR_CANCELLED' : 'AST_EXECUTOR_FAILED')
+          const message = chatErrorText(code, result.receipt.error?.message ?? result.text ?? '聊天回合未成功')
+          failure = { code, message }
+          const alreadyShown = itemsRef.current.some(
+            (item) =>
+              item.kind === 'error' &&
+              item.runId === runId &&
+              item.code === code &&
+              item.message === message,
+          )
+          if (!alreadyShown) {
+            appendItem({
+              kind: 'error',
+              id: `error-${runId}`,
+              runId,
+              code,
+              message,
+              at: new Date().toISOString(),
             })
           }
         }
       } catch (error) {
         const info = errorInfo(error)
-        failure = { code: info.code, message: info.message }
+        const message = chatErrorText(info.code, info.message)
+        failure = { code: info.code, message }
         runStatus = info.code.includes('CANCELLED') ? 'cancelled' : 'failed'
+        setRunOutcome(runStatus === 'cancelled' ? 'cancelled' : 'failed')
         if (latestReceipt === null && info.receipt !== undefined && info.receipt !== null) {
           latestReceipt = info.receipt
         }
-        const lastItem = itemsRef.current[itemsRef.current.length - 1]
-        const alreadyShown =
-          lastItem !== undefined &&
-          lastItem.kind === 'error' &&
-          lastItem.code === info.code &&
-          lastItem.message === info.message
+        const alreadyShown = itemsRef.current.some(
+          (item) =>
+            item.kind === 'error' &&
+            item.runId === runId &&
+            item.code === info.code &&
+            item.message === message,
+        )
         if (!alreadyShown) {
           appendItem({
             kind: 'error',
             id: `error-${runId}`,
             runId,
             code: info.code,
-            message: info.message,
+            message,
             at: new Date().toISOString(),
           })
         }
@@ -453,41 +571,84 @@ export function App(props: ChatAppProps): ReactElement {
         }
 
         const finishedAt = new Date().toISOString()
+        const fromConductor = currentAgentSessions(conductor, chatId)
+        const resolvedAgentSessions = {
+          ...(fromConductor ?? {}),
+          ...(turnResult?.agentSessions ?? {}),
+        }
         activeRef.current = undefined
         broker.endRun(runId)
         mutateSession((session) => {
-          let next = withRunPatch(session, runId, {
-            status: runStatus,
-            finishedAt,
-            ...(latestReceipt !== null ? { receiptId: latestReceipt.receipt_id, receiptStatus: latestReceipt.status } : {}),
-            ...(assistantText.length > 0 ? { assistantText } : {}),
-            ...(failure !== undefined ? { error: failure } : {}),
-          })
+          const agentSessions = {
+            ...(session.agentSessions ?? {}),
+            ...resolvedAgentSessions,
+          }
+          let finalMessages = session.messages
           if (assistantText.length > 0) {
-            next = {
-              ...next,
-              messages: [
-                ...next.messages,
-                {
-                  id: `msg-assistant-${Date.now()}`,
-                  role: 'assistant',
-                  text: assistantText,
-                  at: finishedAt,
-                  runId,
-                },
-              ],
-            }
+            finalMessages = [
+              ...finalMessages,
+              {
+                id: `msg-assistant-${Date.now()}`,
+                role: 'assistant',
+                text: assistantText,
+                at: finishedAt,
+                runId,
+                agent,
+              },
+            ]
+          }
+          const agentSeen =
+            runStatus === 'succeeded'
+              ? { ...(session.agentSeen ?? {}), [agent]: countVisibleMessages(finalMessages) }
+              : (session.agentSeen ?? {})
+          const next: ChatSession = {
+            ...withRunPatch(session, runId, {
+              status: runStatus,
+              finishedAt,
+              agent,
+              ...(turnResult !== undefined
+                ? { children: turnResult.children, delegations: turnResult.delegations }
+                : eventDelegations.length > 0
+                  ? {
+                      children: eventDelegations.map((delegation) => delegation.childRunId),
+                      delegations: eventDelegations,
+                    }
+                  : {}),
+              ...(latestReceipt !== null ? { receiptId: latestReceipt.receipt_id, receiptStatus: latestReceipt.status } : {}),
+              ...(assistantText.length > 0 ? { assistantText } : {}),
+              ...(failure !== undefined ? { error: failure } : {}),
+            }),
+            activeAgent: activeAgentRef.current,
+            agentSessions,
+            agentSeen,
+            messages: finalMessages,
           }
           const statusText = failure !== undefined ? `${runStatus} · ${failure.message} [${failure.code}]` : runStatus
           return withEvent(next, { type: 'run.finished', runId, message: statusText }, finishedAt)
         })
         if (mountedRef.current) {
+          const settled = settleUnfinishedItems(itemsRef.current)
+          if (settled !== itemsRef.current) setItemsSafe(settled)
+          setActiveRunId(undefined)
           setBusy(false)
           setActivity(undefined)
         }
       }
     },
-    [appendItem, appendSystem, broker, conductor, mode, mutateSession, props.kitId, props.timeoutMs, setItemsSafe, workspace],
+    [appendItem, appendSystem, broker, conductor, mode, mutateSession, props.timeoutMs, setItemsSafe, workspace],
+  )
+
+  const resetInputState = useCallback((target: ChatSession) => {
+    const history = target.messages.filter((message) => message.role === 'user').map((message) => message.text)
+    const next = createInputState({ history })
+    inputStateRef.current = next
+    setInputState(next)
+  }, [])
+
+  const roleIds = useMemo(() => buildRoleIndex(manifest).map((entry) => entry.id), [manifest])
+  const completionConfig = useMemo<CompletionConfig>(
+    () => ({ commands: SLASH_COMMANDS, argCompletions: { agent: roleIds, ask: roleIds } }),
+    [roleIds],
   )
 
   const handleSubmit = useCallback(
@@ -495,13 +656,75 @@ export function App(props: ChatAppProps): ReactElement {
       const line = raw.trim()
       if (line.length === 0) return
       if (line.startsWith('/')) {
+        const parsed = parseSlashCommand(line)
+        if (activeRef.current !== undefined && parsed !== null && ['clear', 'new', 'resume'].includes(parsed.name)) {
+          appendSystem('当前任务仍在执行；完成后或按 Ctrl-C 取消。')
+          return
+        }
         const result = await executeSlashCommand(line, {
           session: sessionRef.current,
           conductor,
           manifest,
+          sessionStore,
+          workspace,
+          ...(props.configWorkspace !== undefined ? { configWorkspace: props.configWorkspace } : {}),
+          mode,
+          ...(props.home !== undefined ? { home: props.home } : {}),
+          ...(props.model !== undefined ? { model: props.model } : {}),
         })
         if (result === null) return
-        appendSystem(result.text, result.kind === 'error' ? 'error' : 'info')
+        if (result.effect?.kind === 'switch-session') {
+          const previousChatId = sessionRef.current.id
+          const target = result.effect.session
+          const targetAgent = resolveSessionAgent(target, manifest)
+          const normalizedTarget = normalizeSession(target, targetAgent)
+          if (previousChatId !== normalizedTarget.id) closeChatSafe(conductor, previousChatId)
+          sessionRef.current = normalizedTarget
+          activeAgentRef.current = targetAgent
+          setActiveAgent(targetAgent)
+          setItemsSafe(restoreItemsFor(normalizedTarget, result.effect.resumed, mode))
+          resetInputState(normalizedTarget)
+          setViewEpoch((value) => value + 1)
+          setRunOutcome('idle')
+          return
+        }
+        if (result.effect?.kind === 'set-agent') {
+          const agent = result.effect.agent
+          activeAgentRef.current = agent
+          setActiveAgent(agent)
+          const at = new Date().toISOString()
+          mutateSession((session) =>
+            withEvent(
+              { ...session, activeAgent: agent },
+              { type: 'command', message: `${result.command} → ${agent}` },
+              at,
+            ),
+          )
+          if (result.text.length > 0) appendSystem(result.text, 'info')
+          return
+        }
+        if (result.effect?.kind === 'start-turn') {
+          if (activeRef.current !== undefined) {
+            appendSystem('当前任务仍在执行；完成后或按 Ctrl-C 取消。')
+            return
+          }
+          const promise = startRun(result.effect.message, { agent: result.effect.agent })
+          runPromiseRef.current = promise
+          try {
+            await promise
+          } finally {
+            runPromiseRef.current = undefined
+          }
+          return
+        }
+        if (result.effect?.kind === 'clear') {
+          setItemsSafe([])
+          setViewEpoch((value) => value + 1)
+          setRunOutcome('idle')
+        }
+        if (result.text.length > 0) {
+          appendSystem(result.text, result.kind === 'error' ? 'error' : 'info')
+        }
         if (result.quit === true) {
           await gracefulShutdown()
           return
@@ -529,37 +752,61 @@ export function App(props: ChatAppProps): ReactElement {
         runPromiseRef.current = undefined
       }
     },
-    [appendSystem, conductor, gracefulShutdown, manifest, mutateSession, startRun],
+    [
+      appendSystem,
+      conductor,
+      gracefulShutdown,
+      manifest,
+      mode,
+      mutateSession,
+      props.configWorkspace,
+      props.home,
+      props.model,
+      resetInputState,
+      sessionStore,
+      setItemsSafe,
+      startRun,
+      workspace,
+    ],
+  )
+
+  const applyInputAction = useCallback(
+    (action: InputAction) => {
+      const transition = reduceInput(inputStateRef.current, action)
+      inputStateRef.current = transition.state
+      setInputState(transition.state)
+      if (transition.effect?.type === 'submit') void handleSubmit(transition.effect.value)
+    },
+    [handleSubmit],
   )
 
   useInput((inputChar, key) => {
-    if (key.ctrl && inputChar === 'c') {
-      void gracefulShutdown()
-      return
-    }
-    if (pendingApproval !== undefined) return
-    if (key.return) {
-      const line = input
-      setInput('')
-      void handleSubmit(line)
-      return
-    }
-    if (key.backspace || key.delete) {
-      setInput((previous) => previous.slice(0, -1))
-      return
-    }
-    if (key.ctrl && inputChar === 'u') {
-      setInput('')
-      return
-    }
-    if (!key.ctrl && !key.meta && inputChar.length > 0) {
-      setInput((previous) => previous + inputChar)
-    }
+    if (key.ctrl && inputChar === 'c') void gracefulShutdown()
   })
+
+  const mascotState: MascotState =
+    busy
+      ? 'thinking'
+      : runOutcome === 'succeeded'
+        ? 'done'
+        : runOutcome === 'failed' || runOutcome === 'cancelled'
+          ? 'error'
+          : 'waiting'
+  const modelLabel = props.model ?? (mode === 'mock' ? 'mock' : '未知模型')
+  const agentLabel = activeAgent
 
   return (
     <Box flexDirection="column">
-      <EventList items={items} />
+      <EventList key={viewEpoch} items={items} busy={busy} activeRunId={activeRunId} width={columns} />
+      <Mascot
+        state={mascotState}
+        version={props.version ?? '0.0.0'}
+        model={modelLabel}
+        workspace={workspace}
+        agent={agentLabel}
+        columns={columns}
+        {...(props.home !== undefined ? { home: props.home } : {})}
+      />
       {busy ? (
         <Box marginTop={1}>
           <Spinner label={activity ?? '处理中'} />
@@ -569,10 +816,16 @@ export function App(props: ChatAppProps): ReactElement {
         <ApprovalPrompt view={pendingApproval.view} onDecision={pendingApproval.settle} />
       ) : (
         <Box flexDirection="column" marginTop={1}>
-          <Text color="cyan">{`› ${input}▌`}</Text>
-          {input.length === 0 && !busy ? (
-            <Text color="gray">{`输入任务开始（${mode}），/help 查看命令 · Ctrl-C 退出`}</Text>
-          ) : null}
+          <PromptInput
+            state={inputState}
+            onAction={applyInputAction}
+            width={columns}
+            completion={completionConfig}
+            active
+            busy={busy}
+            maxRows={inputMaxRows}
+            prompt={`${activeAgent} › `}
+          />
         </Box>
       )}
     </Box>

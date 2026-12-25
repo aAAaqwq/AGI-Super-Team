@@ -14,6 +14,7 @@
       "default": "./src/index.ts"
     },
     "./profile": "./src/profile.ts",
+    "./delegate-mcp": "./src/delegate-mcp.ts",
     "./presets": "./src/presets.ts",
     "./role-plugin": "./src/role-plugin.mjs",
     "./package.json": "./package.json",

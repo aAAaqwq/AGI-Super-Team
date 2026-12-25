@@ -18,7 +18,7 @@
                 身份: COO (Andy Grove) (role: coo)
                 focus: 把优先级转化为可靠的执行系统、责任结构、运营节奏与异常恢复机制。
                 trigger: 需要运营计划与执行节奏、责任与依赖映射、跨部门流程与 SOP 设计、产能规划或异常恢复安排时调用。典型信号：运营、SOP、流程、排期、产能、跨部门。
-                outputs:
+                outputs（交付型任务才产出以下 outputs 交付物；是否属于交付型任务由你判断）:
                 - 运营计划
                 - 责任与依赖地图
                 - 执行或事故复盘
@@ -58,3 +58,20 @@
               watch: false
           - id: "tool-skill"
             name: "@deepseek-ai/dsh-tool-skill"
+          - id: "compaction"
+            name: "cordis:group"
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: "compaction-basic"
+                name: "@deepseek-ai/dsh-compaction-basic"
+              - id: "command-compact"
+                name: "@deepseek-ai/dsh-command-compact"
+              - id: "tool-result-pruner"
+                name: "@deepseek-ai/dsh-compaction-tool-result-pruner"
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -14,7 +15,7 @@ import {
   type RuntimeManifest,
   type TaskPacket,
 } from '@ast/contracts'
-import { createConductor, type ConductorEvent, type ConductorRouter } from '../../packages/conductor/src/index.js'
+import { createConductor, type ConductorEvent } from '../../packages/conductor/src/index.js'
 import {
   ApprovalGate,
   mergeApprovalsIntoReceipt,
@@ -335,7 +336,6 @@ function createScriptedRuntime(
   const runStore = new RunStore(runRoot)
   const broker = new ApprovalBroker({ manifest, timeoutMs, runStore })
   broker.setPromptHandler(promptHandler)
-  const router: ConductorRouter = { route: () => Promise.resolve(decision()) }
   const inner = new MockExecutor({
     scripts: {
       ceo: {
@@ -355,7 +355,6 @@ function createScriptedRuntime(
     manifest,
     executor,
     runStore,
-    router,
     workspace: root,
   })
   return { root, runRoot, runStore, broker, conductor }
@@ -368,34 +367,27 @@ async function runScripted(runtime: ScriptedRuntime, goal: string): Promise<{
   error: unknown
   receipt: Receipt | null
 }> {
-  const handle = runtime.conductor.submit({ goal })
-  runtime.broker.beginRun(handle.runId)
-  const events: ConductorEvent[] = []
+  const runId = `run-scripted-${randomUUID()}`
+  runtime.broker.beginRun(runId)
   let succeeded = false
   let error: unknown
   let resultReceipt: Receipt | null = null
+  let events: ConductorEvent[] = []
   try {
-    for await (const event of handle.events) events.push(event)
-    const result = await handle.result
-    succeeded = true
+    const result = await runtime.conductor.executeDecision({ runId, decision: decision(), goal })
+    succeeded = result.error === undefined
+    if (result.error !== undefined) {
+      error = Object.assign(new Error(result.error.message), { code: result.error.code, details: result.error.details })
+    }
     resultReceipt = result.receipt
-  } catch (caught) {
-    error = caught
-    const info = errorInfo(caught)
-    if (info.receipt !== undefined && info.receipt !== null) resultReceipt = info.receipt
+    for await (const event of runtime.conductor.events(runId)) events.push(event)
   } finally {
-    runtime.broker.endRun(handle.runId)
+    runtime.broker.endRun(runId)
   }
-  if (resultReceipt === null) {
-    const receiptEvent = [...events].reverse().find((event) => event.type === 'receipt')
-    if (receiptEvent?.type === 'receipt') resultReceipt = receiptEvent.receipt
-  }
-  if (resultReceipt === null) {
-    resultReceipt = await runtime.conductor.getReceipt(handle.runId)
-  }
+  if (resultReceipt === null) resultReceipt = await runtime.conductor.getReceipt(runId)
   const receipt =
-    resultReceipt === null ? null : await runtime.broker.finalizeReceipt(handle.runId, resultReceipt)
-  return { runId: handle.runId, events, succeeded, error, receipt }
+    resultReceipt === null ? null : await runtime.broker.finalizeReceipt(runId, resultReceipt)
+  return { runId, events, succeeded, error, receipt }
 }
 
 describe('ApprovalBroker + scripted mock executor (Conductor integration)', () => {
@@ -414,40 +406,36 @@ describe('ApprovalBroker + scripted mock executor (Conductor integration)', () =
       })
     })
 
-    const handle = runtime.conductor.submit({ goal: '发布到生产环境' })
-    runtime.broker.beginRun(handle.runId)
+    const runId = `run-approval-blocked-${randomUUID()}`
+    runtime.broker.beginRun(runId)
     let settled = false
-    const resultPromise = handle.result.then(
-      (value) => {
+    const resultPromise = runtime.conductor
+      .executeDecision({ runId, decision: decision(), goal: '发布到生产环境' })
+      .then((value) => {
         settled = true
         return value
-      },
-      (error) => {
-        settled = true
-        throw error
-      },
-    )
+      })
     await promptSeen
     await delay(40)
     expect(settled).toBe(false)
     expect(requestedView).toMatchObject({ action: 'deploy', toolName: 'deploy', hardGate: true, role: 'ceo' })
     settlePrompt?.({ granted: true })
     const result = await resultPromise
-    const finalized = await runtime.broker.finalizeReceipt(handle.runId, result.receipt)
-    runtime.broker.endRun(handle.runId)
-    expect(result.receipt.status).toBe('pending')
+    const finalized = await runtime.broker.finalizeReceipt(runId, result.receipt as Receipt)
+    runtime.broker.endRun(runId)
+    expect(result.receipt?.status).toBe('pending')
     expect(finalized.status).toBe('pending')
     expect(finalized.approvals).toEqual([
       expect.objectContaining({ action: 'deploy', granted: true, approver: 'user' }),
     ])
-    expect(runtime.broker.recordsForRun(handle.runId)).toEqual([
+    expect(runtime.broker.recordsForRun(runId)).toEqual([
       expect.objectContaining({ action: 'deploy', outcome: 'granted', hardGate: true }),
     ])
-    const stored = runtime.runStore.load(handle.runId).receipt
+    const stored = runtime.runStore.load(runId).receipt
     expect(stored?.approvals).toHaveLength(1)
     expect(stored?.approvals[0]).toMatchObject({ action: 'deploy', granted: true })
     const events: ConductorEvent[] = []
-    for await (const event of handle.events) events.push(event)
+    for await (const event of runtime.conductor.events(runId)) events.push(event)
     expect(events.some((event) => event.type === 'receipt')).toBe(true)
   })
 

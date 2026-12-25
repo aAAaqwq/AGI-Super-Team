@@ -1,16 +1,18 @@
 import { AST_ERROR_CODES, AstError, IsoDateTimeSchema } from '@ast/contracts'
 
-export const RUN_STATES = ['created', 'routed', 'planned', 'running', 'review', 'done', 'failed'] as const
+export const RUN_STATES = ['created', 'routed', 'planned', 'chatting', 'running', 'review', 'done', 'failed'] as const
 export type RunState = (typeof RUN_STATES)[number]
 
 /**
  * Forward-only state machine. Any active state may fail; terminal states have no exits.
  * No stage skipping: each phase transition must be explicit.
+ * `chatting` is the chat-turn path (no route/plan); it can only finish or fail.
  */
 export const RUN_TRANSITIONS: Readonly<Record<RunState, ReadonlyArray<RunState>>> = Object.freeze({
-  created: Object.freeze(['routed', 'failed'] as const),
+  created: Object.freeze(['routed', 'chatting', 'failed'] as const),
   routed: Object.freeze(['planned', 'failed'] as const),
   planned: Object.freeze(['running', 'failed'] as const),
+  chatting: Object.freeze(['done', 'failed'] as const),
   running: Object.freeze(['review', 'failed'] as const),
   review: Object.freeze(['done', 'failed'] as const),
   done: Object.freeze([] as const),

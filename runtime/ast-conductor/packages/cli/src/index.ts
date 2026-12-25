@@ -33,10 +33,10 @@ Usage:
   ast --help
 
 Commands:
-  chat       Interactive Ink chat: streaming, routing hypothesis, slash commands,
+  chat       Interactive Ink chat: streaming, delegation lines, slash commands,
              session resume, human approval for irreversible actions
   sessions   List local chat sessions (ast sessions list)
-  run        One-shot run: route -> plan/skills -> execute -> receipt
+  run        One-shot run: CEO chatTurn -> delegations -> receipt
   receipts   Show a persisted run receipt (ast receipts show <run-id>)
   memory     List candidate memories awaiting review (Phase E seam)
   skills     List roles and allowed skill whitelists from the effective manifest
