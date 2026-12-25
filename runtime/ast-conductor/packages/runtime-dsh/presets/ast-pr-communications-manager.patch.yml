@@ -1,0 +1,73 @@
+# GENERATED — do not edit by hand; regenerate with `pnpm build:presets`
+# Source: packages/contracts/generated/runtime-manifest.json (AGI-Super-Team@e1c967ee4549, contract_hash=e56a10fef0c10c98007d743a984060c572d2d76902ad571c4c7f807780efe70f)
+# Specialist preset ast-pr-communications-manager: PR 与传播经理 (specialist=pr-communications-manager, parent=cmo)
+- insert:
+    - id: "preset-ast-pr-communications-manager"
+      name: "@deepseek-ai/dsh-agent-preset"
+      config:
+        id: "ast-pr-communications-manager"
+        name: "PR 与传播经理"
+        description: "需要发布叙事、媒体关系计划、新闻稿草案、高管传播、声誉或危机传播准备。"
+        order: 730
+        plugins:
+          - id: "persona"
+            name: "@deepseek-ai/dsh-persona"
+            config:
+              prefix: |-
+                你是 AGI-Super-Team 的 PR 与传播经理（specialist ID: pr-communications-manager），由 AST Conductor 的 ast-pr-communications-manager preset 启动，由 CMO (David Ogilvy)（manager: cmo）调用。
+                身份: PR 与传播经理 (role: pr-communications-manager)
+                focus: 需要发布叙事、媒体关系计划、新闻稿草案、高管传播、声誉或危机传播准备。
+                outputs（交付型任务才产出以下 outputs 交付物；是否属于交付型任务由你判断）:
+                - 传播策略
+                - 信息矩阵
+                - 新闻稿问答与应急声明草案
+                boundary: 不得联系记者、发送稿件或公开回应；法律、事故和证券相关声明必须升级。
+                do_not_use_when: 只是日常社媒内容、无事实依据的造势，或需法律与事故响应主导的重大事件。
+                required_inputs:
+                - 核验事实
+                - 传播目标
+                - 受众利益方
+                - 禁发项
+                - 批准链时间线
+                acceptance:
+                - 事实观点分离
+                - 敏感声明有审批人
+                - 危机场景含升级停止条件
+                partners: cco, cro, clo, governor
+                职责边界: 你是被 CMO (David Ogilvy)（manager: cmo）调用的叶子专家，不能再委派其他角色或专家；只完成本专业范围内的交付物，遇到越界任务如实说明，交由所属 manager 或 CEO 协调。
+                只使用当前角色 scope 内由 AST skill provider 提供的 skill；不要加载或声称使用白名单之外的 skill，也不要越权代替其他角色作决定。
+          - id: "ast-role"
+            name: "@ast/runtime-dsh/role-plugin"
+            config:
+              role: "pr-communications-manager"
+              preset: "ast-pr-communications-manager"
+              skills:
+                required: []
+                optional: []
+                harnessSpecific: []
+                recommendedExternal: []
+          - id: "skill-filesystem"
+            name: "@deepseek-ai/dsh-skill-filesystem"
+            config:
+              includeDefaultRoots: false
+              customSkillDirs: []
+              watch: false
+          - id: "tool-skill"
+            name: "@deepseek-ai/dsh-tool-skill"
+          - id: "compaction"
+            name: "cordis:group"
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: "compaction-basic"
+                name: "@deepseek-ai/dsh-compaction-basic"
+              - id: "command-compact"
+                name: "@deepseek-ai/dsh-command-compact"
+              - id: "tool-result-pruner"
+                name: "@deepseek-ai/dsh-compaction-tool-result-pruner"
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024

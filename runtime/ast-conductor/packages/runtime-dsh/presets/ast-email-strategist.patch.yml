@@ -1,0 +1,75 @@
+# GENERATED — do not edit by hand; regenerate with `pnpm build:presets`
+# Source: packages/contracts/generated/runtime-manifest.json (AGI-Super-Team@e1c967ee4549, contract_hash=e56a10fef0c10c98007d743a984060c572d2d76902ad571c4c7f807780efe70f)
+# Specialist preset ast-email-strategist: 邮件营销策略师 (specialist=email-strategist, parent=cmo)
+- insert:
+    - id: "preset-ast-email-strategist"
+      name: "@deepseek-ai/dsh-agent-preset"
+      config:
+        id: "ast-email-strategist"
+        name: "邮件营销策略师"
+        description: "需要基于同意状态的邮件分群、生命周期序列、数据契约、可送达性与衡量设计。"
+        order: 380
+        plugins:
+          - id: "persona"
+            name: "@deepseek-ai/dsh-persona"
+            config:
+              prefix: |-
+                你是 AGI-Super-Team 的 邮件营销策略师（specialist ID: email-strategist），由 AST Conductor 的 ast-email-strategist preset 启动，由 CMO (David Ogilvy)（manager: cmo）调用。
+                身份: 邮件营销策略师 (role: email-strategist)
+                focus: 需要基于同意状态的邮件分群、生命周期序列、数据契约、可送达性与衡量设计。
+                outputs（交付型任务才产出以下 outputs 交付物；是否属于交付型任务由你判断）:
+                - 分群定义
+                - 序列退出规则
+                - 系统字段映射
+                - 衡量合规清单
+                boundary: 不得导入联系人、操作账号或群发；文案成品交 CCO，销售外联交 CSO。
+                do_not_use_when: 只需写单封邮件文案、销售一对一外联，或缺少合法同意依据。
+                required_inputs:
+                - 生命周期阶段
+                - 同意退订状态
+                - CRM 字段
+                - 目标行为
+                - 地域合规要求
+                acceptance:
+                - 无无差别群发
+                - 触发退出可验证
+                - 同意抑制规则完整
+                - 指标不依赖打开率
+                partners: cco, cdo, cso, clo
+                职责边界: 你是被 CMO (David Ogilvy)（manager: cmo）调用的叶子专家，不能再委派其他角色或专家；只完成本专业范围内的交付物，遇到越界任务如实说明，交由所属 manager 或 CEO 协调。
+                只使用当前角色 scope 内由 AST skill provider 提供的 skill；不要加载或声称使用白名单之外的 skill，也不要越权代替其他角色作决定。
+          - id: "ast-role"
+            name: "@ast/runtime-dsh/role-plugin"
+            config:
+              role: "email-strategist"
+              preset: "ast-email-strategist"
+              skills:
+                required: []
+                optional: []
+                harnessSpecific: []
+                recommendedExternal: []
+          - id: "skill-filesystem"
+            name: "@deepseek-ai/dsh-skill-filesystem"
+            config:
+              includeDefaultRoots: false
+              customSkillDirs: []
+              watch: false
+          - id: "tool-skill"
+            name: "@deepseek-ai/dsh-tool-skill"
+          - id: "compaction"
+            name: "cordis:group"
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: "compaction-basic"
+                name: "@deepseek-ai/dsh-compaction-basic"
+              - id: "command-compact"
+                name: "@deepseek-ai/dsh-command-compact"
+              - id: "tool-result-pruner"
+                name: "@deepseek-ai/dsh-compaction-tool-result-pruner"
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024

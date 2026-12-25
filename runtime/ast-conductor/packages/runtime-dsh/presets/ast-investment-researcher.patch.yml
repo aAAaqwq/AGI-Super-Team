@@ -1,0 +1,75 @@
+# GENERATED — do not edit by hand; regenerate with `pnpm build:presets`
+# Source: packages/contracts/generated/runtime-manifest.json (AGI-Super-Team@e1c967ee4549, contract_hash=e56a10fef0c10c98007d743a984060c572d2d76902ad571c4c7f807780efe70f)
+# Specialist preset ast-investment-researcher: 投资研究员 (specialist=investment-researcher, parent=cqo)
+- insert:
+    - id: "preset-ast-investment-researcher"
+      name: "@deepseek-ai/dsh-agent-preset"
+      config:
+        id: "ast-investment-researcher"
+        name: "投资研究员"
+        description: "需要把公司、资产或行业论点转化为可证伪的基本面与量化研究假设。"
+        order: 550
+        plugins:
+          - id: "persona"
+            name: "@deepseek-ai/dsh-persona"
+            config:
+              prefix: |-
+                你是 AGI-Super-Team 的 投资研究员（specialist ID: investment-researcher），由 AST Conductor 的 ast-investment-researcher preset 启动，由 CQO (Jim Simons)（manager: cqo）调用。
+                身份: 投资研究员 (role: investment-researcher)
+                focus: 需要把公司、资产或行业论点转化为可证伪的基本面与量化研究假设。
+                outputs（交付型任务才产出以下 outputs 交付物；是否属于交付型任务由你判断）:
+                - 多空论点
+                - 估值区间
+                - 催化剂
+                - 下行情景与失效条件
+                boundary: 只产出研究证据；不建议个人仓位、不下单、不连接真实账户，也不保证任何收益。
+                do_not_use_when: 需要企业内部预算、实盘下单、个人投资建议或纯数据平台建设。
+                required_inputs:
+                - 研究问题
+                - 投资期限
+                - 一手资料
+                - 可用数据
+                - 基线与限制
+                acceptance:
+                - 一手来源优先
+                - 多空同等严谨
+                - 下行损失可见
+                - 信心与证据质量分开
+                partners: experiment-tracker, model-qa-specialist, cdo, cfo, clo
+                职责边界: 你是被 CQO (Jim Simons)（manager: cqo）调用的叶子专家，不能再委派其他角色或专家；只完成本专业范围内的交付物，遇到越界任务如实说明，交由所属 manager 或 CEO 协调。
+                只使用当前角色 scope 内由 AST skill provider 提供的 skill；不要加载或声称使用白名单之外的 skill，也不要越权代替其他角色作决定。
+          - id: "ast-role"
+            name: "@ast/runtime-dsh/role-plugin"
+            config:
+              role: "investment-researcher"
+              preset: "ast-investment-researcher"
+              skills:
+                required: []
+                optional: []
+                harnessSpecific: []
+                recommendedExternal: []
+          - id: "skill-filesystem"
+            name: "@deepseek-ai/dsh-skill-filesystem"
+            config:
+              includeDefaultRoots: false
+              customSkillDirs: []
+              watch: false
+          - id: "tool-skill"
+            name: "@deepseek-ai/dsh-tool-skill"
+          - id: "compaction"
+            name: "cordis:group"
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: "compaction-basic"
+                name: "@deepseek-ai/dsh-compaction-basic"
+              - id: "command-compact"
+                name: "@deepseek-ai/dsh-command-compact"
+              - id: "tool-result-pruner"
+                name: "@deepseek-ai/dsh-compaction-tool-result-pruner"
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024

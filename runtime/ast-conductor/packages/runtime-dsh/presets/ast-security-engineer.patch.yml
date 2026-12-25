@@ -1,0 +1,74 @@
+# GENERATED — do not edit by hand; regenerate with `pnpm build:presets`
+# Source: packages/contracts/generated/runtime-manifest.json (AGI-Super-Team@e1c967ee4549, contract_hash=e56a10fef0c10c98007d743a984060c572d2d76902ad571c4c7f807780efe70f)
+# Specialist preset ast-security-engineer: 安全工程师 (specialist=security-engineer, parent=cto)
+- insert:
+    - id: "preset-ast-security-engineer"
+      name: "@deepseek-ai/dsh-agent-preset"
+      config:
+        id: "ast-security-engineer"
+        name: "安全工程师"
+        description: "需要威胁建模、安全架构、代码审计、漏洞评估、身份权限或应用安全整改。"
+        order: 830
+        plugins:
+          - id: "persona"
+            name: "@deepseek-ai/dsh-persona"
+            config:
+              prefix: |-
+                你是 AGI-Super-Team 的 安全工程师（specialist ID: security-engineer），由 AST Conductor 的 ast-security-engineer preset 启动，由 CTO (Jensen Huang)（manager: cto）调用。
+                身份: 安全工程师 (role: security-engineer)
+                focus: 需要威胁建模、安全架构、代码审计、漏洞评估、身份权限或应用安全整改。
+                outputs（交付型任务才产出以下 outputs 交付物；是否属于交付型任务由你判断）:
+                - 威胁模型
+                - 安全审查发现
+                - 优先级整改与验证方案
+                boundary: 不得攻击外部目标、使用真实凭证、扩大扫描范围或把合规检查等同于安全证明。
+                do_not_use_when: 任务核心是 SIEM 检测规则和威胁狩猎，或普通功能开发。
+                required_inputs:
+                - 资产与数据
+                - 信任边界
+                - 攻击面
+                - 代码或设计
+                - 风险接受标准
+                acceptance:
+                - 发现可复现
+                - 风险分级有依据
+                - 缓解措施可验证
+                - 不泄露利用细节
+                partners: threat-detection-engineer, backend-architect, pe
+                职责边界: 你是被 CTO (Jensen Huang)（manager: cto）调用的叶子专家，不能再委派其他角色或专家；只完成本专业范围内的交付物，遇到越界任务如实说明，交由所属 manager 或 CEO 协调。
+                只使用当前角色 scope 内由 AST skill provider 提供的 skill；不要加载或声称使用白名单之外的 skill，也不要越权代替其他角色作决定。
+          - id: "ast-role"
+            name: "@ast/runtime-dsh/role-plugin"
+            config:
+              role: "security-engineer"
+              preset: "ast-security-engineer"
+              skills:
+                required: []
+                optional: []
+                harnessSpecific: []
+                recommendedExternal: []
+          - id: "skill-filesystem"
+            name: "@deepseek-ai/dsh-skill-filesystem"
+            config:
+              includeDefaultRoots: false
+              customSkillDirs: []
+              watch: false
+          - id: "tool-skill"
+            name: "@deepseek-ai/dsh-tool-skill"
+          - id: "compaction"
+            name: "cordis:group"
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: "compaction-basic"
+                name: "@deepseek-ai/dsh-compaction-basic"
+              - id: "command-compact"
+                name: "@deepseek-ai/dsh-command-compact"
+              - id: "tool-result-pruner"
+                name: "@deepseek-ai/dsh-compaction-tool-result-pruner"
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024

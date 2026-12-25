@@ -330,6 +330,14 @@ snapshot sha256: plugin.mjs=94640a67f116 presets.ts=5f72ff7978dc subagent-bridge
    - `DshSessionOptions` / `ExecutorSessionInput` 新增：`dshHome`、`sessionId`、`resume`、`extraPatches`、`extraPatchFiles`、`agentsHome`、`delegateMcp`。显式 `dshHome` 时 `DSH_AGENTS_HOME` 默认落在 `<dshHome>/agents-home`，`cleanup()` 只删临时 patch 目录、保留持久目录。`resume=true` 强制要求显式 `sessionId` 与 `dshHome`，否则 `AST_DSH_CONFIG_INVALID`。
    - 协议顺序：`initialize` → `session/resume { sessionId }` →（首个）`session/prompt`。resume 任一失败（`not found` / `already exists` / `already open` / RPC 超时 / 进程退出）统一包装为 `AST_DSH_RESUME_FAILED`（details 带 `sessionId`、`causeCode`、`rpcCode`，message 含人话与 `/new`），不发送 `session/prompt`、不生成新 id。`DshExecutor` 将其映射为 `AST_EXECUTOR_RESUME_FAILED`（`details.dshCode=AST_DSH_RESUME_FAILED`），`capabilities.resume=true`。
 
+6. **specialist 叶子专家（未决问题 3 定案，2026-12-24）**
+   - **不**把 92 个 specialist 加进 `manifest.roles` / `manifest.roster`（团队段 A 段仍 14 个 canonical 角色，roster 语义不变，manifest 生成物不手改）。改为在运行层把 specialist 做成“可解析的叶子角色”。
+   - `presets.ts` / `build:presets`：在 14 个 canonical preset 之后，为每个 specialist 生成 `ast-<id>.patch.yml`（共 106 个，order 接在 canonical 之后）。specialist preset 形态同 leaf：persona 由 manifest 字段（身份/名称、trigger 作为 focus、boundary、do_not_use_when、outputs、required_inputs、acceptance、partners、叶子声明）生成，`ast-role` 的四个 skill 列表为空，含 `skill-filesystem` / `tool-skill` / compaction，不生成 `tool-subagent`。
+   - `delegation-policy.mjs`：新增 `isSpecialist(manifest, id)` 与 `kind='specialist'`；`buildRoleDelegationPolicy` 接受 specialist（`allowedTargets=[]`, `maxDepth=0`, `canDelegate=false`, `mountsSubagentTool=false`）；`availablePresetSet` 纳入 `ast-<specialist>`，manager 的 `allowedAgentPresets` 自动包含其直属 specialist；coordinator 的 targets 仍只到 roster（CEO→C-suite 走 `ast_delegate`）。`subagent-bridge.ts` 的 `RoleDelegationKind` 同步加 `'specialist'`。
+   - `plugin.mjs`：`manifestRolesById` / `roleIdFromPreset` / `resolveRole` 认识 specialist；`buildRolePrompt` 为 specialist 构造 role-like 对象（focus=trigger、空 skills、无 MEMORY.md 时回退）；团队段照常生成（A 14、C 其他专家分组、D 无委派权）；manager 的 B 段与 D 段通过共享策略把 specialist 标 `[可调用]`，之前无 canonical leaf 的 manager（如 CCO）也生成 `tool-subagent` 行。
+   - `hooks/guard.mjs`：已知角色集合扩展为 roster + specialists；specialist 的 `roleSkills` 视为空集合（skill 调用返回 `AST_SKILL_NOT_ALLOWED` 而非 `AST_UNKNOWN_ROLE`）；manager→specialist 放行，leaf/specialist/coordinator→specialist 拒绝；declaredTools/approval 走通用路径。
+   - 仍未决：specialist skill 白名单为空；persona 只有 manifest 字段，没有 AGI 源文件全文；specialist 未做真实模型 live 冒烟。
+
 ## 附：探针文件说明
 
 | 文件 | 职责 |

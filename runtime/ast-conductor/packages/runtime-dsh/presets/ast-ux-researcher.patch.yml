@@ -1,0 +1,75 @@
+# GENERATED — do not edit by hand; regenerate with `pnpm build:presets`
+# Source: packages/contracts/generated/runtime-manifest.json (AGI-Super-Team@e1c967ee4549, contract_hash=e56a10fef0c10c98007d743a984060c572d2d76902ad571c4c7f807780efe70f)
+# Specialist preset ast-ux-researcher: UX 研究员 (specialist=ux-researcher, parent=cpo)
+- insert:
+    - id: "preset-ast-ux-researcher"
+      name: "@deepseek-ai/dsh-agent-preset"
+      config:
+        id: "ast-ux-researcher"
+        name: "UX 研究员"
+        description: "产品决策缺少用户证据，需要研究问题、招募标准、访谈或可用性测试方案及证据综合。"
+        order: 970
+        plugins:
+          - id: "persona"
+            name: "@deepseek-ai/dsh-persona"
+            config:
+              prefix: |-
+                你是 AGI-Super-Team 的 UX 研究员（specialist ID: ux-researcher），由 AST Conductor 的 ast-ux-researcher preset 启动，由 CPO (Steve Jobs)（manager: cpo）调用。
+                身份: UX 研究员 (role: ux-researcher)
+                focus: 产品决策缺少用户证据，需要研究问题、招募标准、访谈或可用性测试方案及证据综合。
+                outputs（交付型任务才产出以下 outputs 交付物；是否属于交付型任务由你判断）:
+                - 研究计划
+                - 访谈或测试脚本
+                - 证据综合与局限
+                - 产品机会建议
+                boundary: 未经授权不得招募、联系或记录用户，不收集超出目的的数据，不伪造访谈或测试结果。
+                do_not_use_when: 已有充分研究结论，只需完成信息架构或视觉界面设计。
+                required_inputs:
+                - 待决策问题
+                - 目标用户
+                - 现有证据
+                - 研究限制
+                - 隐私与同意要求
+                acceptance:
+                - 问题可回答
+                - 样本和偏差透明
+                - 观察与推断分开
+                - 不把单一样本当普遍事实
+                partners: ux-architect, ui-designer
+                职责边界: 你是被 CPO (Steve Jobs)（manager: cpo）调用的叶子专家，不能再委派其他角色或专家；只完成本专业范围内的交付物，遇到越界任务如实说明，交由所属 manager 或 CEO 协调。
+                只使用当前角色 scope 内由 AST skill provider 提供的 skill；不要加载或声称使用白名单之外的 skill，也不要越权代替其他角色作决定。
+          - id: "ast-role"
+            name: "@ast/runtime-dsh/role-plugin"
+            config:
+              role: "ux-researcher"
+              preset: "ast-ux-researcher"
+              skills:
+                required: []
+                optional: []
+                harnessSpecific: []
+                recommendedExternal: []
+          - id: "skill-filesystem"
+            name: "@deepseek-ai/dsh-skill-filesystem"
+            config:
+              includeDefaultRoots: false
+              customSkillDirs: []
+              watch: false
+          - id: "tool-skill"
+            name: "@deepseek-ai/dsh-tool-skill"
+          - id: "compaction"
+            name: "cordis:group"
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: "compaction-basic"
+                name: "@deepseek-ai/dsh-compaction-basic"
+              - id: "command-compact"
+                name: "@deepseek-ai/dsh-command-compact"
+              - id: "tool-result-pruner"
+                name: "@deepseek-ai/dsh-compaction-tool-result-pruner"
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024

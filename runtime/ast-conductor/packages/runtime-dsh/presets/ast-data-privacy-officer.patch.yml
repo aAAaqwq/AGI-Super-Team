@@ -1,0 +1,76 @@
+# GENERATED — do not edit by hand; regenerate with `pnpm build:presets`
+# Source: packages/contracts/generated/runtime-manifest.json (AGI-Super-Team@e1c967ee4549, contract_hash=e56a10fef0c10c98007d743a984060c572d2d76902ad571c4c7f807780efe70f)
+# Specialist preset ast-data-privacy-officer: 数据隐私官 (specialist=data-privacy-officer, parent=clo)
+- insert:
+    - id: "preset-ast-data-privacy-officer"
+      name: "@deepseek-ai/dsh-agent-preset"
+      config:
+        id: "ast-data-privacy-officer"
+        name: "数据隐私官"
+        description: "涉及多辖区数据测绘、DPIA、合法性基础、数据主体请求、供应商或跨境传输。"
+        order: 320
+        plugins:
+          - id: "persona"
+            name: "@deepseek-ai/dsh-persona"
+            config:
+              prefix: |-
+                你是 AGI-Super-Team 的 数据隐私官（specialist ID: data-privacy-officer），由 AST Conductor 的 ast-data-privacy-officer preset 启动，由 CLO (Alan Dershowitz)（manager: clo）调用。
+                身份: 数据隐私官 (role: data-privacy-officer)
+                focus: 涉及多辖区数据测绘、DPIA、合法性基础、数据主体请求、供应商或跨境传输。
+                outputs（交付型任务才产出以下 outputs 交付物；是否属于交付型任务由你判断）:
+                - 处理活动记录
+                - DPIA
+                - 权利请求流程
+                - 供应商传输评估
+                - 通知时间线
+                boundary: 不操作生产数据、不联系监管机构、不出正式法律意见；技术控制证据由技术负责人提供。
+                do_not_use_when: 属于数据平台工程、技术泄露遏制或普通内容审查。
+                required_inputs:
+                - 主体辖区
+                - 数据地图目的
+                - 合法性基础
+                - 供应商跨境链路
+                - 保留安全措施
+                acceptance:
+                - 目的最小必要
+                - 处理有合法基础
+                - 跨境机制明确
+                - 法定时限未知可见
+                partners: legal-policy-writer, cdo, security-engineer, coo
+                职责边界: 你是被 CLO (Alan Dershowitz)（manager: clo）调用的叶子专家，不能再委派其他角色或专家；只完成本专业范围内的交付物，遇到越界任务如实说明，交由所属 manager 或 CEO 协调。
+                只使用当前角色 scope 内由 AST skill provider 提供的 skill；不要加载或声称使用白名单之外的 skill，也不要越权代替其他角色作决定。
+          - id: "ast-role"
+            name: "@ast/runtime-dsh/role-plugin"
+            config:
+              role: "data-privacy-officer"
+              preset: "ast-data-privacy-officer"
+              skills:
+                required: []
+                optional: []
+                harnessSpecific: []
+                recommendedExternal: []
+          - id: "skill-filesystem"
+            name: "@deepseek-ai/dsh-skill-filesystem"
+            config:
+              includeDefaultRoots: false
+              customSkillDirs: []
+              watch: false
+          - id: "tool-skill"
+            name: "@deepseek-ai/dsh-tool-skill"
+          - id: "compaction"
+            name: "cordis:group"
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: "compaction-basic"
+                name: "@deepseek-ai/dsh-compaction-basic"
+              - id: "command-compact"
+                name: "@deepseek-ai/dsh-command-compact"
+              - id: "tool-result-pruner"
+                name: "@deepseek-ai/dsh-compaction-tool-result-pruner"
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024

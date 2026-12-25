@@ -13,7 +13,7 @@ AGI-Super-Team 的 Agent-Team 编排运行时：**AST 主导控制面，dsh 作�
 |---|---|
 | `@ast/contracts`：Zod schemas、runtime-manifest 编译、sha256 哈希、`.ast/` overlay（命名空间、策略只收紧） | 已落地 |
 | `@ast/conductor`：模型路由 + 保守回退、团队/ wave 组装、SkillBinder、PolicyGuard、ApprovalGate、调度器、RunStore/回执、OpenAI 兼容 ChatClient、记忆复核 API | 已落地 |
-| `@ast/runtime-dsh`：`ast-conductor` profile、14 个生成式角色 preset、Cordis host plugin（5 个 hooks）、角色作用域 skill provider、subagent bridge、DshSession JSON-RPC 客户端 | 已落地 |
+| `@ast/runtime-dsh`：`ast-conductor` profile、14 个 canonical 角色 + 92 个 specialist 叶子 preset（共 106 个）、Cordis host plugin（5 个 hooks）、角色作用域 skill provider、subagent bridge、DshSession JSON-RPC 客户端 | 已落地 |
 | `@ast/executors`：`ExecutorAdapter` 接口、MockExecutor、DshExecutor（每角色独立进程、隔离 DSH_HOME） | 已落地 |
 | `@ast/memory`：SQLite WAL+FTS5 存储、迁移、候选抽取、脱敏/风险分类、低风险自动晋升、canonical/vault 待审 diff | 已落地 |
 | `@ast/cli`：`ast chat`（Ink 8 + React 19）、`ast run`、`config`/`configure`（模型配置向导与子命令）、`doctor`、`sessions`、`receipts`、`memory review`、`skills list`、`version` | 已落地 |
@@ -74,7 +74,7 @@ export PATH="$HOME/.nvm/versions/node/v26.15.1/bin:$PATH"
 pnpm install --frozen-lockfile
 pnpm typecheck                    # tsc --noEmit
 pnpm validate:contracts           # manifest schema/hash/freshness + schema 漂移 + 默认策略
-pnpm build:presets --check        # 14 个生成式 preset 是否最新
+pnpm build:presets --check        # 106 个生成式 preset（14 canonical + 92 specialist）是否最新
 pnpm test                         # Vitest 全部（当前 36 files / 428 tests，含 canary e2e 与 config CLI）
 ```
 
@@ -168,7 +168,7 @@ ast skills list --json
 
 - `dist/ast.mjs`：单文件 CLI（第三方 `ink@8.0.0` / `react@19.3.1` / `zod@4.6.7` external 安装；`@ast/*` 全部 bundle）。
 - `packages/contracts/generated/runtime-manifest.json`、`config/policy/default-policy.json`、`config/schemas/*.schema.json`。
-- `packages/runtime-dsh/`：`package.json`（`./plugin`、`./role-plugin`、`./skill-provider` 指向 `.mjs`）、`src/*.mjs`、`src/hooks/*.mjs`、14 个 `presets/*.patch.yml`、`profiles/`。
+- `packages/runtime-dsh/`：`package.json`（`./plugin`、`./role-plugin`、`./skill-provider` 指向 `.mjs`）、`src/*.mjs`、`src/hooks/*.mjs`、106 个 `presets/*.patch.yml`、`profiles/`。
 - `skills/` 与 `agents/`：由 `git archive HEAD skills agents` 提取的干净快照（不含工作区未跟踪/脏文件；880 个 skill 与 manifest sha256 一致）。
 - `README.md`、`LICENSE`（MIT）。
 
@@ -286,7 +286,7 @@ CI：仓库根 `.github/workflows/runtime-ci.yml` 提供独立 `runtime` job（N
 - **`ast run` live 未接审批桥与 PolicyGuard**：live `ast run` 直接构造 `DshExecutor`（无 `approvalHandler`，`ask` 会 fail-closed），也未向 conductor 注入 `PolicyGuard`；策略下限仍由 manifest、SkillBinder、TaskPacket 校验与 dsh hooks 执行。`ast chat` live 已通过 `ApprovalBroker` 接审批桥；`--mock --mock-approval` 可离线演练审批门。
 - **回执状态**：成功路径默认 `pending`；仅当 plan 含可调度 Governor 复核任务且满足结构化 approve 裁决、产物、全部 verification checks（task 成功、skill 白名单、审批下限、契约绑定）时才为 `verified`。演示 `ast run --mock`（ceo+cto，无 Governor 任务）仍为 `pending`；`pnpm canary --mock` 走四阶段流程产出 `verified`。`validateReceipt` 会拒绝不完整的 `verified`。
 - **dsh 版本**：当前锁定 `0.3.0-rc.4`；本机若只有其他版本，`ast doctor` / `ast config validate` 报 `AST_DSH_VERSION_MISMATCH`（config validate 记为 warn，不阻止配置本身成功），真实执行会被拒绝（不会自动安装或修改 dsh）。`ast doctor --init-profile` 参数保留但未实现（不写文件）；真实 dsh session 会在临时隔离 `DSH_HOME` 内自动 `initProfile`。
-- **specialist 无 preset**：当前只为 14 个 canonical 角色生成 `ast-<role>` preset；`tool-subagent` 仅挂在 `ast-ceo`（可达其余 canonical 角色）与 `ast-cto`（可达 `pe`），其余 manager 的目标为 specialist id（无 preset），暂不挂载。
+- **specialist preset 边界**：92 个 specialist 现有 `ast-<id>` 叶子 preset，manager 可通过 `tool-subagent` 拉起直属 specialist；但 specialist 的 skill 白名单为空（`ast-role` 四列表均为空，skill 调用按 `AST_SKILL_NOT_ALLOWED` 拒绝），persona 仅来自 manifest 字段（不含 AGI 源文件全文），且不能继续委派。specialist 仍不进入 `manifest.roles` / `roster`（团队段 A 段保持 14 个 canonical 角色）。
 - **`.ast/` 部分字段未消费**：`.ast/overrides/cordis.patch.yml` 不被读取；`skills.extraRoots` 仅声明（实际扫描 `.ast/skills/<id>/SKILL.md`）；`memory.knowledgeRoots` / L4 检索器未实现；`ui.panels` 仅占位。
 - **本地角色无 dsh preset**：`.ast/roles` 角色可进入 manifest/计划/白名单与 mock 链路，但不能作为独立 `ast-<role>` dsh preset 进程执行。
 - **`ast run`/`ast chat` 不会自动抽取记忆**：候选抽取与晋升需通过 `@ast/memory` API / `promoteLowRisk` 显式调用；`ast memory review` 负责审阅与审计。

@@ -45,7 +45,11 @@ const canonicalRoles = manifest.roles
   .slice()
   .sort((left, right) => left.id.localeCompare(right.id))
 const canonicalRoleIds = canonicalRoles.map((role) => role.id)
-const presetIds = canonicalRoles.map((role) => presetIdForRole(role.id))
+const allPresets = buildRolePresets(manifest)
+const presetIds = allPresets.map((preset) => preset.presetId)
+const specialistEntries = Object.entries(manifest.specialists)
+  .flatMap(([parentId, group]) => group.specialists.map((specialist) => ({ parentId, specialist })))
+  .sort((left, right) => left.specialist.id.localeCompare(right.specialist.id))
 const policies = buildRoleDelegationPolicies(manifest)
 
 const tempDirs: string[] = []
@@ -136,6 +140,59 @@ describe('subagent delegation policy derivation (T3.5)', () => {
     }
   })
 
+  it('gives specialists leaf policies and accepts them as manager targets but not coordinator targets', () => {
+    expect(specialistEntries).toHaveLength(92)
+    for (const { specialist } of specialistEntries) {
+      const policy = buildRoleDelegationPolicy(manifest, specialist.id)
+      expect(policy.kind).toBe('specialist')
+      expect(policy.presetId).toBe(presetIdForRole(specialist.id))
+      expect(policy.canDelegate).toBe(false)
+      expect(policy.maxDepth).toBe(0)
+      expect(policy.maxConcurrentChildren).toBe(0)
+      expect(policy.allowedTargets).toEqual([])
+      expect(policy.allowedAgentPresets).toEqual([])
+      expect(policy.defaultAgentPreset).toBeNull()
+      expect(policy.mountsSubagentTool).toBe(false)
+    }
+    expectAstErrorCode(
+      () => buildRoleDelegationPolicy(manifest, 'not-a-specialist'),
+      AST_ERROR_CODES.AST_UNKNOWN_ROLE,
+    )
+
+    expect(
+      evaluateDelegationAllowed(
+        manifest,
+        validDelegation({ callerRole: 'cto', targetRole: 'frontend-developer', currentDepth: 1 }),
+      ),
+    ).toMatchObject({ allowed: true })
+    expect(
+      evaluateDelegationAllowed(
+        manifest,
+        validDelegation({ callerRole: 'cto', targetRole: 'ast-frontend-developer', currentDepth: 1 }),
+      ),
+    ).toMatchObject({ allowed: true })
+    expect(
+      evaluateDelegationAllowed(
+        manifest,
+        validDelegation({ callerRole: 'cco', targetRole: 'xiaohongshu-operator', currentDepth: 1 }),
+      ),
+    ).toMatchObject({ allowed: true })
+
+    // Leaf callers and specialists cannot delegate; the coordinator only reaches roster roles.
+    for (const request of [
+      { callerRole: 'pe', targetRole: 'frontend-developer' },
+      { callerRole: 'governor', targetRole: 'frontend-developer' },
+      { callerRole: 'frontend-developer', targetRole: 'pe' },
+      { callerRole: 'frontend-developer', targetRole: 'frontend-developer' },
+      { callerRole: 'ceo', targetRole: 'frontend-developer' },
+    ]) {
+      expect(
+        evaluateDelegationAllowed(manifest, validDelegation({ ...request, currentDepth: 0 })),
+        `${request.callerRole} -> ${request.targetRole}`,
+      ).toMatchObject({ allowed: false, code: AST_ERROR_CODES.AST_DELEGATION_FORBIDDEN })
+    }
+  })
+
   it('derives coordinator targets from the roster and manager targets from role_refs + subagents', () => {
     const coordinator = manifest.hierarchy.coordinator
     const ceo = policies[coordinator]
@@ -159,27 +216,34 @@ describe('subagent delegation policy derivation (T3.5)', () => {
       const policy = policies[managerId]
       expect(policy).toBeDefined()
       if (policy === undefined) continue
-      expect(policy.allowedTargets).toEqual([...new Set([...manager.role_refs, ...manager.subagents])].sort())
-      const manifestAllowedPresets = [...new Set(
-        manager.role_refs
-          .filter((roleRef) => canonicalRoleIds.includes(roleRef))
-          .map((roleRef) => presetIdForRole(roleRef)),
-      )].sort()
-      expect(policy.allowedAgentPresets).toEqual(manifestAllowedPresets)
+      const targets = [...new Set([...manager.role_refs, ...manager.subagents])].sort()
+      expect(policy.allowedTargets).toEqual(targets)
+      // Specialists now have generated ast-* presets, so every legal target is callable.
+      const expectedAllowedPresets = targets
+        .map((target) => presetIdForRole(target))
+        .filter((presetId) => presetIds.includes(presetId))
+        .sort()
+      expect(policy.allowedAgentPresets).toEqual(expectedAllowedPresets)
       expect(policy.maxDepth).toBe(2)
       expect(policy.maxConcurrentChildren).toBe(
         Math.min(manager.max_concurrent_children, manifest.hierarchy.recommended_max_threads),
       )
-      expect(policy.mountsSubagentTool).toBe(manifestAllowedPresets.length > 0)
+      expect(policy.mountsSubagentTool).toBe(true)
+      expect(policy.defaultAgentPreset).toBe(expectedAllowedPresets[0])
       for (const presetId of policy.allowedAgentPresets) expect(presetIds).toContain(presetId)
     }
 
-    // CTO owns the only canonical role_ref today (PE), so it is the manager with a
-    // legal ast-* child preset; specialists are not presetMap entries yet.
+    // All managers are now mounted; CTO reaches PE plus every direct specialist.
     const cto = policies.cto
-    expect(cto?.allowedAgentPresets).toEqual(['ast-pe'])
+    expect(cto?.allowedAgentPresets).toHaveLength(23)
+    expect(cto?.allowedAgentPresets).toContain('ast-pe')
+    expect(cto?.allowedAgentPresets).toContain('ast-frontend-developer')
     expect(cto?.mountsSubagentTool).toBe(true)
-    expect(cto?.defaultAgentPreset).toBe('ast-pe')
+    expect(cto?.defaultAgentPreset).toBe(cto?.allowedAgentPresets[0])
+    const cco = policies.cco
+    expect(cco?.allowedAgentPresets).toHaveLength(19)
+    expect(cco?.mountsSubagentTool).toBe(true)
+    expect(cco?.defaultAgentPreset).toBe(cco?.allowedAgentPresets[0])
   })
 
   it('filters allowedAgentPresets to the presets that actually exist', () => {
@@ -219,7 +283,7 @@ describe('subagent delegation policy derivation (T3.5)', () => {
 describe('generated role presets carry delegation config', () => {
   it('emits tool-subagent for managers with legal ast-* targets only; the coordinator uses ast_delegate', () => {
     const presets = buildRolePresets(manifest)
-    expect(presets).toHaveLength(14)
+    expect(presets).toHaveLength(106)
 
     for (const preset of presets) {
       expect(preset.delegation).toEqual(policies[preset.roleId])
@@ -262,23 +326,29 @@ describe('generated role presets carry delegation config', () => {
     // generated preset where a dead URL would fail CEO startup.
     expect(ceoContent).not.toContain('@deepseek-ai/dsh-mcp-client')
     const ctoContent = readFileSync(join(presetsDir, presetFilenameForRole('cto')), 'utf8')
-    expect(parseAllowedPresets(ctoContent)).toEqual(['ast-pe'])
+    const ctoAllowed = parseAllowedPresets(ctoContent)
+    const ctoPolicy = policies.cto
+    expect(ctoAllowed).toEqual(ctoPolicy?.allowedAgentPresets)
+    expect(ctoAllowed).toHaveLength(23)
+    expect(ctoAllowed).toContain('ast-pe')
+    expect(ctoAllowed).toContain('ast-frontend-developer')
     expect(parseMaxDepth(ctoContent)).toBe(2)
 
-    // Leaves and the independent Governor must not mount the delegation tool.
-    for (const roleId of ['pe', 'governor']) {
+    // Leaves, specialists and the independent Governor must not mount the delegation tool.
+    for (const roleId of ['pe', 'governor', 'frontend-developer']) {
       const content = readFileSync(join(presetsDir, presetFilenameForRole(roleId)), 'utf8')
       expect(content).not.toContain(SUBAGENT_TOOL_PACKAGE)
-      expect(policies[roleId]?.maxDepth).toBe(0)
-      expect(policies[roleId]?.canDelegate).toBe(false)
+      expect(buildRoleDelegationPolicy(manifest, roleId).maxDepth).toBe(0)
+      expect(buildRoleDelegationPolicy(manifest, roleId).canDelegate).toBe(false)
+      expect(buildRoleDelegationPolicy(manifest, roleId).mountsSubagentTool).toBe(false)
     }
   })
 
   it('regenerates idempotently with the same delegation rows', () => {
     const outDir = tempRoot('ast-subagent-presets-')
     const first = writePresets({ manifestPath, outDir })
-    expect(first.presets).toHaveLength(14)
-    expect(first.written).toHaveLength(14)
+    expect(first.presets).toHaveLength(106)
+    expect(first.written).toHaveLength(106)
     expect(first.unchanged).toEqual([])
     const snapshot = new Map(
       readdirSync(outDir)
@@ -288,7 +358,7 @@ describe('generated role presets carry delegation config', () => {
 
     const second = writePresets({ manifestPath, outDir })
     expect(second.written).toEqual([])
-    expect(second.unchanged).toHaveLength(14)
+    expect(second.unchanged).toHaveLength(106)
     for (const [filename, content] of snapshot) {
       expect(readFileSync(join(outDir, filename), 'utf8')).toBe(content)
     }
@@ -571,9 +641,12 @@ describe('real dsh dump-config validation', () => {
       for (const roleId of canonicalRoleIds) {
         expect(config).toContain(`preset-${presetIdForRole(roleId)}`)
       }
+      for (const { specialist } of specialistEntries) {
+        expect(config).toContain(`preset-${presetIdForRole(specialist.id)}`)
+      }
 
       const sections = presetSections(config)
-      expect(sections.size).toBe(14)
+      expect(sections.size).toBe(106)
       const ceo = sections.get('ceo') ?? ''
       // The coordinator delegates through ast_delegate, not native tool-subagent.
       expect(ceo).not.toContain(SUBAGENT_TOOL_PACKAGE)
@@ -587,21 +660,29 @@ describe('real dsh dump-config validation', () => {
 
       const cto = sections.get('cto') ?? ''
       expect(cto).toContain(SUBAGENT_TOOL_PACKAGE)
-      expect(cto).toContain('agentPreset: ast-pe')
+      expect(cto).toContain('agentPreset: ast-ai-engineer')
       expect(cto).toContain('- ast-pe')
+      expect(cto).toContain('- ast-frontend-developer')
       expect(cto).toContain('maxDepth: 2')
       expect(cto).not.toContain('ast-cfo')
       expect(cto).toContain('compaction-basic')
 
-      for (const roleId of ['pe', 'governor']) {
+      // Every manager now has callable specialist presets; CCO had none before.
+      const cco = sections.get('cco') ?? ''
+      expect(cco).toContain(SUBAGENT_TOOL_PACKAGE)
+      expect(cco).toContain('agentPreset: ast-ai-citation-strategist')
+      expect(cco).toContain('- ast-xiaohongshu-operator')
+      expect(cco).toContain('maxDepth: 2')
+
+      for (const roleId of ['pe', 'governor', 'frontend-developer']) {
         const section = sections.get(roleId) ?? ''
         expect(section).not.toContain(SUBAGENT_TOOL_PACKAGE)
         expect(section).not.toContain('maxDepth:')
       }
       for (const managerId of Object.keys(manifest.hierarchy.managers)) {
-        if (managerId === 'cto') continue
         const section = sections.get(managerId) ?? ''
-        expect(section).not.toContain(SUBAGENT_TOOL_PACKAGE)
+        expect(section).toContain(SUBAGENT_TOOL_PACKAGE)
+        expect(section).toContain('compaction-basic')
       }
 
       // Per-role launch patch selects the role default without losing delegation config.
@@ -909,7 +990,11 @@ describe('real dsh subagent runtime with mock LLM (no real model calls)', () => 
       const badWhitelist = await runMockDelegationScenario({ defaultPreset: 'ast-cto', script: 'bad' }, 'root-bad')
       expect(badWhitelist.error).toBeNull()
       const ctoAfter = badWhitelist.events.find((entry) => entry.isCto && entry.hasTool)
-      expect(ctoAfter?.toolMessages.join('\n')).toContain('"agent_preset" must be one of ["ast-pe"]')
+      const ctoToolText = ctoAfter?.toolMessages.join('\n') ?? ''
+      expect(ctoToolText).toContain('"agent_preset" must be one of')
+      expect(ctoToolText).toContain('ast-ai-engineer')
+      expect(ctoToolText).toContain('ast-frontend-developer')
+      expect(ctoToolText).not.toContain('"standard"')
 
       const depthCapPatch = [
         '- id: preset-ast-cto',

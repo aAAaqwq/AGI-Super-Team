@@ -167,7 +167,7 @@ describe('dsh profile bootstrap (T3.1)', () => {
     expect(check.ok).toBe(true)
     expect(check.readOnly).toBe(true)
     expect(check.issues).toEqual([])
-    expect(check.presetFiles).toHaveLength(14)
+    expect(check.presetFiles).toHaveLength(106)
     expect(check.bundleLinkExists).toBe(true)
     expect(check.patchTopLevelArray).toBe(true)
   })

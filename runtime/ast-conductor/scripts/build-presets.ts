@@ -1,6 +1,7 @@
 #!/usr/bin/env tsx
 /**
- * Build generated dsh role presets from the committed runtime manifest.
+ * Build generated dsh role presets (canonical roles + leaf specialists) from the
+ * committed runtime manifest.
  *
  * Usage:
  *   pnpm build:presets                 # regenerate packages/runtime-dsh/presets/ast-*.patch.yml
@@ -32,9 +33,10 @@ const runtimeRoot = resolve(scriptDir, '..')
 function printHelp(): void {
   console.log(`Usage: pnpm build:presets [--check] [--manifest <file>] [--out <dir>]
 
-Generates one dsh agent preset (ast-<role>.patch.yml) per canonical AGI role from
-packages/contracts/generated/runtime-manifest.json. Idempotent; never writes AGI
-sources or SKILL.md.
+Generates dsh agent presets (ast-<id>.patch.yml) from
+packages/contracts/generated/runtime-manifest.json: one canonical preset per
+AGI role plus one leaf preset per manifest specialist. Idempotent; never writes
+AGI sources or SKILL.md.
 
 Options:
   --check             Verify generated presets are current; exit 1 when missing/stale

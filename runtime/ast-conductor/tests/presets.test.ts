@@ -15,6 +15,7 @@ import {
   TOOL_RESULT_PRUNER_PACKAGE,
   buildRolePresets,
   buildRolePersona,
+  buildSpecialistPersona,
   loadRuntimeManifestFile,
   presetFilenameForRole,
   presetIdForRole,
@@ -31,6 +32,11 @@ const canonicalRoles = manifest.roles
   .filter((role) => role.origin === 'canonical')
   .slice()
   .sort((left, right) => left.id.localeCompare(right.id))
+const canonicalRoleIds = new Set(canonicalRoles.map((role) => role.id))
+const specialistEntries = Object.entries(manifest.specialists)
+  .flatMap(([parentId, group]) => group.specialists.map((specialist) => ({ parentId, specialist })))
+  .sort((left, right) => left.specialist.id.localeCompare(right.specialist.id))
+const totalPresets = canonicalRoles.length + specialistEntries.length
 
 const tempDirs: string[] = []
 
@@ -53,15 +59,21 @@ function walkFiles(root: string): string[] {
 }
 
 describe('role presets generation (T3.2)', () => {
-  it('generates exactly one generated preset per canonical role (14)', () => {
+  it('generates one canonical preset per role (14) plus one leaf preset per specialist (92)', () => {
     expect(canonicalRoles).toHaveLength(14)
     expect(canonicalRoles.map((role) => role.id)).toEqual([...manifest.roster.ids].sort())
+    expect(specialistEntries).toHaveLength(92)
+    expect(totalPresets).toBe(106)
 
     const files = readdirSync(presetsDir)
       .filter((filename) => filename.endsWith('.patch.yml'))
       .sort()
-    expect(files).toEqual(canonicalRoles.map((role) => presetFilenameForRole(role.id)).sort())
-    expect(files).toHaveLength(14)
+    const expectedFiles = [
+      ...canonicalRoles.map((role) => presetFilenameForRole(role.id)),
+      ...specialistEntries.map(({ specialist }) => presetFilenameForRole(specialist.id)),
+    ].sort()
+    expect(files).toEqual(expectedFiles)
+    expect(files).toHaveLength(totalPresets)
 
     for (const role of canonicalRoles) {
       const path = join(presetsDir, presetFilenameForRole(role.id))
@@ -80,6 +92,41 @@ describe('role presets generation (T3.2)', () => {
       for (const output of role.outputs) expect(content).toContain(`- ${output}`)
       expect(content).toContain(`role: ${JSON.stringify(role.id)}`)
       expect(content).toContain(`preset: ${JSON.stringify(presetIdForRole(role.id))}`)
+    }
+
+    for (const { parentId, specialist } of specialistEntries) {
+      const content = readFileSync(join(presetsDir, presetFilenameForRole(specialist.id)), 'utf8')
+      const firstLine = content.split('\n', 1)[0] ?? ''
+      expect(firstLine).toBe(`# ${PRESET_GENERATED_HEADER}`)
+      expect(content).toContain('name: "@deepseek-ai/dsh-agent-preset"')
+      expect(content).toContain(`id: "preset-${presetIdForRole(specialist.id)}"`)
+      expect(content).toContain(`id: "${presetIdForRole(specialist.id)}"`)
+      expect(content).toContain(`name: ${JSON.stringify(ROLE_PLUGIN_PACKAGE)}`)
+      expect(content).toContain('includeDefaultRoots: false')
+      expect(content).toContain('name: "@deepseek-ai/dsh-tool-skill"')
+      expect(content).toContain(`role: ${JSON.stringify(specialist.id)}`)
+      expect(content).toContain(`preset: ${JSON.stringify(presetIdForRole(specialist.id))}`)
+      // Specialist presets are leaf-shaped: all four skill lists are empty and
+      // there is no tool-subagent row (they may not delegate).
+      expect(content).toContain('required: []')
+      expect(content).toContain('optional: []')
+      expect(content).toContain('harnessSpecific: []')
+      expect(content).toContain('recommendedExternal: []')
+      expect(content).not.toContain('id: "tool-subagent"')
+      expect(content).not.toContain('@deepseek-ai/dsh-tool-subagent')
+      const parentRole = canonicalRoles.find((role) => role.id === parentId)
+      expect(parentRole).toBeDefined()
+      const persona = buildSpecialistPersona(manifest, specialist, parentId)
+      expect(content).toContain(persona.split('\n')[0])
+      expect(content).toContain(`身份: ${specialist.name} (role: ${specialist.id})`)
+      expect(content).toContain(`focus: ${specialist.trigger}`)
+      expect(content).toContain(`boundary: ${specialist.boundary}`)
+      expect(content).toContain(`do_not_use_when: ${specialist.do_not_use_when}`)
+      for (const output of specialist.outputs) expect(content).toContain(`- ${output}`)
+      for (const input of specialist.required_inputs) expect(content).toContain(`- ${input}`)
+      for (const acceptance of specialist.acceptance) expect(content).toContain(`- ${acceptance}`)
+      expect(content).toContain(`partners: ${specialist.partners.join(', ')}`)
+      expect(content).toContain(`你是被 ${parentRole?.name}（manager: ${parentId}）调用的叶子专家，不能再委派`)
     }
   })
 
@@ -109,9 +156,19 @@ describe('role presets generation (T3.2)', () => {
 
   it('keeps each preset to its own identity, boundary and skills', () => {
     const presets = buildRolePresets(manifest)
-    expect(presets).toHaveLength(14)
+    expect(presets).toHaveLength(totalPresets)
     const seenOrders = new Set<number>()
     for (const preset of presets) {
+      expect(seenOrders.has(preset.order), `order ${preset.order}`).toBe(false)
+      seenOrders.add(preset.order)
+    }
+    const canonicalOrderMax = Math.max(
+      ...presets.filter((preset) => canonicalRoleIds.has(preset.roleId)).map((preset) => preset.order),
+    )
+    for (const preset of presets.filter((candidate) => !canonicalRoleIds.has(candidate.roleId))) {
+      expect(preset.order).toBeGreaterThan(canonicalOrderMax)
+    }
+    for (const preset of presets.filter((candidate) => canonicalRoleIds.has(candidate.roleId))) {
       const role = canonicalRoles.find((candidate) => candidate.id === preset.roleId)
       expect(role).toBeDefined()
       if (role === undefined) continue
@@ -146,8 +203,6 @@ describe('role presets generation (T3.2)', () => {
       expect(preset.skills.optional).toEqual(role.skills.optional)
       expect(preset.skills.harnessSpecific).toEqual(role.skills.harness_specific)
       expect(preset.skills.recommendedExternal).toEqual(role.skills.recommended_external)
-      expect(seenOrders.has(preset.order)).toBe(false)
-      seenOrders.add(preset.order)
 
       const onDisk = readFileSync(join(presetsDir, presetFilenameForRole(role.id)), 'utf8')
       for (const other of canonicalRoles) {
@@ -164,18 +219,19 @@ describe('role presets generation (T3.2)', () => {
     tempDirs.push(outDir)
 
     const first = writePresets({ manifestPath, outDir })
-    expect(first.presets).toHaveLength(14)
-    expect(first.written).toHaveLength(14)
+    expect(first.presets).toHaveLength(totalPresets)
+    expect(first.written).toHaveLength(totalPresets)
     expect(first.unchanged).toEqual([])
     const firstContents = new Map(
       readdirSync(outDir)
         .sort()
         .map((filename) => [filename, readFileSync(join(outDir, filename), 'utf8')]),
     )
+    expect(firstContents.size).toBe(totalPresets)
 
     const second = writePresets({ manifestPath, outDir })
     expect(second.written).toEqual([])
-    expect(second.unchanged).toHaveLength(14)
+    expect(second.unchanged).toHaveLength(totalPresets)
     for (const [filename, content] of firstContents) {
       expect(readFileSync(join(outDir, filename), 'utf8')).toBe(content)
     }
@@ -200,7 +256,10 @@ describe('role presets generation (T3.2)', () => {
     expect(pkg.dsh?.manifestVersion).toBe(1)
     const patches = pkg.dsh?.bundle?.patch ?? []
     expect(patches[0]).toBe('./profiles/bundle.patch.yml')
-    expect(patches.slice(1)).toEqual(canonicalRoles.map((role) => `./presets/${presetFilenameForRole(role.id)}`))
+    expect(patches.slice(1)).toEqual(
+      buildRolePresets(manifest).map((preset) => `./${preset.relativePath}`),
+    )
+    expect(patches).toHaveLength(totalPresets + 1)
     for (const patch of patches) expect(existsSync(join(packageRoot, patch))).toBe(true)
     expect(pkg.exports?.['./role-plugin']).toBe('./src/role-plugin.mjs')
     expect(existsSync(join(packageRoot, 'src', 'role-plugin.mjs'))).toBe(true)
@@ -227,6 +286,8 @@ describe('role presets generation (T3.2)', () => {
       expect(patch).toContain('- id: "agent-preset-registry"')
       expect(patch).toContain(`default: ${JSON.stringify(presetIdForRole(role.id))}`)
     }
+    const specialistPatch = renderRoleDefaultPatch('frontend-developer')
+    expect(specialistPatch).toContain('default: "ast-frontend-developer"')
     expect(() => renderRoleDefaultPatch('bad/id')).toThrow()
   })
 
@@ -235,14 +296,14 @@ describe('role presets generation (T3.2)', () => {
     tempDirs.push(outDir)
     const result = writePresets({ manifestPath, outDir })
     const written = walkFiles(outDir).map((file) => file.slice(outDir.length + 1)).sort()
-    expect(written).toHaveLength(14)
+    expect(written).toHaveLength(totalPresets)
     expect(written.every((file) => /^ast-[a-z0-9-]+\.patch\.yml$/.test(file))).toBe(true)
     expect(result.presets.every((preset) => !preset.relativePath.endsWith('SKILL.md'))).toBe(true)
 
     const packageFiles = walkFiles(packageRoot)
     expect(packageFiles.some((file) => file.endsWith('SKILL.md'))).toBe(false)
     const presetDirEntries = readdirSync(presetsDir)
-    expect(presetDirEntries).toHaveLength(14)
+    expect(presetDirEntries).toHaveLength(totalPresets)
     for (const filename of presetDirEntries) {
       const stat = statSync(join(presetsDir, filename))
       expect(stat.isFile()).toBe(true)

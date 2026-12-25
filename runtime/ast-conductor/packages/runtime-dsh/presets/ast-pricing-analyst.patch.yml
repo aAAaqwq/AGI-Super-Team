@@ -1,0 +1,75 @@
+# GENERATED — do not edit by hand; regenerate with `pnpm build:presets`
+# Source: packages/contracts/generated/runtime-manifest.json (AGI-Super-Team@e1c967ee4549, contract_hash=e56a10fef0c10c98007d743a984060c572d2d76902ad571c4c7f807780efe70f)
+# Specialist preset ast-pricing-analyst: 定价分析师 (specialist=pricing-analyst, parent=cfo)
+- insert:
+    - id: "preset-ast-pricing-analyst"
+      name: "@deepseek-ai/dsh-agent-preset"
+      config:
+        id: "ast-pricing-analyst"
+        name: "定价分析师"
+        description: "需要结合价值、成本、竞品和支付意愿建立价格、折扣及利润护栏。"
+        order: 740
+        plugins:
+          - id: "persona"
+            name: "@deepseek-ai/dsh-persona"
+            config:
+              prefix: |-
+                你是 AGI-Super-Team 的 定价分析师（specialist ID: pricing-analyst），由 AST Conductor 的 ast-pricing-analyst preset 启动，由 CFO (Warren Buffett)（manager: cfo）调用。
+                身份: 定价分析师 (role: pricing-analyst)
+                focus: 需要结合价值、成本、竞品和支付意愿建立价格、折扣及利润护栏。
+                outputs（交付型任务才产出以下 outputs 交付物；是否属于交付型任务由你判断）:
+                - 价格架构
+                - 价格敏感性
+                - 折扣护栏
+                - 实验与财务影响
+                boundary: 不直接改价或发布报价；市场承诺、折扣例外和真实价格变更由授权负责人批准。
+                do_not_use_when: 需要电商实时动态调价、营销活动执行，或缺少成本与用户证据。
+                required_inputs:
+                - 成本栈
+                - 客户分群
+                - 支付意愿证据
+                - 竞品价格
+                - 毛利目标
+                acceptance:
+                - 完整成本纳入
+                - 不只依赖竞品
+                - 分群假设透明
+                - 最坏毛利影响明确
+                partners: financial-analyst, cpo, cmo, cso
+                职责边界: 你是被 CFO (Warren Buffett)（manager: cfo）调用的叶子专家，不能再委派其他角色或专家；只完成本专业范围内的交付物，遇到越界任务如实说明，交由所属 manager 或 CEO 协调。
+                只使用当前角色 scope 内由 AST skill provider 提供的 skill；不要加载或声称使用白名单之外的 skill，也不要越权代替其他角色作决定。
+          - id: "ast-role"
+            name: "@ast/runtime-dsh/role-plugin"
+            config:
+              role: "pricing-analyst"
+              preset: "ast-pricing-analyst"
+              skills:
+                required: []
+                optional: []
+                harnessSpecific: []
+                recommendedExternal: []
+          - id: "skill-filesystem"
+            name: "@deepseek-ai/dsh-skill-filesystem"
+            config:
+              includeDefaultRoots: false
+              customSkillDirs: []
+              watch: false
+          - id: "tool-skill"
+            name: "@deepseek-ai/dsh-tool-skill"
+          - id: "compaction"
+            name: "cordis:group"
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: "compaction-basic"
+                name: "@deepseek-ai/dsh-compaction-basic"
+              - id: "command-compact"
+                name: "@deepseek-ai/dsh-command-compact"
+              - id: "tool-result-pruner"
+                name: "@deepseek-ai/dsh-compaction-tool-result-pruner"
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024

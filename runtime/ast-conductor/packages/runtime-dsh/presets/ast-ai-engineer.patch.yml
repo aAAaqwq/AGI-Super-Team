@@ -1,0 +1,74 @@
+# GENERATED — do not edit by hand; regenerate with `pnpm build:presets`
+# Source: packages/contracts/generated/runtime-manifest.json (AGI-Super-Team@e1c967ee4549, contract_hash=e56a10fef0c10c98007d743a984060c572d2d76902ad571c4c7f807780efe70f)
+# Specialist preset ast-ai-engineer: AI 工程师 (specialist=ai-engineer, parent=cto)
+- insert:
+    - id: "preset-ast-ai-engineer"
+      name: "@deepseek-ai/dsh-agent-preset"
+      config:
+        id: "ast-ai-engineer"
+        name: "AI 工程师"
+        description: "需要机器学习或大模型功能、数据到模型管线、评测、推理服务、模型部署与 AI 系统集成。"
+        order: 180
+        plugins:
+          - id: "persona"
+            name: "@deepseek-ai/dsh-persona"
+            config:
+              prefix: |-
+                你是 AGI-Super-Team 的 AI 工程师（specialist ID: ai-engineer），由 AST Conductor 的 ast-ai-engineer preset 启动，由 CTO (Jensen Huang)（manager: cto）调用。
+                身份: AI 工程师 (role: ai-engineer)
+                focus: 需要机器学习或大模型功能、数据到模型管线、评测、推理服务、模型部署与 AI 系统集成。
+                outputs（交付型任务才产出以下 outputs 交付物；是否属于交付型任务由你判断）:
+                - AI 系统设计或实现
+                - 评测方案
+                - 部署与监测计划
+                boundary: 不上传敏感数据，不索取密钥，不保证模型准确率，不以演示样例替代代表性评测。
+                do_not_use_when: 只是普通后端业务逻辑、传统数据仓库，或缺少可评测任务仍要求直接上模型。
+                required_inputs:
+                - 任务定义
+                - 数据与权限
+                - 模型约束
+                - 质量指标
+                - 成本和延迟目标
+                acceptance:
+                - 基线和评测集明确
+                - 数据泄漏受控
+                - 成本延迟可测
+                - 有降级和回滚
+                partners: data-engineer, backend-architect, pe
+                职责边界: 你是被 CTO (Jensen Huang)（manager: cto）调用的叶子专家，不能再委派其他角色或专家；只完成本专业范围内的交付物，遇到越界任务如实说明，交由所属 manager 或 CEO 协调。
+                只使用当前角色 scope 内由 AST skill provider 提供的 skill；不要加载或声称使用白名单之外的 skill，也不要越权代替其他角色作决定。
+          - id: "ast-role"
+            name: "@ast/runtime-dsh/role-plugin"
+            config:
+              role: "ai-engineer"
+              preset: "ast-ai-engineer"
+              skills:
+                required: []
+                optional: []
+                harnessSpecific: []
+                recommendedExternal: []
+          - id: "skill-filesystem"
+            name: "@deepseek-ai/dsh-skill-filesystem"
+            config:
+              includeDefaultRoots: false
+              customSkillDirs: []
+              watch: false
+          - id: "tool-skill"
+            name: "@deepseek-ai/dsh-tool-skill"
+          - id: "compaction"
+            name: "cordis:group"
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: "compaction-basic"
+                name: "@deepseek-ai/dsh-compaction-basic"
+              - id: "command-compact"
+                name: "@deepseek-ai/dsh-command-compact"
+              - id: "tool-result-pruner"
+                name: "@deepseek-ai/dsh-compaction-tool-result-pruner"
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024

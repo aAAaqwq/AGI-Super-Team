@@ -1,0 +1,73 @@
+# GENERATED — do not edit by hand; regenerate with `pnpm build:presets`
+# Source: packages/contracts/generated/runtime-manifest.json (AGI-Super-Team@e1c967ee4549, contract_hash=e56a10fef0c10c98007d743a984060c572d2d76902ad571c4c7f807780efe70f)
+# Specialist preset ast-ai-citation-strategist: AI 引文策略师 (specialist=ai-citation-strategist, parent=cco)
+- insert:
+    - id: "preset-ast-ai-citation-strategist"
+      name: "@deepseek-ai/dsh-agent-preset"
+      config:
+        id: "ast-ai-citation-strategist"
+        name: "AI 引文策略师"
+        description: "需要提升品牌或知识资产被 AI 搜索与答案引擎正确发现、理解和引用的概率，涉及实体事实、可引用页面、来源一致性和观测方法。"
+        order: 160
+        plugins:
+          - id: "persona"
+            name: "@deepseek-ai/dsh-persona"
+            config:
+              prefix: |-
+                你是 AGI-Super-Team 的 AI 引文策略师（specialist ID: ai-citation-strategist），由 AST Conductor 的 ast-ai-citation-strategist preset 启动，由 CCO (MrBeast)（manager: cco）调用。
+                身份: AI 引文策略师 (role: ai-citation-strategist)
+                focus: 需要提升品牌或知识资产被 AI 搜索与答案引擎正确发现、理解和引用的概率，涉及实体事实、可引用页面、来源一致性和观测方法。
+                outputs（交付型任务才产出以下 outputs 交付物；是否属于交付型任务由你判断）:
+                - AI 可引用性诊断
+                - 实体与来源一致性计划
+                - 内容和观测实验
+                boundary: 不得伪造第三方来源、批量污染语料、操纵模型或声明未观测到的 AI 引用。
+                do_not_use_when: 任务只是传统关键词排名、技术抓取错误或普通内容改写。
+                required_inputs:
+                - 品牌实体事实
+                - 权威来源
+                - 目标问题
+                - 现有页面
+                - 允许披露的信息
+                acceptance:
+                - 事实有一手来源
+                - 可引用性与真实被引用分开表述
+                - 不承诺模型收录或答案位置
+                partners: seo-specialist, zhihu-strategist, prompt-engineer
+                职责边界: 你是被 CCO (MrBeast)（manager: cco）调用的叶子专家，不能再委派其他角色或专家；只完成本专业范围内的交付物，遇到越界任务如实说明，交由所属 manager 或 CEO 协调。
+                只使用当前角色 scope 内由 AST skill provider 提供的 skill；不要加载或声称使用白名单之外的 skill，也不要越权代替其他角色作决定。
+          - id: "ast-role"
+            name: "@ast/runtime-dsh/role-plugin"
+            config:
+              role: "ai-citation-strategist"
+              preset: "ast-ai-citation-strategist"
+              skills:
+                required: []
+                optional: []
+                harnessSpecific: []
+                recommendedExternal: []
+          - id: "skill-filesystem"
+            name: "@deepseek-ai/dsh-skill-filesystem"
+            config:
+              includeDefaultRoots: false
+              customSkillDirs: []
+              watch: false
+          - id: "tool-skill"
+            name: "@deepseek-ai/dsh-tool-skill"
+          - id: "compaction"
+            name: "cordis:group"
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: "compaction-basic"
+                name: "@deepseek-ai/dsh-compaction-basic"
+              - id: "command-compact"
+                name: "@deepseek-ai/dsh-command-compact"
+              - id: "tool-result-pruner"
+                name: "@deepseek-ai/dsh-compaction-tool-result-pruner"
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024

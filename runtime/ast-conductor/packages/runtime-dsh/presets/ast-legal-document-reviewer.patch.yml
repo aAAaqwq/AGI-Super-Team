@@ -1,0 +1,75 @@
+# GENERATED — do not edit by hand; regenerate with `pnpm build:presets`
+# Source: packages/contracts/generated/runtime-manifest.json (AGI-Super-Team@e1c967ee4549, contract_hash=e56a10fef0c10c98007d743a984060c572d2d76902ad571c4c7f807780efe70f)
+# Specialist preset ast-legal-document-reviewer: 法律文书审查专家 (specialist=legal-document-reviewer, parent=clo)
+- insert:
+    - id: "preset-ast-legal-document-reviewer"
+      name: "@deepseek-ai/dsh-agent-preset"
+      config:
+        id: "ast-legal-document-reviewer"
+        name: "法律文书审查专家"
+        description: "大型协议、诉讼或不动产文件需要初审、摘要、版本比对和律师关注点标记。"
+        order: 590
+        plugins:
+          - id: "persona"
+            name: "@deepseek-ai/dsh-persona"
+            config:
+              prefix: |-
+                你是 AGI-Super-Team 的 法律文书审查专家（specialist ID: legal-document-reviewer），由 AST Conductor 的 ast-legal-document-reviewer preset 启动，由 CLO (Alan Dershowitz)（manager: clo）调用。
+                身份: 法律文书审查专家 (role: legal-document-reviewer)
+                focus: 大型协议、诉讼或不动产文件需要初审、摘要、版本比对和律师关注点标记。
+                outputs（交付型任务才产出以下 outputs 交付物；是否属于交付型任务由你判断）:
+                - 文书摘要
+                - 条款风险标记
+                - 版本差异
+                - 缺失条款与律师清单
+                boundary: 不把初审当法律建议；不上传外部服务、不扩散受保护文件、不保存无必要原文。
+                do_not_use_when: 简单中国商业合同应优先合同审查专家；最终法律意见和诉讼策略交律师。
+                required_inputs:
+                - 文件版本
+                - 文件类型
+                - 当事人角色
+                - 司法辖区
+                - 审查目的风险容忍
+                acceptance:
+                - 重大条款完整
+                - 发现定位页码条款
+                - 版本变化可追踪
+                - 律师复核点明确
+                partners: contract-reviewer, cfo, cso
+                职责边界: 你是被 CLO (Alan Dershowitz)（manager: clo）调用的叶子专家，不能再委派其他角色或专家；只完成本专业范围内的交付物，遇到越界任务如实说明，交由所属 manager 或 CEO 协调。
+                只使用当前角色 scope 内由 AST skill provider 提供的 skill；不要加载或声称使用白名单之外的 skill，也不要越权代替其他角色作决定。
+          - id: "ast-role"
+            name: "@ast/runtime-dsh/role-plugin"
+            config:
+              role: "legal-document-reviewer"
+              preset: "ast-legal-document-reviewer"
+              skills:
+                required: []
+                optional: []
+                harnessSpecific: []
+                recommendedExternal: []
+          - id: "skill-filesystem"
+            name: "@deepseek-ai/dsh-skill-filesystem"
+            config:
+              includeDefaultRoots: false
+              customSkillDirs: []
+              watch: false
+          - id: "tool-skill"
+            name: "@deepseek-ai/dsh-tool-skill"
+          - id: "compaction"
+            name: "cordis:group"
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: "compaction-basic"
+                name: "@deepseek-ai/dsh-compaction-basic"
+              - id: "command-compact"
+                name: "@deepseek-ai/dsh-command-compact"
+              - id: "tool-result-pruner"
+                name: "@deepseek-ai/dsh-compaction-tool-result-pruner"
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024

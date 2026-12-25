@@ -36,13 +36,13 @@ export const TREE_CONCURRENCY = {
   scope: 'per-root-tree',
 } as const
 
-export type RoleDelegationKind = 'coordinator' | 'manager' | 'leaf' | 'governor'
+export type RoleDelegationKind = 'coordinator' | 'manager' | 'leaf' | 'governor' | 'specialist'
 
 export interface DelegationPolicyOptions {
   /**
    * Preset ids that actually exist in the target dsh profile. Defaults to one
-   * `ast-<role>` preset per canonical role in the manifest. Targets without a
-   * preset are omitted from `allowedAgentPresets` (e.g. specialists today).
+   * `ast-<role>` preset per canonical role plus one per manifest specialist.
+   * Targets without a preset are omitted from `allowedAgentPresets`.
    */
   readonly availablePresetIds?: readonly string[]
   /** Override the Host `subagent.maxActiveSubagents` cap for theoretical manifests. */
@@ -90,6 +90,16 @@ export interface DelegationDecision {
   readonly allowed: boolean
   readonly code?: string
   readonly reason: string
+}
+
+/** True when `roleId` is one of the manifest's leaf specialists (not a roster role). */
+export function isSpecialist(manifest: RuntimeManifest, roleId: string): boolean {
+  return core.isSpecialist(manifest, roleId) as boolean
+}
+
+/** Specialist ids derived from `manifest.specialists[*].specialists[*].id`. */
+export function specialistIds(manifest: RuntimeManifest): string[] {
+  return core.specialistIds(manifest) as string[]
 }
 
 export function buildRoleDelegationPolicy(

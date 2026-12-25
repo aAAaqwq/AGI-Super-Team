@@ -1,9 +1,9 @@
 # `@ast/runtime-dsh`
 
-dsh 执行面载体（T3.1 + T3.2）：`ast-conductor` profile 模板、14 个角色 agent preset 生成器、以及每个 preset 内的 role-scope 插件行。
+dsh 执行面载体（T3.1 + T3.2）：`ast-conductor` profile 模板、14 个 canonical 角色 + 92 个 specialist 叶子 agent preset 生成器、以及每个 preset 内的 role-scope 插件行。
 
 - profile：`$DSH_HOME/profiles/ast-conductor`，bundles = `@deepseek-ai/dsh-base` + `@deepseek-ai/dsh-sdk-app` + `@deepseek-ai/dsh-sdk-preset` + `@ast/runtime-dsh`（对应 dsh `0.3.0-rc.4`，见 ADR 0001）。
-- presets：`presets/ast-<role>.patch.yml`，从 `packages/contracts/generated/runtime-manifest.json` 生成，14 个 canonical 角色一人一个（`ast-cco` … `ast-governor`、`ast-pe`）。生成物首行带 `GENERATED — do not edit by hand`。
+- presets：`presets/ast-<id>.patch.yml`，从 `packages/contracts/generated/runtime-manifest.json` 生成，共 106 个：14 个 canonical 角色（`ast-cco` … `ast-governor`、`ast-pe`）各一个，另为 `manifest.specialists[*].specialists[]` 的 92 个 specialist 各生成一个叶子 preset（persona 来自 manifest 字段、skill 白名单为空、无 `tool-subagent`）。specialist 不进入 `manifest.roles` / `roster`。生成物首行带 `GENERATED — do not edit by hand`。
 - 角色隔离：每个 preset 声明自己的 `persona`（身份/focus/trigger/outputs/boundary/do_not_use_when）和 `@ast/runtime-dsh/role-plugin` 插件行（config 带角色 id 与 manifest 技能白名单）；`skill-filesystem` 设 `includeDefaultRoots: false`，不扫描宿主默认技能根。provider/guard 实现留 T3.3/T3.4，当前 `src/role-plugin.mjs` 是无依赖占位。
 - 不写 `SKILL.md`，不修改 AGI 源树，不触碰 `web` profile。
 
@@ -39,7 +39,7 @@ writeFileSync('role.patch.yml', renderRoleDefaultPatch('cfo'))
 
 ## 生成物与 manifest 字段
 
-- dsh 实际读取的 bundle manifest 在 `package.json` 的 `dsh.bundle.patch`（先 `./profiles/bundle.patch.yml`，再按角色列出的 14 个 `./presets/ast-*.patch.yml`）。新增/删除角色时 `build:presets` 与 `tests/presets.test.ts` 会检查清单一致。
+- dsh 实际读取的 bundle manifest 在 `package.json` 的 `dsh.bundle.patch`（先 `./profiles/bundle.patch.yml`，再按顺序列出的 106 个 `./presets/ast-*.patch.yml`）。新增/删除角色或 specialist 时 `build:presets` 与 `tests/presets.test.ts` 会检查清单一致。
 - `dsh-plugin.json` 是 AST 诊断/工具用的插件元数据，不替代 dsh 的 `dsh.bundle.patch` 字段。
 - preset 生成格式沿用 ADR 0001 实测的 `@deepseek-ai/dsh-agent-preset` 声明（`- insert: - id: preset-ast-<role>; config: {id, name, description, order, plugins}`）。
 

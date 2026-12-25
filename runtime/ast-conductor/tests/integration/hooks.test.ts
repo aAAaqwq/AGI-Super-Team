@@ -30,6 +30,7 @@ const {
   createAstHooks,
   loadManifest,
   resolveRole,
+  roleIdFromPreset,
 } = pluginModule as {
   DEFAULT_MANIFEST_PATH: string
   ROLE_CONTEXT_NAME: string
@@ -41,6 +42,7 @@ const {
   createAstHooks: (options: Record<string, any>) => any
   loadManifest: (manifestPath?: string) => any
   resolveRole: (options: Record<string, any>) => string | null
+  roleIdFromPreset: (presetId: unknown, manifest: unknown) => string | null
 }
 const { createPolicyEvaluator, evaluateToolCall } = guardModule as {
   createPolicyEvaluator: (manifest: any, options?: Record<string, any>) => any
@@ -359,6 +361,61 @@ describe('AST host prompt injection (T3.4)', () => {
     expect(ctoPrompt.dynamic).not.toContain(DELEGATE_MCP_TOOL_NAME)
     expect(ctoPrompt.dynamic).not.toContain('list_mcp_resources')
   })
+
+  it('resolves and registers a specialist preset prompt without AST_UNKNOWN_ROLE', async () => {
+    const manifest = loadManifest(DEFAULT_MANIFEST_PATH)
+    expect(roleIdFromPreset('ast-frontend-developer', manifest)).toBe('frontend-developer')
+    expect(roleIdFromPreset('frontend-developer', manifest)).toBe('frontend-developer')
+    expect(roleIdFromPreset('ast-not-a-role', manifest)).toBeNull()
+    expect(
+      resolveRole({ agent: { id: 'a', ctx: {} }, ctx: undefined, config: {}, manifest, env: {} }),
+    ).toBeNull()
+    expect(resolveRole({
+      agent: { id: 'b', ctx: {} },
+      ctx: undefined,
+      manifest,
+      env: { AST_ROLE: 'ast-frontend-developer' },
+    })).toBe('frontend-developer')
+
+    const evaluator = createPolicyEvaluator(manifest, { declaredTools: ['skill', 'subagent'] })
+    const prompt = buildRolePrompt(manifest, 'frontend-developer', evaluator)
+    expect(prompt.role.id).toBe('frontend-developer')
+    expect(prompt.stable).toContain('# AST 角色边界（frontend-developer）')
+    expect(prompt.stable).toContain('身份: 前端开发者（role: frontend-developer）')
+    expect(prompt.stable).toContain('boundary: ')
+    expect(prompt.stable).toContain('### A. 核心团队（14 个角色）')
+    expect(prompt.stable).toContain('### D. 我能直接调用谁')
+    expect(prompt.stable).toContain('本角色没有委派调用权')
+    expect(prompt.allowedSkills).toEqual([])
+    expect(prompt.dynamic).toContain('委派深度上限: 0')
+
+    const host = createFakeHost()
+    const hooks = applyForTest(host.ctx, { manifest, declaredTools: ['skill', 'subagent'] })
+    const agent = host.makeAgent('agent-fe', 'ast-frontend-developer')
+    await host.ctx.emit('agent/created', { agent, source: 'startup' })
+    const sections = host.agentPrompts.get('agent-fe')?.sections ?? []
+    expect(sections).toHaveLength(1)
+    expect(String(sections[0]?.text)).toContain('AST 角色边界（frontend-developer）')
+    expect(String(sections[0]?.text)).toContain('团队认知')
+    expect(
+      hooks.evidence.snapshot().some(
+        (entry: any) => entry.type === 'prompt-registered' && entry.role === 'frontend-developer',
+      ),
+    ).toBe(true)
+    expect(
+      hooks.evidence.snapshot().some(
+        (entry: any) => entry.type === 'hook-error' && entry.code === 'AST_UNKNOWN_ROLE',
+      ),
+    ).toBe(false)
+
+    const preStep = host.ctx.handlers.get('agent/pre-step')?.[0]!
+    let nextCalls = 0
+    await preStep({ agent, messages: [], turn: 1, step: 1 }, async () => {
+      nextCalls += 1
+      return { kind: 'enter', messages: [] }
+    })
+    expect(nextCalls).toBe(1)
+  })
 })
 
 describe('tools/pre-execute guard', () => {
@@ -590,6 +647,72 @@ describe('tools/pre-execute guard', () => {
     expect(delegation).toMatchObject({ decision: 'deny', code: 'AST_DELEGATION_FORBIDDEN' })
     const approval = evaluateToolCall(manifest, { role: 'ceo', toolName: 'deploy', args: {} }, options)
     expect(approval).toMatchObject({ decision: 'ask', code: 'AST_APPROVAL_REQUIRED' })
+  })
+
+  it('treats specialist ids as known roles with empty skills and leaf delegation semantics', () => {
+    const manifest = loadManifest(DEFAULT_MANIFEST_PATH)
+    const evaluator = createPolicyEvaluator(manifest, { declaredTools: ['skill', 'subagent', 'echo', 'deploy'] })
+
+    // Known role, but no skills: skill calls fail as not-allowed rather than unknown-role.
+    expect(evaluator.evaluateToolCall({
+      role: 'frontend-developer',
+      toolName: 'skill',
+      args: { name: 'competitive-analysis' },
+    })).toMatchObject({ decision: 'deny', code: 'AST_SKILL_NOT_ALLOWED' })
+    expect(evaluator.evaluate({
+      role: 'frontend-developer',
+      action: 'skill',
+      skillId: 'competitive-analysis',
+    })).toMatchObject({ decision: 'deny', code: 'AST_SKILL_NOT_ALLOWED' })
+    expect(evaluator.allowedSkillsFor('frontend-developer')).toEqual([])
+    expect(evaluator.evaluateToolCall({ role: 'wizard', toolName: 'echo', args: {} })).toMatchObject({
+      decision: 'deny',
+      code: 'AST_UNKNOWN_ROLE',
+    })
+
+    // Generic declaredTools / approval paths keep working for specialists.
+    expect(evaluator.evaluateToolCall({ role: 'frontend-developer', toolName: 'echo', args: {} }).decision).toBe('allow')
+    expect(evaluator.evaluateToolCall({ role: 'frontend-developer', toolName: 'deploy', args: {} })).toMatchObject({
+      decision: 'ask',
+      code: 'AST_APPROVAL_REQUIRED',
+    })
+    expect(evaluator.evaluateToolCall({ role: 'frontend-developer', toolName: 'mystery', args: {} })).toMatchObject({
+      decision: 'deny',
+      code: 'AST_POLICY_DENIED',
+    })
+
+    // Manager -> specialist is allowed; leaf/specialist/coordinator paths are not.
+    expect(evaluator.evaluateToolCall({
+      role: 'cto',
+      toolName: 'subagent',
+      args: { agent_preset: 'ast-frontend-developer' },
+    }).decision).toBe('allow')
+    expect(evaluator.evaluate({
+      role: 'cto',
+      action: 'subagent',
+      subagentId: 'frontend-developer',
+    }).decision).toBe('allow')
+    for (const call of [
+      { role: 'pe', toolName: 'subagent', args: { agent_preset: 'ast-frontend-developer' } },
+      { role: 'governor', toolName: 'subagent', args: { agent_preset: 'ast-frontend-developer' } },
+      { role: 'frontend-developer', toolName: 'subagent', args: { agent_preset: 'ast-pe' } },
+      { role: 'ceo', toolName: 'subagent', args: { agent_preset: 'ast-frontend-developer' } },
+    ]) {
+      expect(evaluator.evaluateToolCall(call), `${call.role} -> ${String(call.args.agent_preset)}`).toMatchObject({
+        decision: 'deny',
+        code: 'AST_DELEGATION_FORBIDDEN',
+      })
+    }
+    expect(evaluator.evaluate({
+      role: 'ceo',
+      action: 'subagent',
+      subagentId: 'frontend-developer',
+    })).toMatchObject({ decision: 'deny', code: 'AST_DELEGATION_FORBIDDEN' })
+    expect(evaluator.evaluate({
+      role: 'frontend-developer',
+      action: 'subagent',
+      subagentId: 'pe',
+    })).toMatchObject({ decision: 'deny', code: 'AST_DELEGATION_FORBIDDEN' })
   })
 })
 

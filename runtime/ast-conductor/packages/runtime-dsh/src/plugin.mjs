@@ -108,17 +108,40 @@ export function loadManifest(manifestPath = DEFAULT_MANIFEST_PATH) {
   return parsed
 }
 
-function manifestRolesById(manifest) {
+function specialistRoles(manifest) {
+  const groups = isRecord(manifest?.specialists) ? manifest.specialists : {}
+  const entries = []
+  for (const [parentId, group] of Object.entries(groups)) {
+    if (!isRecord(group) || !Array.isArray(group.specialists)) continue
+    for (const specialist of group.specialists) {
+      if (!isRecord(specialist) || typeof specialist.id !== 'string') continue
+      entries.push({
+        ...specialist,
+        origin: 'specialist',
+        focus: typeof specialist.trigger === 'string' ? specialist.trigger : '',
+        skills: { required: [], optional: [], harness_specific: [], recommended_external: [] },
+        source_files: [],
+        specialist_parent: parentId,
+      })
+    }
+  }
+  return entries
+}
+
+export function manifestRolesById(manifest) {
   const map = new Map()
   if (Array.isArray(manifest?.roles)) {
     for (const role of manifest.roles) {
       if (isRecord(role) && typeof role.id === 'string') map.set(role.id, role)
     }
   }
+  for (const specialist of specialistRoles(manifest)) {
+    if (!map.has(specialist.id)) map.set(specialist.id, specialist)
+  }
   return map
 }
 
-/** Map an `ast-<role>` preset id (or bare role id) to a canonical manifest role. */
+/** Map an `ast-<role>` preset id (or bare role id) to a manifest role or specialist. */
 export function roleIdFromPreset(presetId, manifest) {
   if (typeof presetId !== 'string') return null
   const trimmed = presetId.trim()
@@ -179,10 +202,9 @@ function manifestField(value) {
 }
 
 function callableMarkerFor(targetId, delegation) {
-  // Only targets with a generated dsh preset can actually be spawned. The guard's
-  // allowedTargets also names specialists that have no preset yet (spawning them
-  // fails AST_UNKNOWN_ROLE), so markers follow allowedAgentPresets — the same set
-  // tool-subagent is allowed to launch.
+  // Only targets with a generated dsh preset can actually be spawned, so
+  // markers follow allowedAgentPresets — the same set tool-subagent may launch
+  // (and therefore the same set the runtime guard will let through).
   if (!delegation.allowedAgentPresets.includes(presetIdForRoleId(targetId))) return ''
   return delegation.kind === 'coordinator' ? `${COORDINATOR_CALLABLE_MARKER} ` : `${CALLABLE_MARKER} `
 }
@@ -300,9 +322,11 @@ export function buildRolePrompt(manifest, roleId, evaluator) {
     ? role.source_files.find((file) => isRecord(file) && typeof file.path === 'string' && file.path.endsWith('/MEMORY.md'))
     : undefined
   const memoryRef =
-    memoryFile === undefined
-      ? `agents/${role.id}/MEMORY.md`
-      : `${memoryFile.path} (sha256=${memoryFile.sha256})`
+    memoryFile !== undefined
+      ? `${memoryFile.path} (sha256=${memoryFile.sha256})`
+      : role.origin === 'specialist'
+        ? `无（specialist 无 canonical MEMORY.md；source_path=${manifestField(role.source_path)}）`
+        : `agents/${role.id}/MEMORY.md`
 
   const summary = evaluator?.policySummary ?? {
     humanApprovalRequired: [],
@@ -331,7 +355,7 @@ export function buildRolePrompt(manifest, roleId, evaluator) {
     `AST scope: role=${role.id}`,
     `需人工批准的动作类别: ${summary.humanApprovalRequired.join(', ') || '(无)'}`,
     `已声明工具: ${declaredTools.join(', ') || '(无)'}`,
-    `委派深度上限: ${String(summary.maxDepth)}`,
+    `委派深度上限: ${String(role.origin === 'specialist' ? delegation.maxDepth : summary.maxDepth)}`,
   ].join('\n')
 
   return {

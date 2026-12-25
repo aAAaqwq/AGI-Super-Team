@@ -1,9 +1,9 @@
 # Spec：`ast chat` 默认 CEO 会话 + 角色切换
 
-> 状态：**M0–M4 全部完成**（2026-12-24，第 6 版状态更新）。<br>
-> 已完成：M0（[ADR 0003](adr/0003-ceo-chat-capabilities.md)）、团队认知 §3.3、低置信兜底删除、前端 M4（AC17–19）、M1a 运行层、M1b 控制面、M1c CLI 接线与收口、M2 角色切换（AC14–AC16）、M3 `ast run` 迁移与旧路由/synthesis 清理。<br>
+> 状态：**M0–M4 + specialist preset 全部完成**（2026-12-24，第 7 版状态更新）。<br>
+> 已完成：M0（[ADR 0003](adr/0003-ceo-chat-capabilities.md)）、团队认知 §3.3、低置信兜底删除、前端 M4（AC17–19）、M1a 运行层、M1b 控制面、M1c CLI 接线与收口、M2 角色切换（AC14–AC16）、M3 `ast run` 迁移与旧路由/synthesis 清理、specialist preset（§8.6，106 个 preset）。<br>
 > live 冒烟已通过（deepseek-flash + dsh 0.3.0-rc.4）：CEO 直答、`ast_delegate` → CTO + Governor 子 run、跨进程 resume 记住暗号、`ast run --json`。<br>
-> 仍待做：specialist preset 待定（§8.6，92 个 specialist 当前不可调用）；M2 的手动切换仅离线测试覆盖，未做 CLI 交互式 live 冒烟。
+> 仍待做：M2 的手动切换仅离线测试覆盖，未做 CLI 交互式 live 冒烟；specialist 的 skill 白名单为空、persona 仅来自 manifest 字段（不含 AGI 源文件全文）。
 > 范围：`ast chat` 的入口角色、多轮上下文、角色切换、团队认知、委派执行链、斜杠命令，以及配套的终端前端改造。`ast run` 的迁移放在 M3。
 
 ## 1. 背景：现在出了什么问题
@@ -109,7 +109,7 @@ Conductor
 **知道 ≠ 能调用**：
 
 - `[可调用]` 标记必须来自 bridge。`plugin.mjs:208-215` 里重复计算委派目标的逻辑要删掉，收敛到 bridge（已实现：共享模块 `delegation-policy.mjs`，TS 侧 `subagent-bridge.ts` 只是类型包装）。
-- **M0 实测（ADR 0003 ⑤）**：92 个 specialist 目前没有 `ast-<specialist>` preset，也不在 manifest `roles` 里，C-suite 用 subagent 拉起它们会得到 `AST_UNKNOWN_ROLE`。因此 `[可调用]` 只按 `allowedAgentPresets`（真正能拉起的集合）标注，specialist 暂不标可调用，并在 prompt 里说明"尚未接入运行时 preset"。是否生成 92 个 specialist preset 是待定项（§10）。
+- **92 个 specialist 已接入运行层**：每个 specialist 现在有 `ast-<id>` 叶子 preset（不进入 `manifest.roles` / roster），manager 的 `allowedAgentPresets` 自动包含其直属 specialist；`[可调用]` 仍按 `allowedAgentPresets` 标注，因此 C-suite 可直接拉起直属专家。specialist 自身没有委派权，skill 白名单为空，并在系统提示中看到同一团队段。是否接入后续技能白名单见 §8.6。
 - 没有调用权的角色遇到越界问题时，在回答里说明"这件事归 X 负责、原因是什么"，由 CEO 或用户决定是否转交。
 
 **CEO 额外看到的**
@@ -274,7 +274,7 @@ live 用 `deepseek-v4-flash`；mock 用脚本化执行器覆盖同样的路径�
 
 - AC-T1：切到任意一个 C-suite 问「介绍整个团队」→ 列出全部 14 个角色，职责与 manifest 中的 `focus`、`boundary` 一致。
 - AC-T2：切到 cco，问"帮我选数据库"→ cco 指出归 CTO 负责并说明原因。
-- AC-T3（修订）：切到 cto，问"前端组件谁来做"→ 能说出直属的前端开发者；`[可调用]` 只标在 `allowedAgentPresets` 内的目标上（当前 cto 只有 `pe`），未接通的 specialist 不标可调用并在 prompt 中如实说明。
+- AC-T3（修订）：切到 cto，问"前端组件谁来做"→ 能说出直属的前端开发者；`[可调用]` 只标在 `allowedAgentPresets` 内的目标上（现为 `pe` + cto 全部 22 个直属 specialist，共 23 个），与 `buildRoleDelegationPolicy` 逐项一致。
 - AC-T4：快照测试：每个角色的系统提示都包含 A、C 两段，manager 还包含 B 段；`[可调用]` 标记与 `buildRoleDelegationPolicy.allowedAgentPresets` 逐项一致。（已实现：`tests/team-cognition.test.ts`）
 
 **多轮、持久化与失败**
@@ -310,7 +310,8 @@ live 用 `deepseek-v4-flash`；mock 用脚本化执行器覆盖同样的路径�
 | **M1c CLI 收口** ✅ | 已完成：团队认知 §3.3（`delegation-policy.mjs` 单一来源、team-cognition 测试）与低置信兜底删除（并行）；`ast chat` 切 `conductor.chatTurn`（默认 ceo、`--agent <id>`）、`ChatSession.activeAgent`/`agentSessions` 持久化与 `--resume` 恢复、`delegation.started/finished` 渲染与 Governor 未通过标记、Ctrl-C 取消/落盘/shutdown、resume 失败人话 + 编号 + `/new`、CLI 侧 `--mock` 会话驱动（不再依赖 MockExecutor 的 chat 路径）；测试见 `packages/cli/tests/{chat-ceo-cli,chat-turn-events,app-chat-turn}.*` | M0/并行 |
 | **M2** ✅ | 已完成：`/agent`（id/序号、manifest 索引、CEO 固定第一）、`/ceo`、`/ask`（单次不切换）、`/team`（读 chatTurn 结果 delegations/children）、交接注入（`agentSeen` 进度 + 可选 `chatTurn.handover`，原样不截断）、提示符 `<id> ›`、Tab 补全接入 manifest；`--agent <id>` 已在 M1c 完成。AC14–AC16 已覆盖：`packages/cli/tests/m2-agent-switch.test.tsx`、`tests/chat-agent-commands.test.ts`、`tests/chat/m2-handover.test.ts` | M1 |
 | **M3** ✅ | 已完成：`ast run` 改为一次性 CEO `chatTurn` 会话（临时 dsh-home 用后清理）；路由评测改为 CEO 委派决策评测；删除 `routeTask`/`routePreview`/`confidenceThreshold`/`synthesis.ts` 等旧导出；canary 与 `docs/architecture.md` 已同步 | M1 |
-| 仍待定 | specialist preset（§8.6）；`--kit` 在 `ast run` 中暂未透传到 chatTurn | — |
+| **specialist preset** ✅ | 92 个 specialist 生成 `ast-<id>` 叶子 preset（共 106 个）；不进入 `manifest.roles` / roster。`delegation-policy`、`plugin.mjs` 角色解析/prompt、`guard.mjs` 已知角色与 skill 集合均接受 specialist；manager 的 `tool-subagent` 自动列出并允许直属 specialist，coordinator 仍只到 roster，specialist 自身不可委派。测试见 `tests/presets.test.ts`、`tests/team-cognition.test.ts`、`tests/integration/subagent.test.ts`、`tests/integration/hooks.test.ts` | M1 |
+| 仍待定 | `--kit` 在 `ast run` 中暂未透传到 chatTurn；specialist skill 白名单为空、persona 仅 manifest 字段 | — |
 | **M4** ✅ | 前端：Static、输入框、Markdown、命令补齐、吉祥物；AC17–AC19 已实现并测试；委派聚合行已接入 `delegation.started/finished`；`/cost` 因上游无 usage 记账返回未实现 | 可以和 M0 并行 |
 
 ### M1c 收口说明（2026-12-24）
@@ -346,4 +347,4 @@ live 用 `deepseek-v4-flash`；mock 用脚本化执行器覆盖同样的路径�
 6. **M0 遗留的 M1 设计点**（详见 ADR 0003「未决问题」）：
    - 进程拓扑：每个 `(chat, role)` 一个 dsh 进程（新建会话只能使用进程 default preset，resume 才会恢复日志记录 preset）；
    - MCP 行：在 CEO preset 里放 `dsh-mcp-client` 子行，动态 URL 用 launch patch 重述完整 CEO preset 或 `!!js` 环境变量（需在 M1a 选一种并写 ADR）；
-   - **specialist preset（待定）**：92 个 specialist 是否生成 `ast-<specialist>` preset 并纳入 manifest 角色解析（会影响团队段 A 段计数与委派策略）。不做的后果是 C-suite 无法真正调用 specialist，只能告诉用户"该专家尚未接入"。
+   - **specialist preset（已定，2026-12-24）**：92 个 specialist 各生成 `ast-<id>` 叶子 preset（共 106 个），保持 `manifest.roles` / roster 只含 14 个 canonical 角色；运行层的委派策略、角色解析、prompt 与守卫都接受 specialist，manager 可真正用 dsh `subagent` 调用直属专家。仍保留的限制：specialist 的 skill 白名单为空（skill 调用按 `AST_SKILL_NOT_ALLOWED` 拒绝），persona 仅由 manifest 字段生成，不含 AGI 源文件全文。
