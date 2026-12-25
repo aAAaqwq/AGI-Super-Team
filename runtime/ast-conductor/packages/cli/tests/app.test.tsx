@@ -72,6 +72,9 @@ describe('App wiring (Ink)', () => {
     const store = new SessionStore(join(workspace, '.ast', 'chat-sessions'))
     const session = initialSession(store)
     const broker = new ApprovalBroker({ manifest })
+    let clearCalls = 0
+    const renderCounts = new Map<string, number>()
+    const rendered: string[] = []
     const instance = renderInk(
       <App
         session={session}
@@ -86,6 +89,13 @@ describe('App wiring (Ink)', () => {
         model="mock"
         version="1.2.3"
         home={home}
+        onClearScreen={() => {
+          clearCalls += 1
+        }}
+        onRenderItem={(item) => {
+          renderCounts.set(item.id, (renderCounts.get(item.id) ?? 0) + 1)
+          rendered.push(item.id)
+        }}
       />,
       { columns: 80, rows: 30 },
     )
@@ -97,6 +107,13 @@ describe('App wiring (Ink)', () => {
     expect(first).toContain('v1.2.3 · mock · ')
     expect(first).toContain('· ceo')
     expect(first).toContain('会话 chat-initial')
+    expect(first).not.toContain('可恢复')
+    // If the hint is shown it must stay atomic (flag + value on the same row).
+    for (const line of first.split('\n')) {
+      if (line.includes('--resume')) expect(line).toContain('--resume chat-initial')
+    }
+    expect(renderCounts.get('m2')).toBe(1)
+    expect(renderCounts.get('m1')).toBe(1)
 
     // A throwing conductor surfaces human text + AST code and the error face.
     await submit(instance, 'hello')
@@ -107,22 +124,40 @@ describe('App wiring (Ink)', () => {
 
     await submit(instance, '/help')
     expect(instance.lastFrame() ?? '').toContain('可用命令')
+    expect(clearCalls).toBe(0)
 
+    // /new clears the terminal and remounts only the new session's items.
+    const beforeNew = rendered.length
     await submit(instance, '/new')
     const afterNew = instance.lastFrame() ?? ''
     expect(afterNew).toContain(mascotFace('waiting'))
+    expect(afterNew).toContain('已新建会话')
+    expect(clearCalls).toBe(1)
     expect(store.list()).toHaveLength(2)
+    expect(rendered.slice(beforeNew).some((id) => id === 'm1' || id === 'm2')).toBe(false)
+    expect(renderCounts.get('m2')).toBe(1)
 
+    // /resume clears and re-renders the target session's history at the current width.
     await submit(instance, '/resume chat-initial')
     const resumed = instance.lastFrame() ?? ''
     expect(resumed).toContain('已恢复会话 chat-initial')
+    expect(clearCalls).toBe(2)
+    expect(renderCounts.get('m1')).toBe(2)
+    expect(renderCounts.get('m2')).toBe(2)
 
     await submit(instance, '/history')
     const history = instance.lastFrame() ?? ''
     expect(history).toContain('历史（2/2 条）')
     expect(history).toContain('整理技术方案')
+    expect(clearCalls).toBe(2)
 
+    // /clear wipes both the terminal and transcript; only the confirmation is re-rendered.
+    const beforeClear = rendered.length
     await submit(instance, '/clear')
     expect(instance.lastFrame() ?? '').toContain('已清屏')
+    expect(clearCalls).toBe(3)
+    expect(rendered.slice(beforeClear)).not.toContain('m1')
+    expect(rendered.slice(beforeClear)).not.toContain('m2')
+    expect(renderCounts.get('m2')).toBe(2)
   })
 })

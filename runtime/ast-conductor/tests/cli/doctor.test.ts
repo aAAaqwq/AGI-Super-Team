@@ -461,6 +461,8 @@ describe('doctor CLI surface', () => {
       runDoctor(['--init-profile'], { home, cwd, env: {} }, init.io),
     ).toBe(1)
     expect(init.stderr()).toContain(CLI_ERROR_CODES.AST_NOT_IMPLEMENTED)
+    expect(help.stdout()).not.toContain('T3.1')
+    expect(init.stderr()).not.toContain('T3.1')
     expect(existsSync(join(home, '.dsh'))).toBe(false)
   })
 })

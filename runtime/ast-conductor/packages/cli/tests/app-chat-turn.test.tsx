@@ -582,7 +582,7 @@ describe('App chatTurn wiring (M1c)', () => {
     expect(harness.store.load(session.id).session.agentSessions).toEqual({ ceo: firstSessionId })
   })
 
-  it('Ctrl-C cancels the active chatTurn, saves agentSessions and shuts down the conductor', async () => {
+  it('Ctrl-C cancels the active chatTurn without exiting, shows 已取消, and allows another turn; idle Ctrl-C exits', async () => {
     const workspace = tempDir('ast-chat-ws-')
     const store = new SessionStore(join(workspace, '.ast', 'chat-sessions'))
     const session = store.save(store.create({ mode: 'mock' }))
@@ -662,9 +662,63 @@ describe('App chatTurn wiring (M1c)', () => {
         )
       },
     }
+
+    const secondRunId = 'run-chat-after-cancel'
+    const secondReceipt = makeReceipt(secondRunId, { status: 'pending', agents: ['ceo'], children: [] })
+    async function* secondStream(): AsyncGenerator<ChatTurnEvent> {
+      yield {
+        runId: secondRunId,
+        seq: 1,
+        at: '2026-12-24T00:00:10.000Z',
+        state: 'chatting',
+        type: 'chat.turn.started',
+        chatId: session.id,
+        agent: 'ceo',
+        userMessage: '继续',
+      }
+      yield {
+        runId: secondRunId,
+        seq: 2,
+        at: '2026-12-24T00:00:11.000Z',
+        state: 'chatting',
+        type: 'text',
+        taskId: secondRunId,
+        role: 'ceo',
+        text: '取消后的第二轮回复',
+      }
+      yield {
+        runId: secondRunId,
+        seq: 3,
+        at: '2026-12-24T00:00:12.000Z',
+        state: 'done',
+        type: 'receipt',
+        receipt: secondReceipt,
+      }
+    }
+    const secondHandle: ChatTurnHandle = {
+      runId: secondRunId,
+      events: secondStream(),
+      result: Promise.resolve({
+        runId: secondRunId,
+        chatId: session.id,
+        agent: 'ceo',
+        status: 'succeeded',
+        text: '取消后的第二轮回复',
+        receipt: secondReceipt,
+        agents: ['ceo'],
+        children: [],
+        delegations: [],
+        agentSessions: mapping,
+      }),
+      cancel: () => {},
+    }
+    let turnCalls = 0
     const conductor = {
-      chatTurn: () => handle,
-      getReceipt: async () => receipt,
+      chatTurn: () => {
+        turnCalls += 1
+        return turnCalls === 1 ? handle : secondHandle
+      },
+      getReceipt: async (id: string) => (id === runId ? receipt : secondReceipt),
       getAgentSessions: () => mapping,
       closeChat: async () => {},
       shutdown: async () => {
@@ -704,14 +758,169 @@ describe('App chatTurn wiring (M1c)', () => {
         return false
       }
     })
+    const cancelledFrame = await waitForFrame(instance, (frame) => frame.includes('已取消'))
     expect(cancelReason).toBe('用户 Ctrl-C')
-    expect(shutdownCalls).toBeGreaterThanOrEqual(1)
+    expect(shutdownCalls).toBe(0)
+    expect(cancelledFrame).not.toContain('错误：用户 Ctrl-C')
+    expect(cancelledFrame).toContain('ceo ›')
+
+    // The prompt stays usable after cancellation: the next turn runs normally.
+    await submit(instance, '继续')
+    const continued = await waitForFrame(instance, (frame) => frame.includes('取消后的第二轮回复'))
+    expect(continued).toContain('已取消')
+    await waitForCondition(() => {
+      const run = store.load(session.id).session.runs.at(-1)
+      return run?.runId === secondRunId && run.status === 'succeeded'
+    })
 
     const persisted = store.load(session.id).session
     expect(persisted.agentSessions).toEqual(mapping)
-    const run = persisted.runs[persisted.runs.length - 1]
-    expect(run?.status).toBe('cancelled')
-    expect(run?.error?.code).toBe('AST_EXECUTOR_CANCELLED')
-    expect(run?.error?.message).toContain('用户 Ctrl-C')
+    expect(persisted.runs.map((run) => run.status)).toEqual(['cancelled', 'succeeded'])
+    const run = persisted.runs[0]!
+    expect(run.error?.code).toBe('AST_EXECUTOR_CANCELLED')
+    expect(run.error?.message).toContain('用户 Ctrl-C')
+
+    // Idle Ctrl-C now exits and shuts the conductor down.
+    instance.stdin.type('\x03')
+    await waitForCondition(() => shutdownCalls >= 1)
+    expect(shutdownCalls).toBeGreaterThanOrEqual(1)
+  })
+
+  it('clears the activity spinner when a tool ends instead of pinning the finished tool name', async () => {
+    const workspace = tempDir('ast-chat-ws-')
+    const store = new SessionStore(join(workspace, '.ast', 'chat-sessions'))
+    const session = store.save(store.create({ mode: 'mock' }))
+    const home = tempDir('ast-chat-home-')
+    const broker = new ApprovalBroker({ manifest })
+    const runId = 'run-activity'
+    const receipt = makeReceipt(runId, { status: 'pending', agents: ['ceo'] })
+    let markStarted!: () => void
+    const started = new Promise<void>((resolveStarted) => {
+      markStarted = resolveStarted
+    })
+    let releaseEnd!: () => void
+    const endGate = new Promise<void>((resolveEnd) => {
+      releaseEnd = resolveEnd
+    })
+    let markEnded!: () => void
+    const ended = new Promise<void>((resolveEnded) => {
+      markEnded = resolveEnded
+    })
+    let releaseObserve!: () => void
+    const observeGate = new Promise<void>((resolveObserve) => {
+      releaseObserve = resolveObserve
+    })
+    async function* stream(): AsyncGenerator<ChatTurnEvent> {
+      yield {
+        runId,
+        seq: 1,
+        at: '2026-12-24T00:00:01.000Z',
+        state: 'chatting',
+        type: 'chat.turn.started',
+        chatId: session.id,
+        agent: 'ceo',
+        userMessage: '跑工具',
+      }
+      yield {
+        runId,
+        seq: 2,
+        at: '2026-12-24T00:00:02.000Z',
+        state: 'running',
+        type: 'tool',
+        taskId: runId,
+        role: 'ceo',
+        name: 'skill',
+        phase: 'start',
+        input: { skill_id: 'competitive-analysis' },
+      }
+      markStarted()
+      await endGate
+      yield {
+        runId,
+        seq: 3,
+        at: '2026-12-24T00:00:03.000Z',
+        state: 'running',
+        type: 'tool',
+        taskId: runId,
+        role: 'ceo',
+        name: 'skill',
+        phase: 'end',
+        output: { loaded: true },
+      }
+      markEnded()
+      await observeGate
+      yield {
+        runId,
+        seq: 4,
+        at: '2026-12-24T00:00:04.000Z',
+        state: 'chatting',
+        type: 'text',
+        taskId: runId,
+        role: 'ceo',
+        text: '工具结束后的回答',
+      }
+      yield { runId, seq: 5, at: '2026-12-24T00:00:05.000Z', state: 'done', type: 'receipt', receipt }
+    }
+    const result: ChatTurnResult = {
+      runId,
+      chatId: session.id,
+      agent: 'ceo',
+      status: 'succeeded',
+      text: '工具结束后的回答',
+      receipt,
+      agents: ['ceo'],
+      children: [],
+      delegations: [],
+      agentSessions: { ceo: 'ast-ceo-activity' },
+    }
+    const handle: ChatTurnHandle = {
+      runId,
+      events: stream(),
+      result: Promise.resolve(result),
+      cancel: () => {},
+    }
+    const conductor = {
+      chatTurn: () => handle,
+      getReceipt: async () => receipt,
+      getAgentSessions: () => ({ ceo: 'ast-ceo-activity' }),
+      closeChat: async () => {},
+      shutdown: async () => {},
+      memoryReview: async () => ({ implemented: false, candidates: [] }),
+    } as unknown as Conductor
+
+    const instance = renderInk(
+      <App
+        session={session}
+        resumed={false}
+        mode="mock"
+        workspace={workspace}
+        configWorkspace={workspace}
+        conductor={conductor}
+        broker={broker}
+        sessionStore={store}
+        manifest={manifest}
+        model="mock"
+        version="1.2.3"
+        home={home}
+      />,
+      { columns: 100, rows: 32 },
+    )
+    instances.push(instance)
+    await settle()
+    await submit(instance, '跑工具')
+    await started
+    const running = await waitForFrame(instance, (frame) => frame.includes('工具 · ceo skill'))
+    expect(running).toContain('进行中')
+
+    releaseEnd()
+    await ended
+    const afterTool = await waitForFrame(
+      instance,
+      (frame) => !frame.includes('工具 · ceo skill') && frame.includes('处理中'),
+    )
+    expect(afterTool).toContain('✓ ceo skill · competitive-analysis 完成')
+
+    releaseObserve()
+    await waitForFrame(instance, (frame) => frame.includes('工具结束后的回答'))
   })
 })

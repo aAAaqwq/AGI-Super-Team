@@ -141,15 +141,17 @@ describe('App role switching, handover and prompt (M2 / AC14–AC16)', () => {
     await settle()
     expect(instance.lastFrame() ?? '').toContain('ceo ›')
 
-    // AC15 first: invalid targets show the index and leave ceo active.
+    // AC15 first: invalid targets show a short error + usage and leave ceo active.
     await submit(instance, '/agent xyz')
     const invalid = await waitForFrame(instance, (frame) => frame.includes('未知角色：xyz'))
-    expect(invalid).toContain('当前：ceo')
-    expect(invalid).toContain('12  cto')
+    expect(invalid).toContain('用法：/agent <id|序号>（不带参数查看索引）')
+    expect(invalid).not.toContain('CEO (Elon Musk)')
+    expect(invalid).not.toContain('12  cto')
     expect(invalid).toContain('ceo ›')
     await submit(instance, '/agent 99')
     const invalidIndex = await waitForFrame(instance, (frame) => frame.includes('未知角色：99'))
-    expect(invalidIndex).toContain('当前：ceo')
+    expect(invalidIndex).toContain('用法：/agent <id|序号>（不带参数查看索引）')
+    expect(invalidIndex).not.toContain('CEO (Elon Musk)')
     expect(invalidIndex).toContain('ceo ›')
     expect(harness.store.load(session.id).session.activeAgent).toBe('ceo')
 
@@ -369,7 +371,7 @@ describe('App role switching, handover and prompt (M2 / AC14–AC16)', () => {
     await submit(instance, '/team')
     const frame = await waitForFrame(instance, (text) => text.includes('最近一轮委派'))
     expect(frame).toContain('角色 cto、governor')
-    expect(frame).toContain('Governor：reject（未通过）')
+    expect(frame).toContain('Governor：未通过复核')
     expect(frame).toContain('证据不足，不能放行')
     expect(frame).toContain('角色 cfo')
     expect(frame).toContain('状态 failed')

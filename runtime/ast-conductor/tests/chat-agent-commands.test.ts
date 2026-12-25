@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { validateRuntimeManifest, type MemoryEntry, type Receipt, type RuntimeManifest } from '@ast/contracts'
 import type { Conductor } from '../packages/conductor/src/index.js'
 import { buildRoleIndex, formatRoleIndex, resolveRoleTarget } from '../packages/cli/src/commands/agent-index.js'
+import { displayWidth } from '../packages/cli/src/render/width.js'
 import { executeSlashCommand, SLASH_COMMANDS } from '../packages/cli/src/commands/chat-commands.js'
 import {
   advanceAgentSeen,
@@ -94,10 +95,31 @@ describe('manifest role index (M2 / §4.1)', () => {
     expect(resolveRoleTarget(manifest, '')).toEqual({ ok: false, reason: 'empty' })
 
     const rendered = formatRoleIndex(manifest, 'cto')
-    expect(rendered).toContain('当前：cto')
+    expect(rendered).toContain('当前角色：cto')
     expect(rendered).toContain('* 12  cto')
     expect(rendered).toContain('CEO (Elon Musk)')
     expect(rendered).toContain(manifest.roles.find((role) => role.id === 'cto')!.focus)
+  })
+
+  it('aligns index columns within 90 columns and truncates overlong focus text', () => {
+    const rendered = formatRoleIndex(manifest, 'governor')
+    const [header, ...rows] = rendered.split('\n')
+    expect(header).toBe('当前角色：governor')
+    const entries = buildRoleIndex(manifest)
+    const indexWidth = String(entries.length).length
+    const idWidth = Math.max(...entries.map((entry) => entry.id.length))
+    const nameWidth = Math.max(...entries.map((entry) => entry.name.length))
+    expect(rows).toHaveLength(entries.length)
+    for (const [position, row] of rows.entries()) {
+      const entry = entries[position]!
+      const marker = entry.id === 'governor' ? '*' : ' '
+      const prefix = `${marker} ${String(entry.index).padStart(indexWidth)}  ${entry.id.padEnd(idWidth)}  ${entry.name.padEnd(nameWidth)}  `
+      expect(row.startsWith(prefix)).toBe(true)
+      expect(displayWidth(row)).toBeLessThanOrEqual(90)
+    }
+    const governorRow = rows[entries.findIndex((entry) => entry.id === 'governor')]!
+    expect(governorRow).toContain('…')
+    expect(governorRow).not.toContain(manifest.roles.find((role) => role.id === 'governor')!.focus)
   })
 })
 
@@ -115,7 +137,7 @@ describe('/agent, /ceo, /ask commands (M2 / AC14–AC16)', () => {
 
     const listed = await executeSlashCommand('/agent', context({ session: saved }))
     expect(listed?.kind).toBe('info')
-    expect(listed?.text).toContain('当前：ceo')
+    expect(listed?.text).toContain('当前角色：ceo')
     expect(listed?.text).toContain('1  ceo')
     expect(listed?.text).toContain('12  cto')
     expect(listed?.effect).toBeUndefined()
@@ -132,11 +154,11 @@ describe('/agent, /ceo, /ask commands (M2 / AC14–AC16)', () => {
     expect(store.load('chat-switch').session.activeAgent).toBe('cto')
 
     const current = await executeSlashCommand('/agent', context({ session: { ...saved, activeAgent: 'cto' } }))
-    expect(current?.text).toContain('当前：cto')
+    expect(current?.text).toContain('当前角色：cto')
     expect(current?.text).toContain('* 12  cto')
   })
 
-  it('rejects unknown ids/indices with an error and the index, leaving activeAgent unchanged (AC15)', async () => {
+  it('rejects unknown ids/indices with a short error + usage without printing the index, leaving activeAgent unchanged (AC15)', async () => {
     const root = join(tempDir(), 'sessions')
     const store = new SessionStore(root)
     const saved = store.save(makeSession({ id: 'chat-bad-agent', activeAgent: 'ceo' }))
@@ -145,8 +167,9 @@ describe('/agent, /ceo, /ask commands (M2 / AC14–AC16)', () => {
       const result = await executeSlashCommand(bad, context({ session: saved, sessionStore: store }))
       expect(result?.kind).toBe('error')
       expect(result?.text).toContain('未知角色')
-      expect(result?.text).toContain('当前：ceo')
-      expect(result?.text).toContain('12  cto')
+      expect(result?.text).toContain('用法：/agent <id|序号>（不带参数查看索引）')
+      expect(result?.text).not.toContain('CEO (Elon Musk)')
+      expect(result?.text).not.toContain('12  cto')
       expect(result?.effect).toBeUndefined()
       expect(store.load('chat-bad-agent').session.activeAgent).toBe('ceo')
     }
@@ -154,6 +177,7 @@ describe('/agent, /ceo, /ask commands (M2 / AC14–AC16)', () => {
     const extra = await executeSlashCommand('/agent cto extra', context({ session: saved, sessionStore: store }))
     expect(extra?.kind).toBe('error')
     expect(extra?.text).toContain('用法：/agent')
+    expect(extra?.text).not.toContain('CEO (Elon Musk)')
     expect(store.load('chat-bad-agent').session.activeAgent).toBe('ceo')
   })
 
@@ -186,7 +210,8 @@ describe('/agent, /ceo, /ask commands (M2 / AC14–AC16)', () => {
     const unknown = await executeSlashCommand('/ask wizard 你好', context({ session }))
     expect(unknown?.kind).toBe('error')
     expect(unknown?.text).toContain('未知角色：wizard')
-    expect(unknown?.text).toContain('12  cto')
+    expect(unknown?.text).toContain('用法：/ask <id|序号> <消息>')
+    expect(unknown?.text).not.toContain('12  cto')
     expect(unknown?.effect).toBeUndefined()
   })
 })

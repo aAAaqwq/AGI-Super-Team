@@ -498,6 +498,37 @@ describe('ast chat help and preconditions', () => {
     expect(badTimeout.stderr()).toContain(AST_ERROR_CODES.AST_SCHEMA_INVALID)
   })
 
+  it('reports unknown options in Chinese with usage and guides --resume recovery', async () => {
+    const bogus = captureIo()
+    expect(await runChat(['--bogus'], {}, bogus.io)).toBe(1)
+    expect(bogus.stderr()).toContain('未知选项：--bogus')
+    expect(bogus.stderr()).toContain(AST_ERROR_CODES.AST_SCHEMA_INVALID)
+    expect(bogus.stderr()).toContain('运行 ast chat --help 查看用法')
+    expect(bogus.stderr()).not.toContain('Unknown option')
+
+    const root = tempRoot()
+    const missing = captureIo()
+    const code = await runChat(
+      [
+        '--workspace',
+        exampleWorkspace,
+        '--mock',
+        '--resume',
+        'chat-nope',
+        '--sessions-dir',
+        join(root, 'sessions'),
+      ],
+      { cwd: root, home: join(root, 'home'), env: {} },
+      missing.io,
+    )
+    expect(code).toBe(1)
+    expect(missing.stderr()).toContain(CLI_ERROR_CODES.AST_SESSION_NOT_FOUND)
+    expect(missing.stderr()).toContain('未找到会话：chat-nope')
+    expect(missing.stderr()).toContain('去掉 --resume 重新启动')
+    expect(missing.stderr()).toContain('/new')
+    expect(missing.stderr()).not.toContain('live 模式需要模型配置')
+  })
+
   it('main dispatches chat --help (dynamic TSX import) without network', async () => {
     forbidNetwork()
     let out = ''

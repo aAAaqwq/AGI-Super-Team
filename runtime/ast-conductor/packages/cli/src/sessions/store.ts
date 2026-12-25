@@ -129,6 +129,16 @@ export interface ChatSession {
   readonly agentSeen?: Readonly<Record<string, number>>
 }
 
+/**
+ * Role that produced an assistant message: message.agent wins, run.agent is the
+ * fallback for older records. Pre-M2 sessions return undefined.
+ */
+export function resolveMessageAgent(session: ChatSession, message: ChatMessage): string | undefined {
+  if (message.agent !== undefined && message.agent.trim().length > 0) return message.agent
+  if (message.runId === undefined) return undefined
+  return session.runs.find((run) => run.runId === message.runId)?.agent
+}
+
 export interface ChatSessionSummary {
   readonly id: string
   readonly createdAt: string
@@ -589,7 +599,7 @@ export class SessionStore {
     if (!existsSync(file)) {
       throw new CliError(
         CLI_ERROR_CODES.AST_SESSION_NOT_FOUND,
-        `未找到会话：${safeId}；可用 ast sessions list 查看本工作区会话`,
+        `未找到会话：${safeId}；可用 ast sessions list 查看本工作区会话；用 /new 新建会话`,
         { sessionId: safeId },
       )
     }

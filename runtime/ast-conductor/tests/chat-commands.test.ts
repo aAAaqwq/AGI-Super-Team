@@ -15,6 +15,8 @@ import {
 import type { Conductor } from '../packages/conductor/src/index.js'
 import { CLI_ERROR_CODES } from '../packages/cli/src/codes.js'
 import { executeSlashCommand, parseSlashCommand } from '../packages/cli/src/commands/chat-commands.js'
+import { chatItemsFromSession, formatSessionMarkdown } from '../packages/cli/src/render/chat.js'
+import { displayWidth } from '../packages/cli/src/render/width.js'
 import {
   SessionStore,
   resolveSessionsRoot,
@@ -196,32 +198,156 @@ describe('slash commands', () => {
     expect(result?.text).toContain('子 run child-run-1')
     expect(result?.text).toContain('角色 cto、cfo、governor')
     expect(result?.text).toContain('状态 succeeded')
-    expect(result?.text).toContain('回执 pending')
-    expect(result?.text).toContain('Governor：reject（未通过）')
-    expect(result?.text).toContain('证据不足')
+    expect(result?.text).not.toContain('回执 pending')
+    expect(result?.text).toContain('Governor：未通过复核 · 复核人 governor；证据不足')
     expect(result?.text).toContain('子 run child-run-2')
-    expect(result?.text).toContain('Governor：未要求复核')
+    expect(result?.text).toContain('状态 failed · 回执 failed')
+    expect(result?.text).toContain('Governor：无需复核')
     expect(result?.text).toContain('失败：cmo model failed [AST_EXECUTOR_FAILED]')
     expect(result?.text).toContain('children：child-run-1, child-run-2')
     expect(result?.text).not.toContain('task-1-ceo')
     expect(result?.text).not.toContain('competitive-analysis')
   })
 
-  it('/skills lists loaded skills; falls back to manifest info when no run exists', async () => {
+  it('/team shows a verified receipt but hides an incomplete pending one', async () => {
+    const base = sessionWithRun()
+    const delegated = base.runs[0]!
+    const session: ChatSession = {
+      ...base,
+      runs: [
+        {
+          ...delegated,
+          delegations: [
+            { ...delegated.delegations![0]!, childRunId: 'child-pending', receiptStatus: 'pending' },
+            { ...delegated.delegations![1]!, childRunId: 'child-verified', receiptStatus: 'verified', status: 'succeeded', error: null },
+          ],
+        },
+      ],
+    }
+    const result = await executeSlashCommand('/team', context({ session }))
+    expect(result?.text).toContain('子 run child-pending · 角色 cto、cfo、governor · 状态 succeeded\n')
+    expect(result?.text).not.toContain('回执 pending')
+    expect(result?.text).toContain('子 run child-verified · 角色 cmo · 状态 succeeded · 回执 verified')
+  })
+
+  it('/team finds the last run that actually delegated after follow-ups and /ask turns', async () => {
+    const base = sessionWithRun()
+    const delegated = base.runs[0]!
+    const { routing: _routing, ...delegatedWithoutRouting } = delegated
+    const followUp = {
+      ...delegatedWithoutRouting,
+      runId: 'run-follow-up',
+      goal: '追问',
+      agent: 'cto',
+      children: [],
+      delegations: [],
+    }
+    const session: ChatSession = { ...base, runs: [delegated, followUp] }
+    const result = await executeSlashCommand('/team', context({ session }))
+    expect(result?.text).toContain('最近一轮委派（run-1）')
+    expect(result?.text).toContain('子 run child-run-1')
+    expect(result?.text).not.toContain('最近一轮没有委派')
+
+    const running: ChatSession = {
+      ...base,
+      runs: [
+        delegated,
+        {
+          ...delegated,
+          runId: 'run-running',
+          status: 'running',
+          children: ['child-running'],
+          delegations: [
+            {
+              childRunId: 'child-running',
+              status: 'succeeded',
+              receiptStatus: 'pending',
+              primary: 'cto',
+              supporting: [],
+              roles: ['cto'],
+              governor: null,
+              error: null,
+            },
+          ],
+        },
+      ],
+    }
+    const inProgress = await executeSlashCommand('/team', context({ session: running }))
+    expect(inProgress?.text).toContain('进行中委派（run-running）')
+    expect(inProgress?.text).toContain('子 run child-running')
+
+    const runningWithoutDelegation: ChatSession = {
+      ...base,
+      runs: [delegated, { ...followUp, runId: 'run-running', status: 'running' }],
+    }
+    const fallback = await executeSlashCommand('/team', context({ session: runningWithoutDelegation }))
+    expect(fallback?.text).toContain('最近一轮委派（run-1）')
+
+    const childrenOnly: ChatSession = {
+      ...base,
+      runs: [{ ...delegated, delegations: [], children: ['child-only'] }],
+    }
+    const childrenResult = await executeSlashCommand('/team', context({ session: childrenOnly }))
+    expect(childrenResult?.text).toContain('子 run：child-only（无委派明细）')
+  })
+
+  it('/team says 尚未发生委派 when no run delegated, and translates pending governor reasons', async () => {
+    const base = sessionWithRun()
+    const noDelegations = await executeSlashCommand(
+      '/team',
+      context({ session: { ...base, runs: [{ ...base.runs[0]!, children: [], delegations: [] }] } }),
+    )
+    expect(noDelegations?.text).toBe('尚未发生委派。')
+    expect(noDelegations?.text).not.toContain('最近一轮没有委派')
+
+    const empty = await executeSlashCommand('/team', context({ session: { ...base, runs: [] } }))
+    expect(empty?.text).toBe('尚未发生委派；先发送一条任务。')
+
+    const pendingGovernor = sessionWithRun()
+    const governorRun = {
+      ...pendingGovernor.runs[0]!,
+      delegations: [
+        {
+          childRunId: 'child-pending',
+          status: 'succeeded' as const,
+          receiptStatus: 'pending' as const,
+          primary: 'cto',
+          supporting: [],
+          roles: ['cto', 'governor'],
+          governor: {
+            decision: 'pending',
+            reviewer: 'governor',
+            rationale: 'Missing structured governor.review tool event',
+          },
+          error: null,
+        },
+      ],
+    }
+    const pending = await executeSlashCommand(
+      '/team',
+      context({ session: { ...pendingGovernor, runs: [governorRun] } }),
+    )
+    expect(pending?.text).toContain('Governor：待定（未通过复核） · 复核人 governor；未收到结构化的复核结论')
+    expect(pending?.text).not.toContain('Missing structured governor.review tool event')
+  })
+
+  it('/skills lists loaded skills; falls back to the skills-list hint when no run exists', async () => {
     const loaded = await executeSlashCommand('/skills', context())
     expect(loaded?.text).toContain('competitive-analysis')
     expect(loaded?.text).toContain('api-design-patterns')
 
     const empty: ChatSession = { ...sessionWithRun(), runs: [] }
     const fallback = await executeSlashCommand('/skills', context({ session: empty }))
-    expect(fallback?.text).toContain('manifest')
+    expect(fallback?.text).toContain('尚无技能加载记录')
     expect(fallback?.text).toContain('ast skills list')
+    expect(fallback?.text).not.toContain('manifest')
   })
 
-  it('/memory reports the Phase E placeholder and lists implemented candidates', async () => {
+  it('/memory reports the placeholder and lists implemented candidates', async () => {
     const placeholder = await executeSlashCommand('/memory', context())
     expect(placeholder?.kind).toBe('info')
-    expect(placeholder?.text).toContain('Phase E')
+    expect(placeholder?.text).toBe('暂无待审候选记忆。')
+    expect(placeholder?.text).not.toContain('Phase E')
 
     const entry: MemoryEntry = {
       schemaVersion: 1,
@@ -289,6 +415,52 @@ describe('slash commands', () => {
     expect(unknown?.text).toContain('未知命令')
     expect(unknown?.text).toContain(CLI_ERROR_CODES.AST_UNKNOWN_COMMAND)
   })
+
+  it('/help aligns description columns within 100 columns', async () => {
+    const help = await executeSlashCommand('/help', context())
+    const lines = help?.text.split('\n') ?? []
+    const rows = lines.filter((line) => line.startsWith('  /'))
+    expect(rows.length).toBeGreaterThan(10)
+    const descriptionColumns = rows.map((line) => {
+      const match = /^  (.*?) {2,}(.+)$/.exec(line)
+      expect(match).not.toBeNull()
+      const description = match?.[2] ?? ''
+      return displayWidth(line.slice(0, line.length - description.length))
+    })
+    expect(new Set(descriptionColumns).size).toBe(1)
+    for (const line of lines) expect(displayWidth(line)).toBeLessThanOrEqual(100)
+  })
+
+  it('/history and /export attribute assistant turns to the role that answered', async () => {
+    const session: ChatSession = {
+      ...sessionWithRun(),
+      messages: [
+        { id: 'u1', role: 'user', text: '预算多少', at: '2026-12-23T00:00:00.000Z' },
+        {
+          id: 'a1',
+          role: 'assistant',
+          text: '预算充足',
+          at: '2026-12-23T00:00:01.000Z',
+          runId: 'run-cfo',
+          agent: 'cfo',
+        },
+      ],
+      runs: [
+        {
+          runId: 'run-cfo',
+          goal: '预算多少',
+          mode: 'mock',
+          startedAt: '2026-12-23T00:00:00.000Z',
+          status: 'succeeded',
+          agent: 'cfo',
+        },
+      ],
+    }
+    const history = await executeSlashCommand('/history', context({ session }))
+    expect(history?.text).toContain('助手 · cfo')
+    expect(history?.text).toContain('预算充足')
+    expect(formatSessionMarkdown(session)).toContain('## 助手（cfo）')
+  })
 })
 
 describe('session store', () => {
@@ -341,6 +513,8 @@ describe('session store', () => {
     expect(() => store.load('chat-missing')).toThrowError(
       expect.objectContaining({ code: CLI_ERROR_CODES.AST_SESSION_NOT_FOUND }),
     )
+    expect(() => store.load('chat-missing')).toThrowError(/\/new/)
+    expect(() => store.load('chat-missing')).toThrowError(/ast sessions list/)
 
     store.save(sessionWithRun())
     writeFileSync(join(root, 'chat-corrupt.json'), '{not json', 'utf8')
@@ -408,5 +582,27 @@ describe('session store', () => {
     expect(team?.text).toContain('child-run-1')
     expect(team?.text).not.toContain('task-1-ceo')
     expect(loaded.messages).toHaveLength(2)
+  })
+
+  it('restored transcript labels assistant items from message.agent or run.agent', () => {
+    const session: ChatSession = {
+      ...sessionWithRun(),
+      messages: [
+        { id: 'u1', role: 'user', text: '问题', at: '2026-12-23T00:00:00.000Z' },
+        { id: 'a1', role: 'assistant', text: '运行记录里的角色', at: '2026-12-23T00:00:01.000Z', runId: 'run-1' },
+        {
+          id: 'a2',
+          role: 'assistant',
+          text: '消息自带的角色',
+          at: '2026-12-23T00:00:02.000Z',
+          runId: 'run-unknown',
+          agent: 'cto',
+        },
+        { id: 'a3', role: 'assistant', text: '旧记录', at: '2026-12-23T00:00:03.000Z' },
+      ],
+    }
+    const items = chatItemsFromSession(session, { resumed: true })
+    const assistants = items.filter((item) => item.kind === 'assistant')
+    expect(assistants.map((item) => item.role)).toEqual(['ceo', 'cto', 'assistant'])
   })
 })

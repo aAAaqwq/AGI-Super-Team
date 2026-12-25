@@ -106,16 +106,21 @@ describe('M4 slash commands', () => {
     expect(result?.text).toContain('/new')
   })
 
-  it('/new creates and saves a session and switches to it', async () => {
+  it('/new creates and saves a session, clears the screen and switches to it', async () => {
     const base = tempDir()
     const store = new SessionStore(join(base, 'sessions'))
-    const result = await executeSlashCommand('/new', context({ sessionStore: store, mode: 'live' }))
+    const current = makeSession({ id: 'chat-previous' })
+    const result = await executeSlashCommand('/new', context({ session: current, sessionStore: store, mode: 'live' }))
     expect(result?.effect?.kind).toBe('switch-session')
     const effect = result?.effect
     if (effect?.kind !== 'switch-session') throw new Error('expected switch-session effect')
     expect(effect.resumed).toBe(false)
+    expect(effect.clear).toBe(true)
     expect(effect.session.id).toMatch(/^chat-/)
     expect(effect.session.mode).toBe('live')
+    expect(result?.text).toContain(`已新建会话 ${effect.session.id}`)
+    expect(result?.text).toContain('旧会话已释放')
+    expect(result?.text).toContain('/resume')
     expect(store.exists(effect.session.id)).toBe(true)
     expect(store.load(effect.session.id).session.id).toBe(effect.session.id)
   })
@@ -139,10 +144,14 @@ describe('M4 slash commands', () => {
     if (effect?.kind !== 'switch-session') throw new Error('expected switch-session effect')
     expect(effect.session.id).toBe('chat-b')
     expect(effect.resumed).toBe(true)
+    expect(effect.clear).toBe(true)
+    expect(loaded?.text).toBe('已恢复会话 chat-b')
 
     const missing = await executeSlashCommand('/resume chat-nope', ctx)
     expect(missing?.kind).toBe('error')
     expect(missing?.text).toContain(CLI_ERROR_CODES.AST_SESSION_NOT_FOUND)
+    expect(missing?.text).toContain('/new')
+    expect(missing?.text).not.toMatch(/\n\s+at /)
 
     const unsupported = await executeSlashCommand('/resume chat-a', context())
     expect(unsupported?.kind).toBe('error')
@@ -196,11 +205,57 @@ describe('M4 slash commands', () => {
     const custom = await executeSlashCommand('/export out/custom.md', ctx)
     expect(custom?.kind).toBe('info')
     expect(existsSync(join(workspace, 'out', 'custom.md'))).toBe(true)
+  })
+
+  it('/export refuses to overwrite an existing file and keeps its contents intact', async () => {
+    const workspace = tempDir()
+    const home = tempDir()
+    const session = makeSession({ id: 'chat-export-guard' })
+    const ctx = context({ session, workspace, home })
+
+    const existing = join(workspace, 'existing.md')
+    writeFileSync(existing, 'KEEP-ME', 'utf8')
+    const refused = await executeSlashCommand('/export existing.md', ctx)
+    expect(refused?.kind).toBe('error')
+    expect(refused?.text).toContain('目标文件已存在')
+    expect(refused?.text).toContain('existing.md')
+    expect(refused?.text).toContain(CLI_ERROR_CODES.AST_EXPORT_FAILED)
+    expect(refused?.text).toContain('换一个导出路径')
+    expect(refused?.text).toContain('删除该文件后重试')
+    expect(refused?.text).not.toContain('覆盖')
+    expect(readFileSync(existing, 'utf8')).toBe('KEEP-ME')
+
+    const firstDefault = await executeSlashCommand('/export', ctx)
+    expect(firstDefault?.kind).toBe('info')
+    const defaultPath = join(workspace, '.ast', 'exports', 'chat-export-guard.md')
+    const firstContent = readFileSync(defaultPath, 'utf8')
+    const secondDefault = await executeSlashCommand('/export', ctx)
+    expect(secondDefault?.kind).toBe('error')
+    expect(secondDefault?.text).toContain('目标文件已存在')
+    expect(readFileSync(defaultPath, 'utf8')).toBe(firstContent)
+  })
+
+  it('/export explains directory, non-directory parent and permission failures accurately', async () => {
+    const workspace = tempDir()
+    const home = tempDir()
+    const ctx = context({ session: makeSession({ id: 'chat-export-errors' }), workspace, home })
 
     mkdirSync(join(workspace, 'blocked'), { recursive: true })
-    const failure = await executeSlashCommand('/export blocked', ctx)
-    expect(failure?.kind).toBe('error')
-    expect(failure?.text).toContain(CLI_ERROR_CODES.AST_EXPORT_FAILED)
+    const directoryTarget = await executeSlashCommand('/export blocked', ctx)
+    expect(directoryTarget?.kind).toBe('error')
+    expect(directoryTarget?.text).toContain(CLI_ERROR_CODES.AST_EXPORT_FAILED)
+    expect(directoryTarget?.text).toContain('目标是一个目录')
+    expect(directoryTarget?.text).toContain('换一个导出路径')
+    expect(directoryTarget?.text).not.toMatch(/EISDIR|EEXIST|EACCES|ENOENT/)
+    expect(directoryTarget?.text).not.toContain('删除该文件')
+
+    writeFileSync(join(workspace, 'taken-file'), 'x', 'utf8')
+    const fileParent = await executeSlashCommand('/export taken-file/out.md', ctx)
+    expect(fileParent?.kind).toBe('error')
+    expect(fileParent?.text).toContain('上级路径不是目录')
+    expect(fileParent?.text).toContain(CLI_ERROR_CODES.AST_EXPORT_FAILED)
+    expect(fileParent?.text).not.toContain('EEXIST')
+    expect(fileParent?.text).not.toContain('删除该文件')
   })
 
   it('/model shows effective models and writes defaultModel for the next start', async () => {
@@ -272,6 +327,8 @@ describe('M4 slash commands', () => {
     expect(result?.text).toContain('AST doctor')
     expect(result?.text).toContain('结果：0 个错误')
     expect(result?.text).toContain('模型配置')
+    expect(result?.text).not.toContain('T3.1')
+    expect(result?.text).not.toContain('只读检查')
   })
 
   it('/cost states honestly that token usage is not recorded', async () => {

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
-import { Box, Text, useApp, useInput, useWindowSize } from 'ink'
+import { Box, Text, useApp, useInput, useStdout, useWindowSize } from 'ink'
 import type { ChatTurnDelegation, ChatTurnEvent, ChatTurnHandle, ChatTurnResult, Conductor } from '@ast/conductor'
 import type { ApprovalPromptResult, ApprovalPromptView } from '@ast/conductor/approval'
 import type { Receipt, RuntimeManifest } from '@ast/contracts'
@@ -22,17 +22,22 @@ import {
 } from '../commands/chat-commands.js'
 import { buildRoleIndex } from '../commands/agent-index.js'
 import { buildHandoverBlock, countVisibleMessages } from '../sessions/handover.js'
+import { displayWidth } from '../render/width.js'
 import { ApprovalPrompt } from './ApprovalPrompt.js'
 import { EventList, settleUnfinishedItems } from './EventList.js'
 import {
+  clearTerminalScreen,
   closeChatSafe,
   currentAgentSessions,
+  formatStartupBanner,
   normalizeSession,
   resolveSessionAgent,
   shutdownConductorSafe,
+  type TerminalClearStream,
 } from './chat-session.js'
-import { Mascot, type MascotState } from './Mascot.js'
+import { Mascot, shouldShowMascot, type MascotState } from './Mascot.js'
 import { PromptInput } from './PromptInput.js'
+import { layoutInput } from './input-layout.js'
 import {
   createInputState,
   reduceInput,
@@ -58,9 +63,41 @@ export interface ChatAppProps {
   readonly version?: string
   readonly home?: string
   readonly activeAgent?: string
+  /** Test hook: override the ANSI clear (default writes only on a TTY). */
+  readonly onClearScreen?: () => void
+  /** Test hook: observe <EventList> renders (Static once, remounts after resize/clear). */
+  readonly onRenderItem?: (item: ChatItem) => void
 }
 
 const SPINNER_FRAMES = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏']
+
+/** Leaves spare rows so Ink never thinks the active frame overflows the viewport. */
+export const TERMINAL_SAFETY_ROWS = 2
+export const RESIZE_DEBOUNCE_MS = 120
+const APPROVAL_BLOCK_ROWS = 10
+
+export interface ActiveRowsBudgetInput {
+  readonly windowRows: number
+  readonly columns: number
+  readonly busy: boolean
+  readonly inputRows: number
+  readonly hasCompletion: boolean
+  readonly hasApproval: boolean
+  readonly showHint: boolean
+}
+
+/**
+ * Active-region row budget: terminal rows minus the fixed chrome rendered
+ * below it (mascot, spinner, prompt/approval) and a small safety margin.
+ */
+export function computeActiveRowsBudget(input: ActiveRowsBudgetInput): number {
+  const mascotRows = shouldShowMascot(input.columns) ? 6 : 0
+  const spinnerRows = input.busy ? 2 : 0
+  const inputBlockRows = input.hasApproval
+    ? APPROVAL_BLOCK_ROWS
+    : 1 + Math.max(1, input.inputRows) + (input.showHint ? 1 : 0) + (input.hasCompletion ? 1 : 0)
+  return Math.max(3, input.windowRows - mascotRows - spinnerRows - inputBlockRows - TERMINAL_SAFETY_ROWS)
+}
 
 function Spinner({ label }: { readonly label: string }): ReactElement {
   const [frame, setFrame] = useState(0)
@@ -87,14 +124,14 @@ function withRunPatch(session: ChatSession, runId: string, patch: Partial<ChatRu
   }
 }
 
-function restoreItemsFor(session: ChatSession, resumed: boolean, mode: 'mock' | 'live'): ChatItem[] {
+function restoreItemsFor(session: ChatSession, resumed: boolean, mode: 'mock' | 'live', columns: number): ChatItem[] {
   const restored = chatItemsFromSession(session, { resumed })
   if (resumed) return restored
   return [
     {
       kind: 'system',
       id: 'welcome',
-      text: `会话 ${session.id} · 模式 ${mode} · /help 查看命令 · --resume ${session.id} 可恢复`,
+      text: formatStartupBanner(session, mode, columns),
       at: session.createdAt,
       tone: 'info',
     },
@@ -115,6 +152,7 @@ interface ActiveRun {
 export function App(props: ChatAppProps): ReactElement {
   const { conductor, broker, sessionStore, manifest, workspace, mode, session: initialSession } = props
   const { exit } = useApp()
+  const { stdout } = useStdout()
   const shutdownSignal = props.shutdownSignal
   const windowSize = useWindowSize()
   const columns = windowSize.columns > 0 ? windowSize.columns : 80
@@ -124,7 +162,9 @@ export function App(props: ChatAppProps): ReactElement {
   const initialAgent = resolveSessionAgent(initialSession, manifest, props.activeAgent)
   const normalizedInitialSession = normalizeSession(initialSession, initialAgent)
   const sessionRef = useRef<ChatSession>(normalizedInitialSession)
-  const [items, setItems] = useState<ChatItem[]>(() => restoreItemsFor(normalizedInitialSession, props.resumed, mode))
+  const [items, setItems] = useState<ChatItem[]>(() =>
+    restoreItemsFor(normalizedInitialSession, props.resumed, mode, columns),
+  )
   const itemsRef = useRef<ChatItem[]>(items)
   const [viewEpoch, setViewEpoch] = useState(0)
   const [inputState, setInputState] = useState<InputState>(() =>
@@ -144,6 +184,44 @@ export function App(props: ChatAppProps): ReactElement {
   const runPromiseRef = useRef<Promise<void> | undefined>(undefined)
   const shutdownRef = useRef(false)
   const mountedRef = useRef(true)
+
+  const clearTerminal = useCallback(() => {
+    if (props.onClearScreen !== undefined) {
+      props.onClearScreen()
+      return
+    }
+    clearTerminalScreen(stdout as unknown as TerminalClearStream)
+  }, [props.onClearScreen, stdout])
+  const clearTerminalRef = useRef(clearTerminal)
+  clearTerminalRef.current = clearTerminal
+
+  const lastSizeRef = useRef({ columns, rows: windowRows })
+  const resizeSeenInitialRef = useRef(false)
+  const resizeTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(() => {
+    if (!resizeSeenInitialRef.current) {
+      resizeSeenInitialRef.current = true
+      lastSizeRef.current = { columns, rows: windowRows }
+      return
+    }
+    const previous = lastSizeRef.current
+    if (previous.columns === columns && previous.rows === windowRows) return
+    // Remember the latest size immediately so a burst of resize events
+    // coalesces into one clear + Static remount at the settled width.
+    lastSizeRef.current = { columns, rows: windowRows }
+    if (resizeTimerRef.current !== undefined) clearTimeout(resizeTimerRef.current)
+    resizeTimerRef.current = setTimeout(() => {
+      resizeTimerRef.current = undefined
+      if (!mountedRef.current) return
+      clearTerminalRef.current()
+      setViewEpoch((value) => value + 1)
+    }, RESIZE_DEBOUNCE_MS)
+  }, [columns, windowRows])
+  useEffect(() => {
+    return () => {
+      if (resizeTimerRef.current !== undefined) clearTimeout(resizeTimerRef.current)
+    }
+  }, [])
 
   const setItemsSafe = useCallback((next: ChatItem[]) => {
     itemsRef.current = next
@@ -422,13 +500,15 @@ export function App(props: ChatAppProps): ReactElement {
               setActivity(`流式输出 · ${event.role}`)
               break
             case 'task.status':
-              setActivity(event.status === 'running' ? `执行中 · ${event.role}` : '收尾')
+              setActivity(event.status === 'running' ? `执行中 · ${event.role}` : undefined)
               break
             case 'tool':
-              setActivity(`工具 · ${event.role} ${event.name}`)
+              // Activity must not stay pinned to a finished tool (e.g. an old
+              // child skill row) while the parent waits for the next event.
+              setActivity(event.phase === 'start' ? `工具 · ${event.role} ${event.name}` : undefined)
               break
             case 'delegation':
-              setActivity(`委派 · ${event.role} → ${event.toRole}`)
+              setActivity(undefined)
               break
             case 'delegation.started':
               setActivity(
@@ -446,14 +526,14 @@ export function App(props: ChatAppProps): ReactElement {
                 governor: event.governor ?? null,
                 error: event.error ?? null,
               })
-              setActivity('收尾')
+              setActivity(undefined)
               break
             case 'receipt':
               latestReceipt = event.receipt
-              setActivity('收尾')
+              setActivity(undefined)
               break
             case 'error':
-              setActivity('处理错误')
+              setActivity(undefined)
               break
             case 'artifact':
               break
@@ -495,7 +575,7 @@ export function App(props: ChatAppProps): ReactElement {
               item.code === code &&
               item.message === message,
           )
-          if (!alreadyShown) {
+          if (runStatus !== 'cancelled' && !alreadyShown) {
             appendItem({
               kind: 'error',
               id: `error-${runId}`,
@@ -522,7 +602,7 @@ export function App(props: ChatAppProps): ReactElement {
             item.code === info.code &&
             item.message === message,
         )
-        if (!alreadyShown) {
+        if (runStatus !== 'cancelled' && !alreadyShown) {
           appendItem({
             kind: 'error',
             id: `error-${runId}`,
@@ -534,6 +614,7 @@ export function App(props: ChatAppProps): ReactElement {
         }
       } finally {
         try {
+          if (runStatus === 'cancelled') appendSystem('已取消', 'info')
           if (latestReceipt === null) {
             try {
               latestReceipt = await conductor.getReceipt(runId)
@@ -682,10 +763,23 @@ export function App(props: ChatAppProps): ReactElement {
           sessionRef.current = normalizedTarget
           activeAgentRef.current = targetAgent
           setActiveAgent(targetAgent)
-          setItemsSafe(restoreItemsFor(normalizedTarget, result.effect.resumed, mode))
+          const switched = result.effect
+          if (switched.clear) clearTerminal()
+          // Session switches render the target's history from scratch; the
+          // command's confirmation line is appended as the last item so it is
+          // never swallowed by the early return below.
+          const baseItems = switched.resumed
+            ? chatItemsFromSession(normalizedTarget, { resumed: false })
+            : switched.clear
+              ? []
+              : restoreItemsFor(normalizedTarget, false, mode, columns)
+          setItemsSafe(baseItems)
           resetInputState(normalizedTarget)
           setViewEpoch((value) => value + 1)
           setRunOutcome('idle')
+          if (result.text.length > 0) {
+            appendSystem(result.text, result.kind === 'error' ? 'error' : 'info')
+          }
           return
         }
         if (result.effect?.kind === 'set-agent') {
@@ -718,6 +812,7 @@ export function App(props: ChatAppProps): ReactElement {
           return
         }
         if (result.effect?.kind === 'clear') {
+          clearTerminal()
           setItemsSafe([])
           setViewEpoch((value) => value + 1)
           setRunOutcome('idle')
@@ -754,6 +849,8 @@ export function App(props: ChatAppProps): ReactElement {
     },
     [
       appendSystem,
+      clearTerminal,
+      columns,
       conductor,
       gracefulShutdown,
       manifest,
@@ -780,8 +877,22 @@ export function App(props: ChatAppProps): ReactElement {
     [handleSubmit],
   )
 
+  const cancelActiveTurn = useCallback((): boolean => {
+    const active = activeRef.current
+    const pending = pendingRef.current
+    if (active === undefined && pending === undefined) return false
+    active?.handle.cancel('用户 Ctrl-C')
+    broker.cancelPending()
+    pending?.settle({ granted: false, note: '用户中断（Ctrl-C）' })
+    setActivity('正在取消…')
+    return true
+  }, [broker])
+
   useInput((inputChar, key) => {
-    if (key.ctrl && inputChar === 'c') void gracefulShutdown()
+    if (!(key.ctrl && inputChar === 'c')) return
+    // An in-flight turn cancels and returns to the prompt; Ctrl-C only exits
+    // once the session is idle.
+    if (!cancelActiveTurn()) void gracefulShutdown()
   })
 
   const mascotState: MascotState =
@@ -789,15 +900,36 @@ export function App(props: ChatAppProps): ReactElement {
       ? 'thinking'
       : runOutcome === 'succeeded'
         ? 'done'
-        : runOutcome === 'failed' || runOutcome === 'cancelled'
+        : runOutcome === 'failed'
           ? 'error'
           : 'waiting'
   const modelLabel = props.model ?? (mode === 'mock' ? 'mock' : '未知模型')
   const agentLabel = activeAgent
+  const promptLabel = `${activeAgent} › `
+  const inputWrapWidth = Math.max(1, columns - displayWidth(promptLabel))
+  const inputRows = layoutInput(inputState.value, inputState.cursor, inputWrapWidth, { maxRows: inputMaxRows }).rows.length
+  const showHint = inputState.value.length === 0 && !busy && inputState.completion === undefined
+  const activeRows = computeActiveRowsBudget({
+    windowRows,
+    columns,
+    busy,
+    inputRows,
+    hasCompletion: inputState.completion !== undefined,
+    hasApproval: pendingApproval !== undefined,
+    showHint,
+  })
 
   return (
     <Box flexDirection="column">
-      <EventList key={viewEpoch} items={items} busy={busy} activeRunId={activeRunId} width={columns} />
+      <EventList
+        key={viewEpoch}
+        items={items}
+        busy={busy}
+        activeRunId={activeRunId}
+        width={columns}
+        rows={activeRows}
+        {...(props.onRenderItem !== undefined ? { onRenderItem: props.onRenderItem } : {})}
+      />
       <Mascot
         state={mascotState}
         version={props.version ?? '0.0.0'}
@@ -824,7 +956,7 @@ export function App(props: ChatAppProps): ReactElement {
             active
             busy={busy}
             maxRows={inputMaxRows}
-            prompt={`${activeAgent} › `}
+            prompt={promptLabel}
           />
         </Box>
       )}

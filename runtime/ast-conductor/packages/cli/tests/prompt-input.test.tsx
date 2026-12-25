@@ -26,10 +26,12 @@ function InputHarness({
   width = 40,
   initialValue = '',
   showSubmitted = true,
+  completionConfig = completion,
 }: {
   readonly width?: number
   readonly initialValue?: string
   readonly showSubmitted?: boolean
+  readonly completionConfig?: CompletionConfig
 }): ReactElement {
   const [state, setState] = useState<InputState>(() => createInputState({ initialValue }))
   const stateRef = useRef(state)
@@ -44,7 +46,7 @@ function InputHarness({
   }, [])
   return (
     <>
-      <PromptInput state={state} onAction={applyAction} width={width} completion={completion} />
+      <PromptInput state={state} onAction={applyAction} width={width} completion={completionConfig} />
       {showSubmitted ? <Text>{`SUBMITTED:${submitted.join('|')}`}</Text> : null}
     </>
   )
@@ -187,5 +189,166 @@ describe('PromptInput (Ink)', () => {
     for (const line of resized) {
       expect(stringWidth(line)).toBeLessThanOrEqual(8)
     }
+  })
+
+  it('moves within multiline input with up/down before history and restores the draft from the last line', async () => {
+    const instance = mount(<InputHarness showSubmitted={false} />)
+    await settle()
+    instance.stdin.type('older')
+    instance.stdin.type('\r')
+    await settle()
+    expect(cleanFrame(instance)).not.toContain('older')
+
+    instance.stdin.type('line1')
+    instance.stdin.type('\u001B[13;2u')
+    instance.stdin.type('line2')
+    await settle()
+    expect(cleanFrame(instance)).toContain('line1')
+    expect(cleanFrame(instance)).toContain('line2')
+
+    // Up on the last row moves within the draft, not into history.
+    instance.stdin.type('\u001B[A')
+    await settle()
+    expect(cleanFrame(instance)).not.toContain('older')
+    instance.stdin.type('X')
+    await settle()
+    expect(cleanFrame(instance)).toContain('line1X')
+    expect(cleanFrame(instance)).toContain('line2')
+    expect(cleanFrame(instance)).not.toContain('older')
+
+    // Down moves to the next row and clamps the longer column to its length.
+    instance.stdin.type('\u001B[B')
+    await settle()
+    instance.stdin.type('Y')
+    await settle()
+    expect(cleanFrame(instance)).toContain('line2Y')
+
+    // Up on the first row enters history and saves the multiline draft.
+    instance.stdin.type('\u001B[A')
+    instance.stdin.type('\u001B[A')
+    await settle()
+    expect(cleanFrame(instance)).toContain('older')
+    expect(cleanFrame(instance)).not.toContain('line1X')
+
+    // Down on the single-line history entry restores the multiline draft.
+    instance.stdin.type('\u001B[B')
+    await settle()
+    expect(cleanFrame(instance)).toContain('line1X')
+    expect(cleanFrame(instance)).toContain('line2Y')
+  })
+
+  it('moves across CJK wrapped rows with up/down instead of walking history', async () => {
+    const width = 8
+    const instance = mount(<InputHarness width={width} showSubmitted={false} />, width)
+    await settle()
+    instance.stdin.type('older')
+    instance.stdin.type('\r')
+    await settle()
+
+    instance.stdin.type('一二三四五六七八')
+    await settle()
+    expect(cleanFrame(instance)).toContain('四五六')
+
+    instance.stdin.type('\u001B[A') // row 3 col 4 -> row 2 col 4 (before 六)
+    await settle()
+    expect(cleanFrame(instance)).not.toContain('older')
+    instance.stdin.type('X')
+    await settle()
+    expect(cleanFrame(instance)).toContain('四五X')
+    expect(cleanFrame(instance)).not.toContain('older')
+
+    instance.stdin.type('\u001B[A') // row 3 col 0 -> row 2 col 0 (before 四)
+    await settle()
+    instance.stdin.type('A')
+    await settle()
+    expect(cleanFrame(instance)).toContain('A四五X')
+    expect(cleanFrame(instance)).not.toContain('older')
+
+    instance.stdin.type('\u001B[B') // row 2 col 1 -> row 3 col 1, clamped before 六
+    await settle()
+    instance.stdin.type('B')
+    await settle()
+    expect(cleanFrame(instance)).toContain('B六七')
+  })
+
+  it('shows completion candidates with the active one marked and cycles on Tab', async () => {
+    const instance = mount(<InputHarness width={40} showSubmitted={false} />)
+    await settle()
+    instance.stdin.type('/')
+    await settle()
+    instance.stdin.type('\t')
+    await settle()
+    const first = cleanFrame(instance)
+    expect(first).toContain('▸ /route')
+    expect(first).toContain('/team')
+    expect(first).toContain('/help')
+    expect(first).toContain('/history')
+    expect(first.split('\n').filter((line) => line.includes('▸'))).toHaveLength(1)
+
+    instance.stdin.type('\t')
+    await settle()
+    const second = cleanFrame(instance)
+    expect(second).toContain('▸ /team')
+    expect(second).not.toContain('▸ /route')
+
+    const single = mount(<InputHarness width={40} showSubmitted={false} />)
+    await settle()
+    single.stdin.type('/he')
+    await settle()
+    single.stdin.type('\t')
+    await settle()
+    expect(cleanFrame(single)).toContain('▸ /help')
+  })
+
+  it('keeps candidate rows within 80 columns and truncates long lists around the selection', async () => {
+    const many: CompletionConfig = {
+      commands: Array.from({ length: 24 }, (_, index) => `/command-${String(index).padStart(2, '0')}-long-name`),
+    }
+    const width = 80
+    const instance = mount(<InputHarness width={width} showSubmitted={false} completionConfig={many} />, width)
+    await settle()
+    instance.stdin.type('/')
+    await settle()
+    instance.stdin.type('\t')
+    await settle()
+    const lines = cleanFrame(instance).split('\n')
+    for (const line of lines) expect(stringWidth(line)).toBeLessThanOrEqual(width)
+    const candidateLines = lines.filter((line) => line.includes('▸'))
+    expect(candidateLines).toHaveLength(1)
+    expect(candidateLines[0]).toContain('▸ /command-00-long-name')
+    expect(candidateLines[0]).toContain('…')
+
+    instance.stdin.type('\t')
+    await settle()
+    const nextLines = cleanFrame(instance).split('\n')
+    for (const line of nextLines) expect(stringWidth(line)).toBeLessThanOrEqual(width)
+    expect(nextLines.some((line) => line.includes('▸ /command-01-long-name'))).toBe(true)
+  })
+
+  it('shows a short no-match hint on Tab without candidates and clears it on edit', async () => {
+    const instance = mount(<InputHarness width={40} showSubmitted={false} />)
+    await settle()
+    instance.stdin.type('/agent zz')
+    await settle()
+    instance.stdin.type('\t')
+    await settle()
+    let visible = cleanFrame(instance)
+    expect(visible).toContain('无匹配命令/角色')
+    expect(visible).toContain('/agent zz')
+
+    instance.stdin.type('x')
+    await settle()
+    visible = cleanFrame(instance)
+    expect(visible).not.toContain('无匹配命令/角色')
+    expect(visible).toContain('/agent zzx')
+
+    const unknown = mount(<InputHarness width={40} showSubmitted={false} />)
+    await settle()
+    unknown.stdin.type('/zz')
+    await settle()
+    unknown.stdin.type('\t')
+    await settle()
+    expect(cleanFrame(unknown)).toContain('无匹配命令/角色')
+    expect(cleanFrame(unknown)).toContain('/zz')
   })
 })

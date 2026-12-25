@@ -1012,7 +1012,7 @@ export function buildDoctorReport(
         id: 'credentials',
         status: 'warn',
         title: '模型密钥环境变量',
-        detail: `环境变量 ${models.apiKeyEnv} 未设置（missing (redacted)）；密钥只从环境变量读取，不写入配置或日志`,
+        detail: `环境变量 ${models.apiKeyEnv} 未设置（missing (redacted)）`,
         code: CLI_ERROR_CODES.AST_MISSING_CREDENTIAL,
         data: { apiKeyEnv: models.apiKeyEnv, presence },
       })
@@ -1039,7 +1039,7 @@ export function buildDoctorReport(
       id: 'profile',
       status: 'ok',
       title: `profile ${DEFAULT_PROFILE_NAME}`,
-      detail: `${dshHomeLabel}/profiles/${DEFAULT_PROFILE_NAME} 存在（只读检查）`,
+      detail: `${dshHomeLabel}/profiles/${DEFAULT_PROFILE_NAME} 存在`,
       data: {
         dshHomeLabel,
         dshHomeExists: true,
@@ -1052,7 +1052,7 @@ export function buildDoctorReport(
       id: 'profile',
       status: 'warn',
       title: `profile ${DEFAULT_PROFILE_NAME} 未初始化`,
-      detail: `${dshHomeLabel} ${dshHomeExists ? '存在' : '不存在'}；${dshHomeLabel}/profiles/${DEFAULT_PROFILE_NAME} 不存在。本次仅只读检查，未创建/覆盖任何文件；ast doctor --init-profile 由 T3.1 实现`,
+      detail: `${dshHomeLabel} ${dshHomeExists ? '存在' : '不存在'}；${dshHomeLabel}/profiles/${DEFAULT_PROFILE_NAME} 不存在`,
       code: CLI_ERROR_CODES.AST_PROFILE_MISSING,
       data: {
         dshHomeLabel,
@@ -1122,7 +1122,7 @@ export function renderDoctorReport(report: DoctorReport): string {
       .join('；')
     lines.push(`sources: ${sourceText}`)
     if (!effective.applied) {
-      lines.push('提示：未发现可应用的 .ast overlay；以上均为 canonical 配置（可在 workspace 的 .ast/config.json + .ast/roles + .ast/skills 中定义）。')
+      lines.push('未发现可应用的 .ast overlay；当前使用 canonical 配置。')
     }
     if (effective.error !== undefined) {
       lines.push(`error: ${effective.error.message} [${effective.error.code}]`)
@@ -1158,7 +1158,7 @@ Options:
   --workspace <dir>  Project workspace containing .ast/ (default: current directory)
   --json             Print a machine-readable report
   --strict           Exit non-zero on warnings (e.g. unsupported Node)
-  --init-profile     Reserved for T3.1 (not implemented; performs no writes)
+  --init-profile     Not implemented yet
   -h, --help         Show this help`
 
 export interface DoctorIo {
@@ -1223,8 +1223,7 @@ export function runDoctor(
   }
 
   if (flags.initProfile) {
-    const message =
-      'ast doctor --init-profile 由 T3.1 实现；本版本不创建/修改任何 profile 或 DSH_HOME 文件'
+    const message = 'ast doctor --init-profile 尚未实现'
     if (flags.json) {
       io.writeStdout(
         `${JSON.stringify(

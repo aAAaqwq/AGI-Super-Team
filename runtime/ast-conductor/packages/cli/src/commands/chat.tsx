@@ -14,7 +14,8 @@ import { MockExecutor } from '@ast/executors/mock'
 import { AST_ERROR_CODES, AstError, type RuntimeManifest } from '@ast/contracts'
 import { loadAstModelConfig } from '@ast/runtime-dsh/provider-config'
 import { ApprovalBroker, ApprovalScriptedExecutor, type ScriptedApprovalTrigger } from '../approval/bridge.js'
-import { CliError, formatErrorLine, parsePositiveIntOption } from '../errors.js'
+import { CLI_ERROR_CODES } from '../codes.js'
+import { CliError, errorInfo, formatErrorLine, messageOf, parsePositiveIntOption } from '../errors.js'
 import { DEFAULT_PROFILE_NAME } from '../paths.js'
 import { buildMockDecision, buildMockScripts } from './run.js'
 import { loadWorkspaceContext, resolveRunRoot } from '../workspace.js'
@@ -55,8 +56,8 @@ Live mode (without --mock) requires model config in ~/.ast/config.json,
 defaultModel), the apiKeyEnv environment variable, and a dsh profile. Live
 mode never runs unless you omit --mock explicitly. Session files live under
 <workspace>/.ast/dsh-home/<chat-id>/ and survive Ctrl-C for --resume.
-Ctrl-C cancels the active turn (closing dsh subprocesses), saves the session
-state and exits cleanly.
+Ctrl-C cancels the active turn (closing dsh subprocesses) and returns to the
+prompt; when idle, Ctrl-C saves the session state and exits cleanly.
 
 Examples:
   ast chat --workspace examples/project-overlay --mock
@@ -323,12 +324,28 @@ export function buildChatRuntime(
   }
 }
 
+function chatArgErrorText(error: unknown): string {
+  const message = messageOf(error)
+  const unknownOption = /Unknown option '([^']+)'/.exec(message)
+  if (unknownOption !== null) {
+    return `未知选项：${unknownOption[1] ?? ''} [${AST_ERROR_CODES.AST_SCHEMA_INVALID}]`
+  }
+  const missingArgument = /Option '([^']+)' argument missing/.exec(message)
+  if (missingArgument !== null) {
+    return `选项 ${missingArgument[1] ?? ''} 缺少取值 [${AST_ERROR_CODES.AST_SCHEMA_INVALID}]`
+  }
+  if (/Unexpected argument/.test(message)) {
+    return `不支持的参数 [${AST_ERROR_CODES.AST_SCHEMA_INVALID}]`
+  }
+  return formatErrorLine(error)
+}
+
 export async function runChat(argv: string[], deps: ChatDeps = {}, io: ChatIo = defaultIo): Promise<number> {
   let flags: ChatFlags
   try {
     flags = parseChatArgs(argv)
   } catch (error) {
-    io.writeStderr(`${formatErrorLine(error)}\n运行 ast chat --help 查看用法\n`)
+    io.writeStderr(`${chatArgErrorText(error)}\n运行 ast chat --help 查看用法\n`)
     return 1
   }
   if (flags.help) {
@@ -342,7 +359,9 @@ export async function runChat(argv: string[], deps: ChatDeps = {}, io: ChatIo = 
   } catch (error) {
     const line = formatErrorLine(error)
     io.writeStderr(`${line}\n`)
-    if (!flags.mock) {
+    if (errorInfo(error).code === CLI_ERROR_CODES.AST_SESSION_NOT_FOUND) {
+      io.writeStderr('去掉 --resume 重新启动，或进入会话后用 /new 新建会话。\n')
+    } else if (!flags.mock) {
       io.writeStderr('live 模式需要模型配置；离线演练可加 --mock（不访问网络）。\n')
     }
     return 1

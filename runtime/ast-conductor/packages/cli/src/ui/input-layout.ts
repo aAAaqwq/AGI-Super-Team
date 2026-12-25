@@ -120,3 +120,26 @@ export function layoutInput(
     cursorOffsetInRow,
   }
 }
+
+export function moveCursorVertically(
+  value: string,
+  cursor: number,
+  direction: 'up' | 'down',
+  width: number,
+): number | null {
+  const layout = layoutInput(value, cursor, width)
+  const targetRow = layout.rows[layout.cursorRow + (direction === 'up' ? -1 : 1)]
+  if (targetRow === undefined) return null
+  return offsetAtDisplayColumn(targetRow, layout.cursorCol)
+}
+
+function offsetAtDisplayColumn(row: InputLayoutRow, column: number): number {
+  let width = 0
+  let offset = row.start
+  for (const segment of segmentGraphemes(row.text)) {
+    if (width + segment.width > column) break
+    width += segment.width
+    offset = row.start + segment.end
+  }
+  return offset
+}
