@@ -76,10 +76,11 @@ function renderInlineBlock(
   text: string,
   width: number,
   baseStyles: readonly MarkdownStyle[] = [],
+  avoidOrphanLines = false,
 ): MarkdownLine[] {
   const spans = parseInline(text, baseStyles)
   if (spans.length === 0) return [EMPTY_MARKDOWN_LINE]
-  return wrapSpans(spans, width, { breakMode: 'prose', trimTrailingSpaces: true })
+  return wrapSpans(spans, width, { breakMode: 'prose', trimTrailingSpaces: true, avoidOrphanLines })
 }
 
 function renderHeading(text: string, level: number, width: number): MarkdownLine[] {
@@ -96,7 +97,7 @@ function renderQuote(content: string, width: number): MarkdownLine[] {
   if (trimmed.length === 0) {
     return [{ spans: [{ text: prefix.trimEnd(), styles: ['quote'] }] }]
   }
-  const wrapped = renderInlineBlock(trimmed, available, ['quote'])
+  const wrapped = renderInlineBlock(trimmed, available, ['quote'], true)
   const indent = ' '.repeat(prefixWidth)
   return wrapped.map((line, index) => ({
     spans:
@@ -118,7 +119,7 @@ function renderListLine(match: RegExpExecArray, width: number): MarkdownLine[] {
   if (content.trim().length === 0) {
     return [{ spans: [{ text: prefix.trimEnd(), styles: ['listBullet'] }] }]
   }
-  const wrapped = renderInlineBlock(content, available)
+  const wrapped = renderInlineBlock(content, available, [], true)
   const continuation = ' '.repeat(prefixWidth)
   return wrapped.map((line, index) => ({
     spans:
@@ -230,6 +231,57 @@ function padCellSpans(spans: readonly MarkdownSpan[], width: number, align: Text
   return result
 }
 
+/**
+ * Smallest width a content-bearing table column may shrink to: six CJK
+ * characters or a monospace identifier. Below this, cells wrap into
+ * single-character lines, so a table that cannot honour this floor for every
+ * column degrades to per-row cards instead of squeezing.
+ */
+const MIN_COLUMN_WIDTH = 12
+
+function sumWidths(widths: readonly number[]): number {
+  return widths.reduce((total, width) => total + width, 0)
+}
+
+/**
+ * Allocates `available` content cells across columns from their natural
+ * (unwrapped) content width. Short columns keep their full width; when space
+ * runs out only the widest columns shrink, never below the readable floor.
+ * Returns null when the floor cannot be honoured for every column, telling the
+ * caller to fall back to a non-grid layout instead of squeezing cells.
+ */
+function allocateColumnWidths(
+  naturalWidths: readonly number[],
+  available: number,
+): number[] | null {
+  const naturalTotal = sumWidths(naturalWidths)
+  if (naturalTotal <= available) return [...naturalWidths]
+
+  const minWidths = naturalWidths.map((natural) => Math.min(natural, MIN_COLUMN_WIDTH))
+  if (available < sumWidths(minWidths)) return null
+
+  const widths = [...naturalWidths]
+  let total = naturalTotal
+  while (total > available) {
+    let widest = -1
+    for (let column = 0; column < widths.length; column += 1) {
+      const current = widths[column] ?? 0
+      if (current <= (minWidths[column] ?? 0)) continue
+      if (widest === -1 || current > (widths[widest] ?? 0)) widest = column
+    }
+    if (widest === -1) return null
+    widths[widest] = (widths[widest] ?? 0) - 1
+    total -= 1
+  }
+  return widths
+}
+
+const TABLE_CELL_WRAP_OPTIONS = {
+  breakMode: 'prose',
+  trimTrailingSpaces: true,
+  avoidOrphanLines: true,
+} as const
+
 function buildTableRow(
   cells: readonly (readonly MarkdownSpan[])[],
   widths: readonly number[],
@@ -239,7 +291,7 @@ function buildTableRow(
   const wrapped = cells.map((cellSpans, column) => {
     const styled = header ? addStylesToSpans(cellSpans, ['tableHeader']) : cellSpans
     const width = widths[column] ?? 1
-    const lines = wrapSpans(styled, width, { breakMode: 'prose', trimTrailingSpaces: true })
+    const lines = wrapSpans(styled, width, TABLE_CELL_WRAP_OPTIONS)
     return lines.length > 0 ? lines : [EMPTY_MARKDOWN_LINE]
   })
   const height = Math.max(1, ...wrapped.map((lines) => lines.length))
@@ -258,6 +310,98 @@ function buildTableRow(
   return rows
 }
 
+const CARD_FIELD_SEPARATOR = ' · '
+const CARD_CONTINUATION_INDENT = '  '
+
+function joinFieldSpans(
+  fields: readonly (readonly MarkdownSpan[])[],
+  start: number,
+  end: number,
+): MarkdownSpan[] {
+  const spans: MarkdownSpan[] = []
+  for (let index = start; index < end; index += 1) {
+    if (index > start) spans.push({ text: CARD_FIELD_SEPARATOR, styles: ['tableBorder'] })
+    spans.push(...(fields[index] ?? []))
+  }
+  return mergeSpans(spans)
+}
+
+/** Greedily starts new header lines whenever the next field would overflow. */
+function packFieldRuns(
+  fieldWidths: readonly number[],
+  budget: number,
+  indentWidth: number,
+  separatorWidth: number,
+): number[] | null {
+  const starts = [0]
+  let used = 0
+  for (let index = 0; index < fieldWidths.length; index += 1) {
+    const width = fieldWidths[index] ?? 0
+    const continuation = starts.length > 1
+    const lineBudget = continuation ? budget - indentWidth : budget
+    if (used === 0) {
+      if (width > lineBudget) return null
+      used = width
+      continue
+    }
+    if (used + separatorWidth + width <= lineBudget) {
+      used += separatorWidth + width
+      continue
+    }
+    if (width > budget - indentWidth) return null
+    starts.push(index)
+    used = width
+  }
+  return starts
+}
+
+/**
+ * Fallback-card summary row: keeps fields joined by ` · ` and, when the row
+ * would wrap, balances the split across lines at field boundaries with a
+ * two-space continuation indent instead of leaving the last field alone.
+ * Returns null when a single field is too wide, telling the caller to fall
+ * back to generic prose wrapping.
+ */
+function wrapCardHeaderFields(
+  fields: readonly (readonly MarkdownSpan[])[],
+  width: number,
+): MarkdownLine[] | null {
+  if (fields.length === 0) return null
+  const fieldWidths = fields.map((field) => spansWidth(field))
+  const separatorWidth = displayWidth(CARD_FIELD_SEPARATOR)
+  const indentWidth = displayWidth(CARD_CONTINUATION_INDENT)
+  const singleWidth = sumWidths(fieldWidths) + separatorWidth * (fields.length - 1)
+  if (singleWidth <= width) return [{ spans: joinFieldSpans(fields, 0, fields.length) }]
+  if (fieldWidths.some((fieldWidth, index) => fieldWidth + (index === 0 ? 0 : indentWidth) > width)) return null
+
+  const startsAtWidth = packFieldRuns(fieldWidths, width, indentWidth, separatorWidth)
+  if (startsAtWidth === null) return null
+  const minLines = startsAtWidth.length
+  if (minLines <= 1) return null
+
+  // Binary-search the smallest per-line budget that still needs only `minLines`
+  // lines; that is the most balanced split this field order allows.
+  let low = 1
+  let high = width
+  let starts = startsAtWidth
+  while (low <= high) {
+    const mid = Math.floor((low + high) / 2)
+    const candidate = packFieldRuns(fieldWidths, mid, indentWidth, separatorWidth)
+    if (candidate !== null && candidate.length <= minLines) {
+      starts = candidate
+      high = mid - 1
+    } else {
+      low = mid + 1
+    }
+  }
+  return starts.map((start, index) => {
+    const end = starts[index + 1] ?? fields.length
+    const spans = joinFieldSpans(fields, start, end)
+    if (index === 0) return { spans }
+    return { spans: mergeSpans([{ text: CARD_CONTINUATION_INDENT, styles: [] }, ...spans]) }
+  })
+}
+
 function renderTableFallback(
   header: readonly (readonly MarkdownSpan[])[],
   rows: readonly (readonly (readonly MarkdownSpan[])[])[],
@@ -265,14 +409,17 @@ function renderTableFallback(
 ): MarkdownLine[] {
   const rendered: MarkdownLine[] = []
   const labels = header.map((spans) => spansToPlainText(spans).trim())
-  const headerSpans: MarkdownSpan[] = []
-  for (const cell of header) {
-    if (cell.length === 0) continue
-    if (headerSpans.length > 0) headerSpans.push({ text: ' · ', styles: ['tableBorder'] })
-    headerSpans.push(...addStylesToSpans(cell, ['tableHeader']))
-  }
-  if (headerSpans.length > 0) {
-    rendered.push(...wrapSpans(headerSpans, width, { breakMode: 'prose', trimTrailingSpaces: true }))
+  const headerFields = header.filter((cell) => cell.length > 0).map((cell) => addStylesToSpans(cell, ['tableHeader']))
+  const headerLines = wrapCardHeaderFields(headerFields, width)
+  if (headerLines !== null) {
+    rendered.push(...headerLines)
+  } else if (headerFields.length > 0) {
+    const headerSpans: MarkdownSpan[] = []
+    for (const field of headerFields) {
+      if (headerSpans.length > 0) headerSpans.push({ text: CARD_FIELD_SEPARATOR, styles: ['tableBorder'] })
+      headerSpans.push(...field)
+    }
+    rendered.push(...wrapSpans(headerSpans, width, TABLE_CELL_WRAP_OPTIONS))
   }
   for (const row of rows) {
     const rowLines: MarkdownLine[] = []
@@ -281,9 +428,9 @@ function renderTableFallback(
       const label = labels[column] ?? ''
       if (cell.length === 0) continue
       const spans: MarkdownSpan[] = []
-      if (label.length > 0) spans.push({ text: `${label}: `, styles: ['tableHeader'] })
+      if (label.length > 0) spans.push({ text: `${label}：`, styles: ['tableHeader'] })
       spans.push(...cell)
-      rowLines.push(...wrapSpans(spans, width, { breakMode: 'prose', trimTrailingSpaces: true }))
+      rowLines.push(...wrapSpans(spans, width, TABLE_CELL_WRAP_OPTIONS))
     }
     if (rowLines.length === 0) continue
     if (rendered.length > 0 && !isBlankLine(rendered[rendered.length - 1])) rendered.push(EMPTY_MARKDOWN_LINE)
@@ -320,33 +467,18 @@ function renderTable(
   })
 
   const available = width - (3 * columns + 1)
-  const minWidths = naturalWidths.map((natural) => Math.min(Math.max(1, natural), 2))
-  const minTotal = minWidths.reduce((sum, item) => sum + item, 0)
-
-  if (available < minTotal) {
+  const widths = allocateColumnWidths(naturalWidths, available)
+  if (widths === null) {
     return renderTableFallback(headerSpans, rowSpans, width)
-  }
-
-  // Start from natural widths and shrink the widest columns first so short
-  // columns (status, ids) stay readable and long prose columns absorb wraps.
-  const widths = [...naturalWidths]
-  let total = widths.reduce((sum, item) => sum + item, 0)
-  while (total > available) {
-    let widest = -1
-    for (let column = 0; column < columns; column += 1) {
-      const current = widths[column] ?? 1
-      if (current <= (minWidths[column] ?? 1)) continue
-      if (widest === -1 || current > (widths[widest] ?? 1)) widest = column
-    }
-    if (widest === -1) break
-    widths[widest] = (widths[widest] ?? 1) - 1
-    total -= 1
   }
 
   const output: MarkdownLine[] = [tableBorder('┌', '┬', '┐', widths)]
   output.push(...buildTableRow(headerSpans, widths, aligned, true))
   output.push(tableBorder('├', '┼', '┤', widths))
-  for (const row of rowSpans) {
+  for (const [rowIndex, row] of rowSpans.entries()) {
+    // Body rows can wrap onto several lines; a rule between them keeps the
+    // boundaries of each logical row visible at a glance.
+    if (rowIndex > 0) output.push(tableBorder('├', '┼', '┤', widths))
     output.push(...buildTableRow(row, widths, aligned, false))
   }
   output.push(tableBorder('└', '┴', '┘', widths))
@@ -445,7 +577,7 @@ export function renderMarkdown(source: string, options: MarkdownOptions = {}): M
       continue
     }
 
-    output.push(...renderInlineBlock(line.trim(), width))
+    output.push(...renderInlineBlock(line.trim(), width, [], true))
     index += 1
   }
 

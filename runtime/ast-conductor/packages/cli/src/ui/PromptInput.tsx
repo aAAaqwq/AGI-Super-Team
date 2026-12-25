@@ -10,6 +10,7 @@ import {
   type InputState,
 } from './input-model.js'
 import { layoutInput } from './input-layout.js'
+import { UI_COLORS } from './theme.js'
 
 export interface PromptInputProps {
   readonly state: InputState
@@ -18,6 +19,8 @@ export interface PromptInputProps {
   readonly completion?: CompletionConfig
   readonly active?: boolean
   readonly busy?: boolean
+  /** Shown while busy instead of the idle placeholder; Enter is ignored, draft stays. */
+  readonly busyHint?: string
   readonly maxRows?: number
   readonly prompt?: string
 }
@@ -26,6 +29,13 @@ const CANDIDATE_MARKER = '▸ '
 const CANDIDATE_SEPARATOR_WIDTH = 2
 const ELLIPSIS = '…'
 const NO_MATCH_MESSAGE = '无匹配命令/角色'
+const IDLE_HINT = '输入任务，/help 查看命令'
+const DEFAULT_BUSY_HINT = '运行中 · 回车暂不可提交 · Ctrl-C 取消'
+
+/** While a turn runs the draft stays editable, but no row shows the reverse-video cursor. */
+export function promptCursorActive(busy: boolean, rowIndex: number, cursorRow: number): boolean {
+  return !busy && rowIndex === cursorRow
+}
 
 interface CandidateWindowItem {
   readonly label: string
@@ -152,8 +162,8 @@ function CompletionHint({
   if (!isCompletionCycle(completion)) {
     return (
       <Text>
-        <Text color="cyan">{prefix}</Text>
-        <Text color="yellow">{truncateToDisplayWidth(NO_MATCH_MESSAGE, maxWidth)}</Text>
+        <Text color={UI_COLORS.accent}>{prefix}</Text>
+        <Text color={UI_COLORS.warn}>{truncateToDisplayWidth(NO_MATCH_MESSAGE, maxWidth)}</Text>
       </Text>
     )
   }
@@ -161,23 +171,23 @@ function CompletionHint({
   const window = buildCandidateWindow(completion.candidates, completion.index, maxWidth)
   return (
     <Text>
-      <Text color="cyan">{prefix}</Text>
+      <Text color={UI_COLORS.accent}>{prefix}</Text>
       {window.leading ? (
         <Text>
-          <Text color="gray">{ELLIPSIS}</Text>
+          <Text color={UI_COLORS.secondary}>{ELLIPSIS}</Text>
           {'  '}
         </Text>
       ) : null}
       {window.items.map((item, index) => (
         <Text key={`${index}-${item.label}`}>
           {index > 0 ? '  ' : ''}
-          {item.active ? <Text inverse>{item.label}</Text> : <Text color="gray">{item.label}</Text>}
+          {item.active ? <Text inverse>{item.label}</Text> : <Text color={UI_COLORS.secondary}>{item.label}</Text>}
         </Text>
       ))}
       {window.trailing ? (
         <Text>
           {'  '}
-          <Text color="gray">{ELLIPSIS}</Text>
+          <Text color={UI_COLORS.secondary}>{ELLIPSIS}</Text>
         </Text>
       ) : null}
     </Text>
@@ -201,17 +211,19 @@ function PromptRow({
   row,
   cursor,
   prefix,
+  prefixColor,
   maxWidth,
 }: {
   readonly row: { readonly text: string; readonly width: number }
   readonly cursor: { readonly active: boolean; readonly offset: number }
   readonly prefix: string
+  readonly prefixColor: string
   readonly maxWidth: number
 }): ReactElement {
   if (!cursor.active) {
     return (
       <Text>
-        <Text color="cyan">{prefix}</Text>
+        <Text color={prefixColor}>{prefix}</Text>
         {row.text}
       </Text>
     )
@@ -225,7 +237,7 @@ function PromptRow({
     const [head, tail] = splitLastGrapheme(before)
     return (
       <Text>
-        <Text color="cyan">{prefix}</Text>
+        <Text color={prefixColor}>{prefix}</Text>
         {head}
         <Text inverse>{tail}</Text>
       </Text>
@@ -235,7 +247,7 @@ function PromptRow({
   const [cursorGrapheme, rest] = splitFirstGrapheme(after)
   return (
     <Text>
-      <Text color="cyan">{prefix}</Text>
+      <Text color={prefixColor}>{prefix}</Text>
       {before}
       <Text inverse>{cursorGrapheme.length > 0 ? cursorGrapheme : ' '}</Text>
       {rest}
@@ -250,17 +262,23 @@ export function PromptInput({
   completion,
   active = true,
   busy = false,
+  busyHint,
   maxRows,
   prompt = '› ',
 }: PromptInputProps): ReactElement {
   const promptWidth = displayWidth(prompt)
   const wrapWidth = Math.max(1, width - promptWidth)
   const continuation = ' '.repeat(promptWidth)
+  const prefixColor = busy ? UI_COLORS.secondary : UI_COLORS.accent
 
   useInput(
     (input, key) => {
       const action = inputActionForKey(input, key, completion, wrapWidth)
-      if (action !== null) onAction(action)
+      if (action === null) return
+      // Type-ahead stays editable while a turn runs, but Enter must not submit
+      // or clear the draft: App rejects busy submissions after the fact.
+      if (busy && action.type === 'enter') return
+      onAction(action)
     },
     { isActive: active },
   )
@@ -275,6 +293,9 @@ export function PromptInput({
     () => layoutInput(state.value, state.cursor, wrapWidth, maxRows !== undefined ? { maxRows } : {}),
     [state.value, state.cursor, wrapWidth, maxRows],
   )
+  const statusHint = busy
+    ? truncateToDisplayWidth(busyHint ?? DEFAULT_BUSY_HINT, wrapWidth)
+    : truncateToDisplayWidth(IDLE_HINT, wrapWidth)
 
   return (
     <Box flexDirection="column">
@@ -283,16 +304,19 @@ export function PromptInput({
           key={index}
           row={row}
           cursor={{
-            active: index === layout.cursorRow,
+            active: promptCursorActive(busy, index, layout.cursorRow),
             offset: index === layout.cursorRow ? layout.cursorOffsetInRow : 0,
           }}
           prefix={index === 0 ? prompt : continuation}
+          prefixColor={prefixColor}
           maxWidth={wrapWidth}
         />
       ))}
       <CompletionHint completion={state.completion} maxWidth={wrapWidth} prefix={continuation} />
-      {state.value.length === 0 && !busy && state.completion === undefined ? (
-        <Text color="gray">输入任务，/help 查看命令</Text>
+      {busy ? (
+        <Text color={UI_COLORS.secondary}>{statusHint}</Text>
+      ) : state.value.length === 0 && state.completion === undefined ? (
+        <Text color={UI_COLORS.secondary}>{statusHint}</Text>
       ) : null}
     </Box>
   )

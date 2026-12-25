@@ -2,7 +2,7 @@ import { useCallback, useRef, useState, type ReactElement } from 'react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Text } from 'ink'
 import stringWidth from 'string-width'
-import { PromptInput } from '../src/ui/PromptInput.js'
+import { PromptInput, promptCursorActive } from '../src/ui/PromptInput.js'
 import {
   createInputState,
   reduceInput,
@@ -27,11 +27,15 @@ function InputHarness({
   initialValue = '',
   showSubmitted = true,
   completionConfig = completion,
+  busy = false,
+  busyHint,
 }: {
   readonly width?: number
   readonly initialValue?: string
   readonly showSubmitted?: boolean
   readonly completionConfig?: CompletionConfig
+  readonly busy?: boolean
+  readonly busyHint?: string
 }): ReactElement {
   const [state, setState] = useState<InputState>(() => createInputState({ initialValue }))
   const stateRef = useRef(state)
@@ -46,7 +50,14 @@ function InputHarness({
   }, [])
   return (
     <>
-      <PromptInput state={state} onAction={applyAction} width={width} completion={completionConfig} />
+      <PromptInput
+        state={state}
+        onAction={applyAction}
+        width={width}
+        completion={completionConfig}
+        busy={busy}
+        {...(busyHint !== undefined ? { busyHint } : {})}
+      />
       {showSubmitted ? <Text>{`SUBMITTED:${submitted.join('|')}`}</Text> : null}
     </>
   )
@@ -323,6 +334,24 @@ describe('PromptInput (Ink)', () => {
     const nextLines = cleanFrame(instance).split('\n')
     for (const line of nextLines) expect(stringWidth(line)).toBeLessThanOrEqual(width)
     expect(nextLines.some((line) => line.includes('▸ /command-01-long-name'))).toBe(true)
+  })
+
+  it('hides the cursor and explains that Enter cannot submit while busy, keeping the draft', async () => {
+    expect(promptCursorActive(true, 0, 0)).toBe(false)
+    expect(promptCursorActive(false, 0, 0)).toBe(true)
+    expect(promptCursorActive(false, 1, 0)).toBe(false)
+
+    const instance = mount(<InputHarness busy initialValue="待发送草稿" />)
+    await settle()
+    const visible = cleanFrame(instance)
+    expect(visible).toContain('待发送草稿')
+    expect(visible).toContain('运行中 · 回车暂不可提交 · Ctrl-C 取消')
+
+    instance.stdin.type('\r')
+    await settle()
+    const after = cleanFrame(instance)
+    expect(after).toContain('待发送草稿')
+    expect(after).not.toContain('SUBMITTED:待发送草稿')
   })
 
   it('shows a short no-match hint on Tab without candidates and clears it on edit', async () => {

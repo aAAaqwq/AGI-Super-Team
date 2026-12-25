@@ -332,7 +332,7 @@ describe('App chatTurn wiring (M1c)', () => {
         receiptStatus: 'pending',
         governor: { decision: 'reject', reviewer: 'governor', rationale: '证据不足' },
         error: null,
-        summary: '子 run 完成（回执 pending）',
+        summary: '子任务完成（回执 pending）',
       },
       {
         runId,
@@ -420,7 +420,7 @@ describe('App chatTurn wiring (M1c)', () => {
     releaseFinish()
     const done = await waitForFrame(instance, (text) => text.includes('未通过复核') && text.includes('综合结论'))
     expect(done).toContain('✗')
-    expect(done).toContain('CEO → CTO、CFO、GOVERNOR · 未通过复核')
+    expect(done).toContain('CEO → CTO、CFO、GOVERNOR · 未通过：证据不足')
     expect(done).not.toContain('错误：')
 
     const persisted = store.load(session.id).session

@@ -13,7 +13,9 @@ import {
   formatSessionMarkdown,
   formatSkillsUsageLines,
   formatTeamLines,
+  shortRunId,
   truncate,
+  wrapDisplayLines,
 } from '../render/chat.js'
 import { displayWidth } from '../render/width.js'
 import {
@@ -23,7 +25,11 @@ import {
   type ChatSession,
   type SessionStore,
 } from '../sessions/store.js'
-import { formatRoleIndex, resolveRoleTarget } from './agent-index.js'
+import {
+  formatRoleIndex,
+  resolveRoleTarget,
+  ROLE_INDEX_MAX_WIDTH,
+} from './agent-index.js'
 import { renderEffectiveReport } from './config.js'
 import { loadEffectiveModelConfig, serializeEffectiveModels } from './config-inspect.js'
 import { resolveConfigTarget, setModelConfigValue } from './config-store.js'
@@ -93,40 +99,143 @@ export interface ChatCommandContext {
   readonly mode?: ChatMode | undefined
   readonly model?: string | undefined
   readonly doctorDeps?: PartialDoctorDeps | undefined
+  /** Terminal columns for width-aware command output; App should pass its current width. */
+  readonly columns?: number | undefined
 }
 
+/**
+ * Wide layout: grouped help rows keep `/help` around 14 lines so the title
+ * stays visible in a 30-row viewport. Human copy only: no config keys or
+ * implementation terms.
+ */
 const SLASH_HELP_ROWS: ReadonlyArray<readonly [string, string]> = [
-  ['/agent [id|序号]', '查看角色索引或切换当前角色'],
-  ['/ceo', '切回 CEO（等同于 /agent ceo）'],
+  ['/agent [id|序号] · /ceo', '查看角色索引、切换角色或切回 CEO'],
   ['/ask <id|序号> <消息>', '单次向指定角色提问（不切换当前角色）'],
-  ['/route', '最近一次路由假设'],
-  ['/team', '最近一轮委派明细（子 run、角色、状态、Governor）'],
-  ['/skills', '最近一次技能加载'],
-  ['/memory', '待审候选记忆'],
-  ['/receipt', '最近一次运行回执'],
-  ['/clear', '清屏（会话记录保留）'],
-  ['/new', '新建会话'],
-  ['/resume [id]', '恢复会话；不带 id 列出可恢复会话'],
-  ['/history [n]', '查看当前会话最近 n 条消息（默认 10）'],
+  ['/route · /team', '查看最近路由假设 / 委派明细'],
+  ['/skills · /memory', '查看技能加载 / 待审候选记忆'],
+  ['/receipt', '查看最近一次运行回执'],
+  ['/clear · /new', '清屏（保留记录） / 新建会话'],
+  ['/resume [id] · /history [n]', '恢复会话 / 查看最近消息'],
   ['/export [path]', '导出当前会话为 Markdown'],
-  ['/model [name]', '查看模型；写入 defaultModel（下次启动生效）'],
-  ['/config', '查看生效配置'],
-  ['/doctor', '环境诊断'],
-  ['/cost', '用量与费用（当前未记录）'],
-  ['/help', '显示本帮助'],
-  ['/quit', '退出（有运行中的任务时先取消）'],
+  ['/model [name] · /config', '查看或设置模型（下次启动生效） / 查看生效配置'],
+  ['/doctor · /cost', '环境诊断 / 用量与费用（未实现）'],
+  ['/help · /quit', '帮助 / 退出（有运行任务时先取消）'],
 ]
 
-const SLASH_HELP_COMMAND_WIDTH = Math.max(...SLASH_HELP_ROWS.map(([command]) => displayWidth(command)))
+/**
+ * Narrow layout (<60 columns): every row is one line at 46 columns so the
+ * heading and all commands stay visible in a 46×20 viewport. Commands are
+ * merged per row and descriptions shortened; wrapping, if needed at even
+ * narrower widths, indents continuations under their command row.
+ */
+const SLASH_HELP_COMPACT_ROWS: readonly string[] = [
+  '/agent [id|序号] · /ceo 查看索引、切角色',
+  '/ask <id|序号> <消息> 单次问指定角色',
+  '/route · /team 路由假设、委派明细',
+  '/skills · /memory 技能加载、待审记忆',
+  '/receipt 最近一次运行回执',
+  '/clear 清屏 · /new 新会话',
+  '/resume <id> 恢复 · /history [n] 最近消息',
+  '/export [path] 导出 Markdown',
+  '/model [name] 设模型 · /config 查看配置',
+  '/doctor 诊断 · /cost 用量与费用（未实现）',
+  '/help 帮助 · /quit 退出（先取消任务）',
+]
 
-export const SLASH_HELP_TEXT = [
-  '可用命令：',
-  ...SLASH_HELP_ROWS.map(
-    ([command, description]) =>
-      `  ${command}${' '.repeat(SLASH_HELP_COMMAND_WIDTH - displayWidth(command))}  ${description}`,
-  ),
-  '直接输入任务开始一次运行；运行中 Ctrl-C 取消当前回合，空闲时 Ctrl-C 退出。',
-].join('\n')
+const HELP_DEFAULT_WIDTH = 100
+const HELP_STACK_BELOW_WIDTH = 60
+const HELP_HEADING = '可用命令：'
+const HELP_HINT_PREFIX = '提示：'
+const HELP_HINT = '直接输入任务开始运行；Ctrl-C 取消当前回合或退出。'
+const HELP_HINT_COMPACT = '直接输入任务；Ctrl-C 取消回合或退出。'
+
+function padRightWidth(text: string, width: number): string {
+  const gap = width - displayWidth(text)
+  return gap > 0 ? `${text}${' '.repeat(gap)}` : text
+}
+
+/**
+ * Word-aware wrap for help rows: tokens stay intact so command names are never
+ * split, and continuation lines use their own (narrower) budget for indents.
+ */
+function wrapHelpText(text: string, firstBudget: number, continuationBudget: number): string[] {
+  const lines: string[] = []
+  let current = ''
+  let budget = Math.max(8, firstBudget)
+  const nextBudget = Math.max(8, continuationBudget)
+  const flush = () => {
+    if (current.length === 0) return
+    lines.push(current)
+    current = ''
+    budget = nextBudget
+  }
+  for (const token of text.split(/\s+/).filter((part) => part.length > 0)) {
+    const candidate = current.length === 0 ? token : `${current} ${token}`
+    if (displayWidth(candidate) <= budget) {
+      current = candidate
+      continue
+    }
+    flush()
+    if (displayWidth(token) <= budget) {
+      current = token
+      continue
+    }
+    const chunks = wrapDisplayLines(token, budget)
+    lines.push(chunks[0] ?? '')
+    budget = nextBudget
+    const rest = wrapDisplayLines(chunks.slice(1).join(''), budget)
+    for (const chunk of rest.slice(0, -1)) lines.push(chunk)
+    current = rest[rest.length - 1] ?? ''
+  }
+  flush()
+  return lines.length > 0 ? lines : ['']
+}
+
+/**
+ * Renders `/help` at a given terminal width. The output is a small fixed
+ * structure for line-oriented coloring: heading, command rows indented by two
+ * spaces (`  /...`, wrapped continuations indented by four), a blank line, then
+ * a hint block starting with `提示：` at column zero.
+ */
+export function formatHelp(columns = HELP_DEFAULT_WIDTH): string {
+  const width = Math.max(20, Math.floor(columns))
+  const lines = [HELP_HEADING]
+  if (width < HELP_STACK_BELOW_WIDTH) {
+    for (const row of SLASH_HELP_COMPACT_ROWS) {
+      const rowLines = wrapHelpText(row, width - 2, width - 4)
+      lines.push(`  ${rowLines[0] ?? ''}`)
+      for (const continuation of rowLines.slice(1)) lines.push(`    ${continuation}`)
+    }
+  } else {
+    const commandWidth = Math.max(...SLASH_HELP_ROWS.map(([command]) => displayWidth(command)))
+    const descriptionColumn = 2 + commandWidth + 2
+    const descriptionWidth = Math.max(10, width - descriptionColumn)
+    for (const [command, description] of SLASH_HELP_ROWS) {
+      const descriptionLines = wrapDisplayLines(description, descriptionWidth)
+      lines.push(`  ${padRightWidth(command, commandWidth)}  ${descriptionLines[0] ?? ''}`)
+      for (const continuation of descriptionLines.slice(1)) {
+        lines.push(`${' '.repeat(descriptionColumn)}${continuation}`)
+      }
+    }
+  }
+  const hint = width < HELP_STACK_BELOW_WIDTH ? HELP_HINT_COMPACT : HELP_HINT
+  const hintLines = wrapHelpText(hint, width - displayWidth(HELP_HINT_PREFIX), width - 4)
+  lines.push('')
+  lines.push(`${HELP_HINT_PREFIX}${hintLines[0] ?? ''}`)
+  for (const continuation of hintLines.slice(1)) lines.push(`    ${continuation}`)
+  return lines.join('\n')
+}
+
+export const SLASH_HELP_TEXT = formatHelp()
+
+/** Explicit context width wins; otherwise detect the TTY; tests get a stable fallback. */
+function terminalColumns(context: ChatCommandContext, fallback: number): number {
+  const explicit = context.columns
+  if (typeof explicit === 'number' && Number.isFinite(explicit) && explicit > 0) return Math.floor(explicit)
+  const detected = (process.stdout as { readonly columns?: unknown }).columns
+  if (typeof detected === 'number' && Number.isFinite(detected) && detected > 0) return Math.floor(detected)
+  return fallback
+}
 
 interface ParsedSlash {
   readonly name: string
@@ -522,7 +631,7 @@ function agentSwitchResult(command: string, raw: string, context: ChatCommandCon
   return {
     command,
     kind: 'info',
-    text: `当前角色：${target.id}`,
+    text: `已切换到 ${target.id}`,
     effect: { kind: 'set-agent', agent: target.id },
   }
 }
@@ -558,7 +667,7 @@ export async function executeSlashCommand(
   const command = `/${parsed.name}`
   switch (parsed.name) {
     case 'help':
-      return { command: '/help', kind: 'info', text: SLASH_HELP_TEXT }
+      return { command: '/help', kind: 'info', text: formatHelp(terminalColumns(context, HELP_DEFAULT_WIDTH)) }
     case 'quit':
       return { command: '/quit', kind: 'info', text: '已退出。', quit: true }
     case 'route': {
@@ -574,7 +683,15 @@ export async function executeSlashCommand(
     }
     case 'agent': {
       if (parsed.args.length === 0) {
-        return { command: '/agent', kind: 'info', text: formatRoleIndex(context.manifest, currentAgentOf(context)) }
+        return {
+          command: '/agent',
+          kind: 'info',
+          text: formatRoleIndex(
+            context.manifest,
+            currentAgentOf(context),
+            terminalColumns(context, ROLE_INDEX_MAX_WIDTH),
+          ),
+        }
       }
       if (parsed.args.length > 1) return roleUsageError('/agent', '/agent [id|序号]')
       return agentSwitchResult('/agent', parsed.args[0] ?? '', context)
@@ -614,7 +731,7 @@ export async function executeSlashCommand(
       return {
         command: '/team',
         kind: 'info',
-        text: [`${heading}（${run.runId}）：`, ...formatTeamLines(run)].join('\n'),
+        text: [`${heading}（${shortRunId(run.runId)}）：`, '', ...formatTeamLines(run)].join('\n'),
       }
     }
     case 'skills': {

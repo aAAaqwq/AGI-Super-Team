@@ -86,7 +86,7 @@ describe('manifest role index (M2 / §4.1)', () => {
     expect(index.find((entry) => entry.id === 'pe')?.index).toBe(14)
   })
 
-  it('resolves role ids and 1-based indices and marks the current role in the rendered index', () => {
+  it('resolves role ids and 1-based indices and marks the current role only in the header', () => {
     expect(resolveRoleTarget(manifest, 'cto')).toMatchObject({ ok: true, entry: { index: 12, id: 'cto' } })
     expect(resolveRoleTarget(manifest, '12')).toMatchObject({ ok: true, entry: { id: 'cto' } })
     expect(resolveRoleTarget(manifest, 'CTO')).toMatchObject({ ok: true, entry: { id: 'cto' } })
@@ -94,32 +94,74 @@ describe('manifest role index (M2 / §4.1)', () => {
     expect(resolveRoleTarget(manifest, '99')).toEqual({ ok: false, reason: 'unknown' })
     expect(resolveRoleTarget(manifest, '')).toEqual({ ok: false, reason: 'empty' })
 
-    const rendered = formatRoleIndex(manifest, 'cto')
+    const rendered = formatRoleIndex(manifest, 'cto', 100)
     expect(rendered).toContain('当前角色：cto')
-    expect(rendered).toContain('* 12  cto')
+    expect(rendered).not.toContain('*')
     expect(rendered).toContain('CEO (Elon Musk)')
-    expect(rendered).toContain(manifest.roles.find((role) => role.id === 'cto')!.focus)
+    expect(rendered.replace(/\s+/g, '')).toContain(
+      manifest.roles.find((role) => role.id === 'cto')!.focus.replace(/\s+/g, ''),
+    )
   })
 
-  it('aligns index columns within 90 columns and truncates overlong focus text', () => {
-    const rendered = formatRoleIndex(manifest, 'governor')
-    const [header, ...rows] = rendered.split('\n')
-    expect(header).toBe('当前角色：governor')
+  it('wraps focus with hanging indent and never truncates it at 100/90 columns', () => {
     const entries = buildRoleIndex(manifest)
     const indexWidth = String(entries.length).length
-    const idWidth = Math.max(...entries.map((entry) => entry.id.length))
-    const nameWidth = Math.max(...entries.map((entry) => entry.name.length))
-    expect(rows).toHaveLength(entries.length)
-    for (const [position, row] of rows.entries()) {
-      const entry = entries[position]!
-      const marker = entry.id === 'governor' ? '*' : ' '
-      const prefix = `${marker} ${String(entry.index).padStart(indexWidth)}  ${entry.id.padEnd(idWidth)}  ${entry.name.padEnd(nameWidth)}  `
-      expect(row.startsWith(prefix)).toBe(true)
-      expect(displayWidth(row)).toBeLessThanOrEqual(90)
+    const idWidth = Math.max(...entries.map((entry) => displayWidth(entry.id)))
+    const nameWidth = Math.max(...entries.map((entry) => displayWidth(entry.name)))
+    const prefixWidth = indexWidth + 1 + idWidth + 2 + nameWidth + 2
+
+    for (const width of [100, 90]) {
+      const rendered = formatRoleIndex(manifest, 'governor', width)
+      const lines = rendered.split('\n')
+      expect(lines[0]).toBe('当前角色：governor')
+      expect(lines[1]).toBe('')
+      expect(rendered).not.toContain('…')
+      expect(rendered).not.toContain('*')
+      for (const line of lines) expect(displayWidth(line)).toBeLessThanOrEqual(width)
+
+      const continuationIndent = ' '.repeat(prefixWidth)
+      const rows: string[] = []
+      let current = ''
+      for (const line of lines.slice(2)) {
+        if (line.startsWith(continuationIndent)) {
+          current += line.slice(prefixWidth)
+        } else {
+          if (current.length > 0) rows.push(current)
+          current = line
+        }
+      }
+      if (current.length > 0) rows.push(current)
+
+      expect(rows).toHaveLength(entries.length)
+      for (const [position, row] of rows.entries()) {
+        const entry = entries[position]!
+        const id = entry.id.padEnd(idWidth)
+        const name = entry.name.padEnd(nameWidth)
+        const prefix = `${String(entry.index).padStart(indexWidth)} ${id}  ${name}  `
+        expect(row.startsWith(prefix)).toBe(true)
+        expect(row.slice(prefix.length)).toBe(entry.focus)
+      }
     }
-    const governorRow = rows[entries.findIndex((entry) => entry.id === 'governor')]!
-    expect(governorRow).toContain('…')
-    expect(governorRow).not.toContain(manifest.roles.find((role) => role.id === 'governor')!.focus)
+
+    // At 100 columns every focus fits on a single row; at 90 the widest wrap.
+    expect(formatRoleIndex(manifest, 'governor', 100).split('\n').slice(2)).toHaveLength(entries.length)
+    expect(formatRoleIndex(manifest, 'governor', 90).split('\n').slice(2).length).toBeGreaterThan(entries.length)
+  })
+
+  it('stacks id/name above an indented focus column on narrow terminals', () => {
+    const rendered = formatRoleIndex(manifest, 'cto', 46)
+    const lines = rendered.split('\n')
+    expect(lines[0]).toBe('当前角色：cto')
+    expect(rendered).not.toContain('…')
+    expect(rendered).not.toContain('*')
+    for (const line of lines) expect(displayWidth(line)).toBeLessThanOrEqual(46)
+    expect(lines).toContain('  12  cto  CTO (Jensen Huang)')
+    const ctoIndex = lines.indexOf('  12  cto  CTO (Jensen Huang)')
+    expect(lines[ctoIndex + 1]?.startsWith('      ')).toBe(true)
+    const flat = rendered.replace(/\s+/g, '')
+    for (const entry of buildRoleIndex(manifest)) {
+      expect(flat).toContain(entry.focus.replace(/\s+/g, ''))
+    }
   })
 })
 
@@ -135,27 +177,29 @@ describe('/agent, /ceo, /ask commands (M2 / AC14–AC16)', () => {
     const store = new SessionStore(root)
     const saved = store.save(makeSession({ id: 'chat-switch' }))
 
-    const listed = await executeSlashCommand('/agent', context({ session: saved }))
+    const listed = await executeSlashCommand('/agent', context({ session: saved, columns: 100 }))
     expect(listed?.kind).toBe('info')
     expect(listed?.text).toContain('当前角色：ceo')
-    expect(listed?.text).toContain('1  ceo')
-    expect(listed?.text).toContain('12  cto')
+    expect(listed?.text).not.toContain('*')
+    expect(listed?.text).toMatch(/(^|\n) 1 ceo\s/)
+    expect(listed?.text).toMatch(/(^|\n)12 cto\s/)
     expect(listed?.effect).toBeUndefined()
 
     const byId = await executeSlashCommand('/agent cto', context({ session: saved, sessionStore: store }))
     expect(byId?.kind).toBe('info')
     expect(byId?.effect).toEqual({ kind: 'set-agent', agent: 'cto' })
-    expect(byId?.text).toContain('当前角色：cto')
+    expect(byId?.text).toBe('已切换到 cto')
     expect(store.load('chat-switch').session.activeAgent).toBe('cto')
 
     store.save({ ...saved, activeAgent: 'ceo' })
     const byIndex = await executeSlashCommand('/agent 12', context({ session: saved, sessionStore: store }))
     expect(byIndex?.effect).toEqual({ kind: 'set-agent', agent: 'cto' })
+    expect(byIndex?.text).toBe('已切换到 cto')
     expect(store.load('chat-switch').session.activeAgent).toBe('cto')
 
     const current = await executeSlashCommand('/agent', context({ session: { ...saved, activeAgent: 'cto' } }))
     expect(current?.text).toContain('当前角色：cto')
-    expect(current?.text).toContain('* 12  cto')
+    expect(current?.text).not.toContain('*')
   })
 
   it('rejects unknown ids/indices with a short error + usage without printing the index, leaving activeAgent unchanged (AC15)', async () => {
@@ -186,7 +230,7 @@ describe('/agent, /ceo, /ask commands (M2 / AC14–AC16)', () => {
     const result = await executeSlashCommand('/ceo', context({ session: ctoSession }))
     expect(result?.kind).toBe('info')
     expect(result?.effect).toEqual({ kind: 'set-agent', agent: 'ceo' })
-    expect(result?.text).toContain('当前角色：ceo')
+    expect(result?.text).toBe('已切换到 ceo')
   })
 
   it('/ask resolves id/index into a single-turn effect without changing activeAgent (AC16)', async () => {

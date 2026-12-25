@@ -7,8 +7,9 @@ import { validateRuntimeManifest, type RuntimeManifest } from '@ast/contracts'
 import type { Conductor } from '../../conductor/src/index.js'
 import { ApprovalBroker } from '../src/approval/bridge.js'
 import { SessionStore, type ChatSession } from '../src/sessions/store.js'
+import { displayWidth } from '../src/render/width.js'
 import { App } from '../src/ui/App.js'
-import { CLEAR_SCREEN_ANSI, clearTerminalScreen, formatStartupBanner } from '../src/ui/chat-session.js'
+import { CLEAR_SCREEN_ANSI, clearTerminalScreen, formatStartupBanner, shortSessionId } from '../src/ui/chat-session.js'
 import { mascotFace } from '../src/ui/Mascot.js'
 import { renderInk, settle, type InkTestInstance } from './helpers/ink-harness.js'
 
@@ -75,10 +76,14 @@ function sessionWithHistory(store: SessionStore): ChatSession {
 }
 
 describe('startup banner and terminal clear helpers', () => {
-  it('keeps the banner one line and never splits --resume from its value', () => {
+  it('keeps the banner one line with a short session id and never splits --resume from its value', () => {
     const id = 'chat-12345678-1234-1234-1234-123456789abc'
+    const short = shortSessionId(id)
+    expect(short).toBe('12345678')
     const at80 = formatStartupBanner({ id }, 'live', 80)
-    expect(at80).toBe(`会话 ${id} · 模式 live · /help 查看命令`)
+    expect(at80).toBe(`会话 ${short} · live`)
+    expect(at80).not.toContain('/help 查看命令')
+    expect(at80).not.toContain(id)
     expect(at80).not.toContain('--resume')
     expect(at80).not.toContain('可恢复')
     expect(at80.length).toBeLessThanOrEqual(80)
@@ -90,8 +95,12 @@ describe('startup banner and terminal clear helpers', () => {
     const at50 = formatStartupBanner({ id }, 'mock', 50)
     expect(at50).not.toContain('--resume')
     expect(at50).not.toContain('可恢复')
-    expect(at50).toContain(`会话 ${id}`)
+    expect(at50).toContain(`会话 ${short}`)
     expect(at50.length).toBeLessThanOrEqual(50)
+
+    // Non-UUID fixture ids are shown as-is.
+    expect(shortSessionId('chat-initial')).toBe('chat-initial')
+    expect(formatStartupBanner({ id: 'chat-initial' }, 'mock', 80)).toBe('会话 chat-initial · mock')
   })
 
   it('writes the ANSI clear only for TTY streams and otherwise degrades safely', () => {
@@ -163,6 +172,11 @@ describe('App resize handling', () => {
     const narrowFrame = instance.lastFrame() ?? ''
     expect(narrowFrame).toContain('整理技术方案')
     expect(narrowFrame).not.toContain(mascotFace('waiting'))
+    // Mode and role stay visible as a compact status line on narrow terminals.
+    expect(narrowFrame).toContain('mock · ceo')
+    for (const line of narrowFrame.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').split('\n')) {
+      expect(displayWidth(line)).toBeLessThanOrEqual(50)
+    }
 
     // A burst of resizes coalesces into one clear + remount at the final size.
     instance.stdout.resize(100, 32)

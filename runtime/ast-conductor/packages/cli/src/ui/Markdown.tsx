@@ -2,6 +2,7 @@ import { useMemo, type ReactElement } from 'react'
 import { Box, Text } from 'ink'
 import { renderMarkdown } from '../render/markdown.js'
 import type { MarkdownStyle } from '../render/markdown-types.js'
+import { UI_COLORS } from './theme.js'
 
 /** Ink props for each semantic Markdown style. Shared by all rendered spans. */
 const STYLE_PROPS: Record<
@@ -15,24 +16,26 @@ const STYLE_PROPS: Record<
     readonly dimColor?: boolean
   }
 > = {
-  heading1: { bold: true, underline: true, color: 'cyan' },
-  heading2: { bold: true, color: 'cyan' },
-  heading3: { bold: true, color: 'blue' },
+  heading1: { bold: true, underline: true, color: UI_COLORS.accent },
+  heading2: { bold: true, color: UI_COLORS.accent },
+  heading3: { bold: true, color: UI_COLORS.subheading },
   bold: { bold: true },
   italic: { italic: true },
   strike: { strikethrough: true },
-  inlineCode: { color: 'yellow' },
-  codeBlock: { color: 'gray' },
-  codeKeyword: { color: 'magenta' },
-  codeString: { color: 'green' },
-  codeNumber: { color: 'yellow' },
-  codeComment: { color: 'gray', italic: true },
-  quote: { color: 'gray', italic: true },
-  listBullet: { color: 'cyan' },
-  tableBorder: { color: 'gray' },
-  tableHeader: { bold: true, color: 'cyan' },
-  link: { color: 'blue', underline: true },
+  inlineCode: { color: UI_COLORS.code },
+  codeBlock: { color: UI_COLORS.codeText },
+  codeKeyword: { color: UI_COLORS.codeKeyword },
+  codeString: { color: UI_COLORS.success },
+  codeNumber: { color: UI_COLORS.code },
+  codeComment: { color: UI_COLORS.secondary, italic: true },
+  quote: { color: UI_COLORS.secondary, italic: true },
+  listBullet: { color: UI_COLORS.accent },
+  tableBorder: { color: UI_COLORS.border },
+  tableHeader: { bold: true, color: UI_COLORS.accent },
+  link: { color: UI_COLORS.link, underline: true },
 }
+
+export { STYLE_PROPS }
 
 function inkPropsFor(styles: readonly MarkdownStyle[]): Record<string, unknown> {
   const props: Record<string, unknown> = {}
@@ -63,9 +66,9 @@ export function Markdown({ source, width, showCursor = false, maxLines }: Markdo
   return (
     <Box flexDirection="column">
       {overflow ? (
-        <Text color="gray" dimColor>
+        <Text color={UI_COLORS.secondary}>
           {`… 上方还有 ${hiddenLines} 行`}
-          {lines.length === 0 && showCursor ? <Text color="cyan">▌</Text> : null}
+          {lines.length === 0 && showCursor ? <Text color={UI_COLORS.accent}>▌</Text> : null}
         </Text>
       ) : null}
       {lines.map((line, index) => {
@@ -79,7 +82,7 @@ export function Markdown({ source, width, showCursor = false, maxLines }: Markdo
                 {span.text}
               </Text>
             ))}
-            {hasCursor ? <Text color="cyan">▌</Text> : null}
+            {hasCursor ? <Text color={UI_COLORS.accent}>▌</Text> : null}
           </Text>
         )
       })}

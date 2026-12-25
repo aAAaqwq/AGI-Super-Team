@@ -288,6 +288,17 @@ function applyKinsoku(cells: readonly StyledCell[], initial: ProseBreak): ProseB
     if (!nextProhibited && !previousProhibited) break
     // Retreating keeps every line within width; never move the last remaining grapheme.
     if (previousEnd <= 1) break
+    // Move a whole Latin word instead of splitting it when punctuation forces
+    // the break earlier ("高（万级 QPS）" → "高（万级" / "QPS）").
+    const previousCell = cells[previousEnd - 1]
+    if (previousCell !== undefined && isWordCell(previousCell)) {
+      const word = wordSpanAt(cells, previousEnd - 1)
+      if (word.start > 0) {
+        breakAt = word.start
+        nextStart = word.start
+        continue
+      }
+    }
     breakAt = previousEnd - 1
     nextStart = breakAt
   }
@@ -338,6 +349,163 @@ export interface WrapSpansOptions {
   /** `prose` (default) breaks at spaces and CJK boundaries with kinsoku; `code` prefers spaces and low-risk punctuation; `hard` cuts anywhere. */
   readonly breakMode?: WrapBreakMode
   readonly trimTrailingSpaces?: boolean
+  /** Rebalance CJK wraps so a short orphan tail pulls a word down from the line above. */
+  readonly avoidOrphanLines?: boolean
+}
+
+const wordSegmenter = new Intl.Segmenter(undefined, { granularity: 'word' })
+
+interface WordRange {
+  readonly start: number
+  readonly end: number
+}
+
+function cellsWidth(cells: readonly StyledCell[]): number {
+  let total = 0
+  for (const cell of cells) total += cell.width
+  return total
+}
+
+function visibleGraphemeCount(cells: readonly StyledCell[]): number {
+  let count = 0
+  for (const cell of cells) if (!isSpaceGrapheme(cell.grapheme)) count += 1
+  return count
+}
+
+function cjkCoreCount(cells: readonly StyledCell[]): number | undefined {
+  let cjkCount = 0
+  for (const cell of cells) {
+    if (isSpaceGrapheme(cell.grapheme)) continue
+    // Closing punctuation rides along with the character before it.
+    if (KINSOKU_NO_LINE_START.has(cell.grapheme)) continue
+    if (!isCjkGrapheme(cell.grapheme)) return undefined
+    cjkCount += 1
+  }
+  return cjkCount
+}
+
+/**
+ * A line that carries one CJK character (optionally with trailing closing
+ * punctuation) is visually a lone character even though it has two graphemes.
+ * Used as the donor guard: never shrink the line above into this state.
+ */
+function isWeakCjkOrphan(cells: readonly StyledCell[]): boolean {
+  return cjkCoreCount(cells) === 1
+}
+
+/**
+ * Tails up to this width read as orphan lines when the whole tail is CJK text
+ * plus closing punctuation ("销", "似）", "价）。", "代价。"). Six cells keeps
+ * the rebalance from disturbing ordinary short sentences and Latin tails.
+ */
+const ORPHAN_TAIL_MAX_WIDTH = 6
+
+function isSmallCjkTail(cells: readonly StyledCell[]): boolean {
+  if (cellsWidth(cells) > ORPHAN_TAIL_MAX_WIDTH) return false
+  return (cjkCoreCount(cells) ?? 0) >= 1
+}
+
+function lineCellOffsets(lines: readonly StyledCell[][]): { text: string; starts: number[][] } {
+  let text = ''
+  const starts: number[][] = []
+  for (const line of lines) {
+    const lineStarts: number[] = []
+    for (const cell of line) {
+      lineStarts.push(text.length)
+      text += cell.grapheme
+    }
+    starts.push(lineStarts)
+  }
+  return { text, starts }
+}
+
+function wordRangeAt(text: string, offset: number): WordRange | undefined {
+  for (const segment of wordSegmenter.segment(text)) {
+    if (offset >= segment.index && offset < segment.index + segment.segment.length) {
+      return { start: segment.index, end: segment.index + segment.segment.length }
+    }
+  }
+  return undefined
+}
+
+/** Moves `donor.slice(donorCut)` onto the front of the next line if both stay readable. */
+function tryMoveSuffix(
+  lines: StyledCell[][],
+  index: number,
+  donorCut: number,
+  maxWidth: number,
+): boolean {
+  const donor = lines[index - 1]
+  const orphan = lines[index]
+  if (donor === undefined || orphan === undefined) return false
+  if (donorCut <= 0 || donorCut >= donor.length) return false
+
+  const moved = donor.slice(donorCut)
+  const hasCjkChar = moved.some(
+    (cell) => isCjkGrapheme(cell.grapheme) && !KINSOKU_NO_LINE_START.has(cell.grapheme),
+  )
+  if (!hasCjkChar) return false
+  if (cellsWidth(orphan) + cellsWidth(moved) > maxWidth) return false
+
+  const kept = donor.slice(0, donorCut)
+  while (kept.length > 0 && isSpaceGrapheme(kept[kept.length - 1]!.grapheme)) kept.pop()
+  // Keep the donor at least two visible graphemes and never turn it into an orphan itself.
+  if (kept.length === 0 || visibleGraphemeCount(kept) < 2 || isWeakCjkOrphan(kept)) return false
+  if (KINSOKU_NO_LINE_END.has(kept[kept.length - 1]!.grapheme)) return false
+  if (KINSOKU_NO_LINE_START.has(moved[0]!.grapheme)) return false
+
+  lines[index - 1] = kept
+  lines[index] = [...moved, ...orphan]
+  return true
+}
+
+/**
+ * Pulls a word from the line above down onto a short CJK orphan tail so a
+ * wrapped paragraph or bullet never ends with a stub like "价）。".
+ */
+function rebalanceOrphanLine(lines: StyledCell[][], index: number, maxWidth: number): boolean {
+  if (index <= 0) return false
+  const donor = lines[index - 1]
+  const orphan = lines[index]
+  if (donor === undefined || orphan === undefined || !isSmallCjkTail(orphan)) return false
+
+  const { text, starts } = lineCellOffsets(lines)
+  const donorStarts = starts[index - 1] ?? []
+  const orphanStarts = starts[index] ?? []
+  if (donorStarts.length === 0 || orphanStarts.length === 0) return false
+
+  const orphanOffset = orphanStarts[0]!
+  const orphanWord = wordRangeAt(text, orphanOffset)
+  let donorCut: number
+  if (orphanWord !== undefined && orphanWord.start < orphanOffset) {
+    // The character is the tail of a word that starts on the donor line.
+    const cutoff = Math.max(orphanWord.start, donorStarts[0]!)
+    const firstMoved = donorStarts.findIndex((offset) => offset >= cutoff)
+    donorCut = firstMoved === -1 ? donor.length : firstMoved
+  } else {
+    // A complete short word on the orphan line: bring the previous word down with it.
+    const donorLastOffset = donorStarts[donorStarts.length - 1]!
+    const donorWord = wordRangeAt(text, donorLastOffset)
+    const cutoff = donorWord?.start ?? donorLastOffset
+    const firstMoved = donorStarts.findIndex((offset) => offset >= cutoff)
+    donorCut = firstMoved === -1 ? donor.length - 1 : firstMoved
+  }
+  if (tryMoveSuffix(lines, index, donorCut, maxWidth)) return true
+  // A long word may not fit on the short line; fall back to one CJK grapheme.
+  return donorCut !== donor.length - 1 && tryMoveSuffix(lines, index, donor.length - 1, maxWidth)
+}
+
+/**
+ * A short CJK orphan tail ("内存 / 存储开" / "销", or a bullet ending in
+ * "价）。") reads as a broken word. Pull the missing grapheme(s) down from the
+ * line above whenever both lines stay readable and within `maxWidth`.
+ */
+function rebalanceOrphanLines(lines: readonly StyledCell[][], maxWidth: number): StyledCell[][] {
+  const result = lines.map((line) => [...line])
+  for (let index = 1; index < result.length; index += 1) {
+    rebalanceOrphanLine(result, index, maxWidth)
+  }
+  return result
 }
 
 /**
@@ -362,7 +530,7 @@ export function wrapSpans(
   }
   if (cells.length === 0) return [{ spans: [] }]
 
-  const lines: MarkdownLine[] = []
+  const lineCells: StyledCell[][] = []
   let remaining = cells
   while (remaining.length > 0) {
     let fit = 0
@@ -377,8 +545,7 @@ export function wrapSpans(
     if (fit === 0) fit = 1
 
     if (fit >= remaining.length) {
-      const lineCells = trimSpaces ? trimTrailing(remaining) : [...remaining]
-      lines.push(cellsToLine(lineCells))
+      lineCells.push(trimSpaces ? trimTrailing(remaining) : [...remaining])
       break
     }
 
@@ -393,9 +560,12 @@ export function wrapSpans(
       breakAt = codeBreak.breakAt
       nextStart = codeBreak.nextStart
     }
-    const lineCells = trimSpaces ? trimTrailing(remaining.slice(0, breakAt)) : remaining.slice(0, breakAt)
-    if (lineCells.length > 0) lines.push(cellsToLine(lineCells))
+    const line = trimSpaces ? trimTrailing(remaining.slice(0, breakAt)) : remaining.slice(0, breakAt)
+    if (line.length > 0) lineCells.push(line)
     remaining = remaining.slice(nextStart)
   }
-  return lines.length > 0 ? lines : [{ spans: [] }]
+  if (lineCells.length === 0) return [{ spans: [] }]
+
+  const balanced = options.avoidOrphanLines === true ? rebalanceOrphanLines(lineCells, maxWidth) : lineCells
+  return balanced.map(cellsToLine)
 }

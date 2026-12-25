@@ -1,4 +1,4 @@
-import type { ChatTurnEvent, ConductorEvent, RunPlan } from '@ast/conductor'
+import type { ChatTurnEvent, RunPlan } from '@ast/conductor'
 import type { ApprovalRecord } from '@ast/conductor/approval'
 import type { MemoryEntry, Receipt, RoutingDecision } from '@ast/contracts'
 import {
@@ -9,6 +9,7 @@ import {
   type ChatSession,
   type ChatSessionEvent,
 } from '../sessions/store.js'
+import { displayWidth, segmentGraphemes } from './width.js'
 
 /**
  * Pure formatting + transcript-state helpers shared by the Ink UI, slash
@@ -24,6 +25,61 @@ export function truncate(text: string, max = 160): string {
 /** Collapses control characters/newlines so transcript process rows stay one line. */
 export function singleLine(text: string): string {
   return text.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim()
+}
+
+const CLOSING_PUNCTUATION = new Set(['。', '，', '、', '；', '：', '！', '？', '）', '》', '」', '』', '】', '”', '’'])
+
+/**
+ * Wraps prose to a display-cell budget without ellipsis. Callers own the
+ * hanging indent so continuation rows stay visually attached to their label.
+ * A trailing closing punctuation mark is kept with the preceding character
+ * instead of landing alone on a continuation row.
+ */
+export function wrapDisplayLines(text: string, maxWidth: number): string[] {
+  const normalized = singleLine(text)
+  if (normalized.length === 0) return ['']
+  const budget = Math.floor(maxWidth)
+  if (budget <= 1 || displayWidth(normalized) <= budget) return [normalized]
+  const lines: string[] = []
+  let current: string[] = []
+  let used = 0
+  for (const segment of segmentGraphemes(normalized)) {
+    if (used > 0 && used + segment.width > budget) {
+      const carried = current[current.length - 1]
+      if (
+        CLOSING_PUNCTUATION.has(segment.text) &&
+        current.length > 1 &&
+        carried !== undefined &&
+        displayWidth(carried) + segment.width <= budget
+      ) {
+        current.pop()
+        lines.push(current.join('').trimEnd())
+        current = [carried, segment.text]
+        used = displayWidth(carried) + segment.width
+      } else {
+        lines.push(current.join('').trimEnd())
+        const next = segment.text.trimStart()
+        current = next.length > 0 ? [next] : []
+        used = displayWidth(next)
+      }
+      continue
+    }
+    current.push(segment.text)
+    used += segment.width
+  }
+  if (current.length > 0) lines.push(current.join('').trimEnd())
+  return lines.length > 0 ? lines : ['']
+}
+
+/**
+ * UUID-like run ids appear as their first 8 hex characters in operator copy;
+ * `/receipt` keeps the full ids. Short fixture ids stay untouched.
+ */
+export function shortRunId(runId: string): string {
+  const prefixed = /^run-([0-9a-f]{8})-[0-9a-f-]+$/i.exec(runId)
+  if (prefixed !== null) return `run-${prefixed[1]}`
+  if (/^[0-9a-f]{8}-[0-9a-f-]{8,}$/i.test(runId)) return runId.slice(0, 8)
+  return runId
 }
 
 export function describeValue(value: unknown): string {
@@ -140,9 +196,9 @@ export function routingBannerSummary(decision: RoutingDecision): string {
 }
 
 const GOVERNOR_REASON_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
-  [/^Missing structured governor\.review tool event$/i, '未收到结构化的复核结论'],
-  [/^Governor returned a pending verdict$/i, '复核结论为待定'],
-  [/^Missing governor-review\.json artifact$/i, '缺少复核记录文件 governor-review.json'],
+  [/^Missing structured governor\.review tool event$/i, '尚未收到复核结论'],
+  [/^Governor returned a pending verdict$/i, '尚未收到复核结论'],
+  [/^Missing governor-review\.json artifact$/i, '缺少复核记录文件'],
   [/^Governor task ended with status (.+)$/i, '复核任务未正常完成'],
   [/^Invalid governor\.review payload$/i, '复核结论格式无效'],
   [/^governor\.review output must be an object$/i, '复核结论格式无效'],
@@ -163,25 +219,66 @@ function governorReasonText(rationale: string | undefined): string | undefined {
   return trimmed
 }
 
-function formatGovernorOutcome(governor: ChatDelegationGovernor | null): string {
-  if (governor === null) return '无需复核'
-  const state =
-    governor.decision === 'approve'
-      ? '通过复核'
-      : governor.decision === 'not_required'
-        ? '无需复核'
-        : governor.decision === 'reject'
-          ? '未通过复核'
-          : governor.decision === 'pending'
-            ? '待定（未通过复核）'
-            : `未通过复核（${governor.decision}）`
-  const details: string[] = []
-  if (governor.reviewer !== undefined && governor.reviewer.trim().length > 0) {
-    details.push(`复核人 ${governor.reviewer}`)
-  }
+interface GovernorVerdictCopy {
+  readonly state: string
+  readonly reason: string | undefined
+}
+
+/**
+ * One verdict vocabulary for `/team` rows and live delegation rows. `pending`
+ * means the review has not concluded yet, so it must never read "未通过";
+ * only `reject` is a failed review.
+ */
+function governorVerdictCopy(governor: ChatDelegationGovernor): GovernorVerdictCopy {
   const reason = governorReasonText(governor.rationale)
+  switch (governor.decision) {
+    case 'approve':
+      return { state: '通过复核', reason }
+    case 'not_required':
+      return { state: '无需复核', reason }
+    case 'reject':
+      return { state: '未通过', reason }
+    case 'pending':
+      return { state: '待定', reason: reason ?? '尚未收到复核结论' }
+    default:
+      return { state: `未通过（${governor.decision}）`, reason }
+  }
+}
+
+function formatGovernorOutcome(
+  governor: ChatDelegationGovernor | null,
+  roles: readonly string[] = [],
+): string {
+  if (governor === null) return '无需复核'
+  const { state, reason } = governorVerdictCopy(governor)
+  const details: string[] = []
+  const reviewer = governor.reviewer?.trim()
+  // The role list already names the governor in the common case; only mention
+  // the reviewer when it adds information.
+  if (reviewer !== undefined && reviewer.length > 0 && !roles.includes(reviewer)) {
+    details.push(`复核人 ${reviewer}`)
+  }
   if (reason !== undefined) details.push(reason)
-  return details.length > 0 ? `${state} · ${details.join('；')}` : state
+  return details.length > 0 ? `${state} — ${details.join('；')}` : state
+}
+
+const DELEGATION_STATUS_LABELS: Readonly<Record<string, string>> = {
+  succeeded: '已完成',
+  running: '进行中',
+  failed: '失败',
+  cancelled: '已取消',
+}
+
+function delegationStatusText(status: string): string {
+  return DELEGATION_STATUS_LABELS[status] ?? status
+}
+
+const TEAM_LABEL_WIDTH = 8
+
+/** Two-column team row: label column + value column, indented under the run heading. */
+function teamRow(label: string, value: string): string {
+  const gap = Math.max(1, TEAM_LABEL_WIDTH - displayWidth(label) + 2)
+  return `  ${label}${' '.repeat(gap)}${value}`
 }
 
 /** `/team` reads a run's delegations/children, never legacy routing/tasks. */
@@ -189,29 +286,30 @@ export function formatTeamLines(run: ChatRunRecord): string[] {
   const delegations = run.delegations ?? []
   const children = run.children ?? []
   if (delegations.length === 0) {
-    return [children.length > 0 ? `子 run：${children.join(', ')}（无委派明细）` : '尚未发生委派。']
+    return [
+      children.length > 0
+        ? `子任务：${children.map(shortRunId).join('、')}（无委派明细）`
+        : '尚未发生委派。',
+    ]
   }
   const lines: string[] = []
-  for (const delegation of delegations) {
+  for (const [position, delegation] of delegations.entries()) {
+    if (position > 0) lines.push('')
     const roles =
       delegation.roles.length > 0
         ? delegation.roles
-        : [delegation.primary, ...delegation.supporting]
+        : [...new Set([delegation.primary, ...delegation.supporting])]
     // `pending` is the absence of a final receipt, not a meaningful outcome;
     // show it only when a receipt actually finished (verified/failed).
     const receipt = delegation.receiptStatus === 'pending' ? '' : ` · 回执 ${delegation.receiptStatus}`
-    lines.push(`子 run ${delegation.childRunId} · 角色 ${roles.join('、')} · 状态 ${delegation.status}${receipt}`)
-    lines.push(
-      `  primary=${delegation.primary} supporting=${
-        delegation.supporting.length > 0 ? delegation.supporting.join('、') : '(none)'
-      }`,
-    )
-    lines.push(`  Governor：${formatGovernorOutcome(delegation.governor)}`)
+    lines.push(teamRow('子任务', shortRunId(delegation.childRunId)))
+    lines.push(teamRow('执行状态', `${delegationStatusText(delegation.status)}${receipt}`))
+    lines.push(teamRow('角色', roles.join('、') || '未记录'))
+    lines.push(teamRow('复核', formatGovernorOutcome(delegation.governor, roles)))
     if (delegation.error !== null) {
-      lines.push(`  失败：${delegation.error.message} [${delegation.error.code}]`)
+      lines.push(teamRow('失败', `${delegation.error.message} [${delegation.error.code}]`))
     }
   }
-  if (children.length > 0) lines.push(`children：${children.join(', ')}`)
   return lines
 }
 
@@ -347,7 +445,12 @@ export function formatSessionEventLine(event: ChatSessionEvent): string {
 // Transcript items + Conductor event reducer
 // ---------------------------------------------------------------------------
 
-export type ChatTone = 'info' | 'error' | 'warn' | 'success'
+/**
+ * Visual tone for transcript rows. UI maps each value to a color:
+ * `info` neutral/gray, `accent` delegation/flow highlight, `success` done,
+ * `warn` pending/needs attention, `error` failed/rejected.
+ */
+export type ChatTone = 'info' | 'error' | 'warn' | 'success' | 'accent'
 
 export interface ChatUserItem {
   readonly kind: 'user'
@@ -395,6 +498,8 @@ export interface ChatProcessItem {
   readonly toolKey?: string
   readonly toolPhase?: 'start' | 'end'
   readonly toolLabel?: string
+  /** Leading spaces so top-level delegation tools stay flush while role rows indent. */
+  readonly toolIndent?: string
   /** Governor verdict carried by delegation.finished so task rows can style it. */
   readonly governor?: ChatDelegationGovernor | null
 }
@@ -493,9 +598,44 @@ function planSummaryLines(plan: RunPlan): string[] {
   ]
 }
 
-function toolStartDetail(event: Extract<ConductorEvent, { type: 'tool' }>): string {
-  const summary = summarizeToolInput(event.input)
-  return summary.length > 0 ? ` · ${summary}` : ''
+/** Target role(s) from an ast_delegate call; brief/intent stay out of the activity row. */
+function astDelegateTarget(input: unknown): string | undefined {
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) return undefined
+  const record = input as Record<string, unknown>
+  const roles: string[] = []
+  const primary = record['primary']
+  if (typeof primary === 'string' && primary.trim().length > 0) roles.push(roleLabel(primary.trim()))
+  const supporting = record['supporting']
+  if (Array.isArray(supporting)) {
+    for (const role of supporting) {
+      if (typeof role === 'string' && role.trim().length > 0) roles.push(roleLabel(role.trim()))
+    }
+  }
+  return roles.length > 0 ? roles.join('、') : undefined
+}
+
+/**
+ * Process-tool row label + indent. ast_delegate collapses to its target roles
+ * so internal task briefs/background never leak into the transcript; other
+ * tools keep just their identifying argument.
+ */
+function toolStartRow(
+  role: string,
+  displayName: string,
+  input: unknown,
+): { readonly label: string; readonly indent: string } {
+  if (displayName === 'ast_delegate') {
+    const target = astDelegateTarget(input)
+    return {
+      label: `${role} · ast_delegate${target !== undefined ? ` → ${target}` : ''}`,
+      indent: '',
+    }
+  }
+  const summary = summarizeToolInput(input)
+  return {
+    label: `${role} ${displayName}${summary.length > 0 ? ` · ${summary}` : ''}`,
+    indent: '  ',
+  }
 }
 
 function eventBase(event: ChatTurnEvent): { id: string; at: string; runId: string } {
@@ -521,7 +661,9 @@ function delegationRolesLabel(roles: readonly string[]): string {
   return roles.map(roleLabel).join('、')
 }
 
-function governorNotPassed(governor: { readonly decision: string } | null | undefined): boolean {
+function governorNotPassed(
+  governor: ChatDelegationGovernor | null | undefined,
+): governor is ChatDelegationGovernor {
   return governor !== null && governor !== undefined && (governor.decision === 'reject' || governor.decision === 'pending')
 }
 
@@ -534,16 +676,14 @@ function delegationFinishedText(event: Extract<ChatTurnEvent, { type: 'delegatio
   const label = `${roleLabel(event.fromRole)} → ${delegationRolesLabel(roles)}`
   if (event.status === 'succeeded') {
     if (governorNotPassed(event.governor)) {
-      const pending = event.governor?.decision === 'pending'
-      const state = pending ? '待定（未通过复核）' : '未通过复核'
-      const reason = governorReasonText(event.governor?.rationale)
+      const { state, reason } = governorVerdictCopy(event.governor)
       return {
         label,
-        text: `  ✗ ${label} · ${state}${reason !== undefined ? `：${truncate(singleLine(reason), 80)}` : ''}`,
-        tone: pending ? 'warn' : 'error',
+        text: `✗ ${label} · ${state}${reason !== undefined ? `：${truncate(singleLine(reason), 80)}` : ''}`,
+        tone: 'warn',
       }
     }
-    return { label, text: `  ✓ ${label} 完成`, tone: 'info' }
+    return { label, text: `✓ ${label} 完成`, tone: 'success' }
   }
   const detail =
     event.error !== null && event.error !== undefined
@@ -552,31 +692,36 @@ function delegationFinishedText(event: Extract<ChatTurnEvent, { type: 'delegatio
         ? `：${truncate(singleLine(event.summary), 120)}`
         : ''
   const verb = event.status === 'cancelled' ? '已取消' : '失败'
-  return { label, text: `  ✗ ${label} ${verb}${detail}`, tone: 'error' }
+  return {
+    label,
+    text: `✗ ${label} ${verb}${detail}`,
+    tone: event.status === 'cancelled' ? 'warn' : 'error',
+  }
 }
 
-function governorVerdictLine(taskId: string, governor: ChatDelegationGovernor | null | undefined): {
+function governorVerdictLine(governor: ChatDelegationGovernor | null | undefined): {
   readonly text: string
   readonly tone: ChatTone
 } {
-  const suffix = `（${taskId}）`
-  switch (governor?.decision) {
+  if (governor === null || governor === undefined) {
+    return { text: '  ◇ governor 复核结束', tone: 'warn' }
+  }
+  switch (governor.decision) {
     case 'approve':
-      return { text: `  ✓ governor 通过复核${suffix}`, tone: 'success' }
+      return { text: '  ✓ governor 通过复核', tone: 'success' }
     case 'reject':
     case 'pending': {
-      const state = governor.decision === 'pending' ? '待定（未通过复核）' : '未通过复核'
-      const reason = governorReasonText(governor.rationale)
+      const { state, reason } = governorVerdictCopy(governor)
       return {
-        text: `  ✗ governor ${state}${suffix}${reason !== undefined ? `：${truncate(singleLine(reason), 80)}` : ''}`,
-        tone: governor.decision === 'pending' ? 'warn' : 'error',
+        text: `  ✗ governor ${state}${reason !== undefined ? `：${truncate(singleLine(reason), 80)}` : ''}`,
+        tone: 'warn',
       }
     }
     case 'not_required':
-      return { text: `  · governor 无需复核${suffix}`, tone: 'info' }
+      return { text: '  · governor 无需复核', tone: 'info' }
     default:
       // Governor task succeeded but its verdict has not been forwarded yet.
-      return { text: `  ◇ governor 复核结束${suffix}`, tone: 'warn' }
+      return { text: '  ◇ governor 复核结束', tone: 'warn' }
   }
 }
 
@@ -611,7 +756,7 @@ function withGovernorTaskStatus(items: readonly ChatItem[], event: Extract<ChatT
       candidate.toolKey === undefined &&
       candidate.text.includes('复核')
     ) {
-      const verdict = governorVerdictLine(candidate.taskId, event.governor)
+      const verdict = governorVerdictLine(event.governor)
       const replaced: ChatProcessItem = { ...candidate, text: verdict.text, tone: verdict.tone }
       return [...items.slice(0, index), replaced, ...items.slice(index + 1)]
     }
@@ -640,9 +785,9 @@ export function applyConductorEvent(items: readonly ChatItem[], event: ChatTurnE
           runId: event.runId,
           role: event.fromRole,
           taskId: event.childRunId,
-          text: `  ⇢ ${label}`,
+          text: `⇢ ${label}`,
           at: event.at,
-          tone: 'info',
+          tone: 'accent',
           toolKey: `delegation:${event.childRunId}`,
           toolPhase: 'start',
           toolLabel: label,
@@ -741,40 +886,42 @@ export function applyConductorEvent(items: readonly ChatItem[], event: ChatTurnE
       const toolKey = `${event.taskId}\u0000${event.role}\u0000${event.name}`
       const displayName = toolDisplayName(event.name)
       if (event.phase === 'start') {
-        const label = `${displayName}${toolStartDetail(event)}`
+        const { label, indent } = toolStartRow(event.role, displayName, event.input)
         const item: ChatProcessItem = {
           kind: 'process',
           id: `${base.id}:tool`,
           runId: event.runId,
           role: event.role,
           taskId: event.taskId,
-          text: `  ⚙ ${event.role} ${label} · 进行中`,
+          text: `${indent}⚙ ${label} · 进行中`,
           at: event.at,
           tone: 'info',
           toolKey,
           toolPhase: 'start',
           toolLabel: label,
+          toolIndent: indent,
         }
         return [...items, item]
       }
+      const fallback = toolStartRow(event.role, displayName, undefined)
       if (event.phase === 'end') {
         const openIndex = findOpenToolIndex(items, toolKey, event.runId)
         if (openIndex !== -1) {
           const candidate = items[openIndex] as ChatProcessItem
-          const label = candidate.toolLabel ?? displayName
+          const label = candidate.toolLabel ?? fallback.label
+          const indent = candidate.toolIndent ?? fallback.indent
           const launched = subagentLaunch(event.output)
           const replaced: ChatProcessItem = {
             ...candidate,
-            text: launched
-              ? `  ▶ ${event.role} ${label} 已启动`
-              : `  ✓ ${event.role} ${label} 完成`,
+            text: launched ? `${indent}▶ ${label} 已启动` : `${indent}✓ ${label} 完成`,
             at: event.at,
-            tone: 'info',
+            tone: launched ? 'info' : 'success',
             toolPhase: 'end',
           }
           return [...items.slice(0, openIndex), replaced, ...items.slice(openIndex + 1)]
         }
         const launched = subagentLaunch(event.output)
+        const { label, indent } = fallback
         return [
           ...items,
           {
@@ -783,12 +930,13 @@ export function applyConductorEvent(items: readonly ChatItem[], event: ChatTurnE
             runId: event.runId,
             role: event.role,
             taskId: event.taskId,
-            text: launched
-              ? `  ▶ ${event.role} ${displayName} 已启动`
-              : `  ✓ ${event.role} ${displayName} 完成`,
+            text: launched ? `${indent}▶ ${label} 已启动` : `${indent}✓ ${label} 完成`,
             at: event.at,
-            tone: 'info',
+            tone: launched ? 'info' : 'success',
+            toolKey,
             toolPhase: 'end',
+            toolLabel: label,
+            toolIndent: indent,
           },
         ]
       }
@@ -797,15 +945,18 @@ export function applyConductorEvent(items: readonly ChatItem[], event: ChatTurnE
       const openIndex = findOpenToolIndex(items, toolKey, event.runId)
       if (openIndex !== -1) {
         const candidate = items[openIndex] as ChatProcessItem
+        const label = candidate.toolLabel ?? fallback.label
+        const indent = candidate.toolIndent ?? fallback.indent
         const replaced: ChatProcessItem = {
           ...candidate,
-          text: `  ✗ ${event.role} ${candidate.toolLabel ?? displayName} 失败${suffix}`,
+          text: `${indent}✗ ${label} 失败${suffix}`,
           at: event.at,
           tone: 'error',
           toolPhase: 'end',
         }
         return [...items.slice(0, openIndex), replaced, ...items.slice(openIndex + 1)]
       }
+      const { label, indent } = fallback
       return [
         ...items,
         {
@@ -814,12 +965,13 @@ export function applyConductorEvent(items: readonly ChatItem[], event: ChatTurnE
           runId: event.runId,
           role: event.role,
           taskId: event.taskId,
-          text: `  ✗ ${event.role} ${displayName} 失败${suffix}`,
+          text: `${indent}✗ ${label} 失败${suffix}`,
           at: event.at,
           tone: 'error',
           toolKey,
           toolPhase: 'end',
-          toolLabel: displayName,
+          toolLabel: label,
+          toolIndent: indent,
         },
       ]
     }
@@ -832,9 +984,9 @@ export function applyConductorEvent(items: readonly ChatItem[], event: ChatTurnE
           runId: event.runId,
           role: event.role,
           taskId: event.taskId,
-          text: `  ⇢ 委派 ${event.role} → ${event.toRole}${event.summary !== undefined ? `：${truncate(singleLine(event.summary), 120)}` : ''}`,
+          text: `⇢ 委派 ${event.role} → ${event.toRole}${event.summary !== undefined ? `：${truncate(singleLine(event.summary), 120)}` : ''}`,
           at: event.at,
-          tone: 'info',
+          tone: 'accent',
         },
       ]
     case 'artifact':
@@ -861,14 +1013,14 @@ export function applyConductorEvent(items: readonly ChatItem[], event: ChatTurnE
             runId: event.runId,
             role: event.role,
             taskId: event.taskId,
-            text: `  ▸ ${event.role} 开始执行（${event.taskId}${event.wave !== undefined ? ` · wave ${event.wave}` : ''}）`,
+            text: `  ▸ ${event.role} 开始执行`,
             at: event.at,
             tone: 'info',
           },
         ]
       }
       if (event.role === 'governor' && event.status === 'succeeded') {
-        const verdict = governorVerdictLine(event.taskId, latestDelegationGovernor(items, event.runId))
+        const verdict = governorVerdictLine(latestDelegationGovernor(items, event.runId))
         return [
           ...items,
           {
@@ -884,7 +1036,13 @@ export function applyConductorEvent(items: readonly ChatItem[], event: ChatTurnE
         ]
       }
       const failed = event.status === 'failed' || event.status === 'timed_out'
-      const tone: ChatTone = failed ? 'error' : event.status === 'succeeded' ? 'success' : 'info'
+      const tone: ChatTone = failed
+        ? 'error'
+        : event.status === 'succeeded'
+          ? 'success'
+          : event.status === 'cancelled'
+            ? 'warn'
+            : 'info'
       const ok = event.status === 'succeeded'
       const statusLabel =
         event.status === 'succeeded'
@@ -895,7 +1053,9 @@ export function applyConductorEvent(items: readonly ChatItem[], event: ChatTurnE
               ? '已取消'
               : event.status === 'timed_out'
                 ? '超时'
-                : event.status
+                : event.status === 'skipped'
+                  ? '跳过'
+                  : event.status
       const errorDetail =
         event.error !== null && event.error !== undefined
           ? ` · ${event.error.code}: ${truncate(singleLine(event.error.message), 80)}`
@@ -908,7 +1068,7 @@ export function applyConductorEvent(items: readonly ChatItem[], event: ChatTurnE
           runId: event.runId,
           role: event.role,
           taskId: event.taskId,
-          text: `  ${ok ? '✓' : '◇'} ${event.role} ${statusLabel}（${event.taskId}）${errorDetail}`,
+          text: `  ${ok ? '✓' : failed ? '✗' : '◇'} ${event.role} ${statusLabel}${errorDetail}`,
           at: event.at,
           tone,
         },

@@ -162,7 +162,7 @@ describe('App role switching, handover and prompt (M2 / AC14–AC16)', () => {
 
     await submit(instance, '/agent cto')
     const switched = await waitForFrame(instance, (frame) => frame.includes('cto ›'))
-    expect(switched).toContain('当前角色：cto')
+    expect(switched).toContain('已切换到 cto')
     expect(harness.store.load(session.id).session.activeAgent).toBe('cto')
 
     await submit(instance, '帮我选数据库')
@@ -182,7 +182,7 @@ describe('App role switching, handover and prompt (M2 / AC14–AC16)', () => {
 
     // Switch back to CEO: CEO receives the turns that happened on CTO's side, once.
     await submit(instance, '/ceo')
-    const backToCeo = await waitForFrame(instance, (frame) => frame.includes('ceo ›') && frame.includes('当前角色：ceo'))
+    const backToCeo = await waitForFrame(instance, (frame) => frame.includes('ceo ›') && frame.includes('已切换到 ceo'))
     expect(backToCeo).not.toContain('cto ›')
     await submit(instance, '刚才 cto 说了什么')
     await waitForFrame(instance, (frame) => frame.includes('CEO 看到了 cto 那边的对话'))
@@ -370,12 +370,11 @@ describe('App role switching, handover and prompt (M2 / AC14–AC16)', () => {
 
     await submit(instance, '/team')
     const frame = await waitForFrame(instance, (text) => text.includes('最近一轮委派'))
-    expect(frame).toContain('角色 cto、governor')
-    expect(frame).toContain('Governor：未通过复核')
-    expect(frame).toContain('证据不足，不能放行')
-    expect(frame).toContain('角色 cfo')
-    expect(frame).toContain('状态 failed')
-    expect(frame).toContain('失败：cfo model failed [AST_EXECUTOR_FAILED]')
+    expect(frame).toMatch(/角色\s+cto、governor/)
+    expect(frame).toMatch(/复核\s+未通过 — 证据不足，不能放行/)
+    expect(frame).toMatch(/角色\s+cfo/)
+    expect(frame).toMatch(/执行状态\s+失败 · 回执 failed/)
+    expect(frame).toMatch(/失败\s+cfo model failed \[AST_EXECUTOR_FAILED\]/)
     expect(frame).not.toContain('task-1-ceo')
 
     const persisted = harness.store.load(session.id).session

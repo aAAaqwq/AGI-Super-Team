@@ -23,6 +23,45 @@ function renderTextLines(source: string, width: number): string[] {
   return renderMarkdown(source, { width }).map((line) => line.spans.map((span) => span.text).join(''))
 }
 
+const CLOSING_PUNCTUATION = /[。，、：；！？）】》」』〉〕〗］｝”’…—～％·]/
+
+/**
+ * A wrapped cell line that is only one CJK character (optionally followed by
+ * closing punctuation, e.g. "销" or "似）") reads as a broken word.
+ */
+function assertNoSingleCharCellLines(lines: readonly MarkdownLine[]): void {
+  for (const line of lines) {
+    const text = line.spans.map((span) => span.text).join('')
+    if (!text.startsWith('│')) continue
+    for (const rawCell of text.slice(1, -1).split('│')) {
+      const cell = rawCell.trim()
+      if (cell.length === 0) continue
+      const fragments = [...cell]
+      while (fragments.length > 0 && CLOSING_PUNCTUATION.test(fragments[fragments.length - 1]!)) {
+        fragments.pop()
+      }
+      expect(fragments.length, `orphan cell line: ${JSON.stringify(cell)}`).toBeGreaterThanOrEqual(2)
+    }
+  }
+}
+
+function tableColumnWidths(lines: readonly MarkdownLine[]): number[] {
+  const topBorder = lines.map((line) => line.spans.map((span) => span.text).join('')).find((line) => line.startsWith('┌'))
+  if (topBorder === undefined) return []
+  return topBorder
+    .slice(1, -1)
+    .split('┬')
+    .map((segment) => stringWidth(segment) - 2)
+}
+
+const ac19TableSource = [
+  '| 角色 | 职责 | 状态 | 备注 |',
+  '| :--- | :--- | :---: | ---: |',
+  '| ceo | 跨职能总协调，负责简单问题直接回答与团队委派 | ok | 默认入口 |',
+  '| cto | 技术战略与架构，API 设计、限流与可观测性方案评审 | running | 需要 Governor 复核 |',
+  '| governor | 独立证据复核，检查来源、假设与失败路径 | failed | emoji 😀 也要排好 |',
+].join('\n')
+
 describe('Markdown renderer styles', () => {
   it('renders headings, bold, inline code, lists, quotes and highlighted code blocks', () => {
     const source = [
@@ -115,6 +154,10 @@ describe('CJK-aware prose wrapping', () => {
   it('moves a Latin word that still fits on the next line instead of splitting it', () => {
     const lines = renderTextLines('中文中文中文中文TypeScript后续说明', 20)
     expect(lines).toEqual(['中文中文中文中文', 'TypeScript后续说明'])
+  })
+
+  it('retreats to the Latin word boundary when closing punctuation forces a kinsoku break', () => {
+    expect(renderTextLines('高（万级 QPS）', 13)).toEqual(['高（万级', 'QPS）'])
   })
 
   it('hard-splits only a word that is itself wider than the line', () => {
@@ -241,16 +284,9 @@ describe('fenced code wrapping', () => {
 
 describe('AC19: tables and code blocks at 80 columns', () => {
   const longLine = `const payload = "${'x'.repeat(140)}" // ${'注释'.repeat(12)}`
-  const tableSource = [
-    '| 角色 | 职责 | 状态 | 备注 |',
-    '| :--- | :--- | :---: | ---: |',
-    '| ceo | 跨职能总协调，负责简单问题直接回答与团队委派 | ok | 默认入口 |',
-    '| cto | 技术战略与架构，API 设计、限流与可观测性方案评审 | running | 需要 Governor 复核 |',
-    '| governor | 独立证据复核，检查来源、假设与失败路径 | failed | emoji 😀 也要排好 |',
-  ].join('\n')
 
   it('keeps a 4-column table within 80 columns and wraps long cells', () => {
-    const lines = renderMarkdown(tableSource, { width: 80 })
+    const lines = renderMarkdown(ac19TableSource, { width: 80 })
     assertNoOverflow(lines, 80)
     const text = markdownLinesToText(lines)
     expect(text).toContain('┌')
@@ -272,11 +308,11 @@ describe('AC19: tables and code blocks at 80 columns', () => {
   })
 
   it('falls back to stacked cells when the terminal is too narrow for columns', () => {
-    const lines = renderMarkdown(tableSource, { width: 20 })
+    const lines = renderMarkdown(ac19TableSource, { width: 20 })
     assertNoOverflow(lines, 20)
     const text = markdownLinesToText(lines)
-    expect(text).toContain('角色: ceo')
-    expect(text).toContain('状态: running')
+    expect(text).toContain('角色：ceo')
+    expect(text).toContain('状态：running')
   })
 
   it('keeps a ~5 KB mixed Markdown answer within 80 columns', () => {
@@ -285,7 +321,7 @@ describe('AC19: tables and code blocks at 80 columns', () => {
       '',
       '这是 **重点结论**，包含 `inline` 与中文说明。',
       '',
-      tableSource,
+      ac19TableSource,
       '',
       '```ts',
       longLine,
@@ -301,6 +337,126 @@ describe('AC19: tables and code blocks at 80 columns', () => {
     const lines = renderMarkdown(source, { width: 80 })
     assertNoOverflow(lines, 80)
     expect(markdownToText(source, { width: 80 })).toContain('结论')
+  })
+})
+
+describe('table column width allocation', () => {
+  const sixColumnChineseTable = [
+    '| 维度 | 固定窗口 | 滑动窗口日志 | 滑动窗口计数 | 令牌桶 | 漏桶 |',
+    '|---|---|---|---|---|---|',
+    '| 突发流量处理 | 中（跨边界双倍突发） | 中（按精确时间戳可控） | 中（加权平滑近似） | **高**（burst 可参数化） | 低（恒定速率平滑输出） |',
+    '| 精度 | 低（窗口边界误差） | **高**（精确） | 高（近似，误差可接受） | 高（速率与突发分控） | 中（只约束平均速率） |',
+    '| 内存 / 存储开销 | 低（1 个计数） | **高**（每请求一条记录） | 中（每 key 保留 N 桶） | 低（token 数 + 时间戳） | 低（水位 + 上次刷新时间） |',
+    '| 分布式实现复杂度 | 低（两个简单计数） | 高（存储增长快、清理成本高） | **中**（多桶原子更新与过期） | 中（需原子读改写） | 中（同令牌桶，需原子更新与租约） |',
+    '| 典型适用场景 | 内部粗粒度配额兜底 | 少量高价值账号的精确审计型限流 | 中等规模 API 配额 | **默认：通用 API / 开放平台入口** | 保护慢下游、严格平稳出流 |',
+  ].join('\n')
+
+  const eightColumnTable = [
+    '| 模块 | 负责人 | 状态 | 截止时间 | 风险 | 依赖 | 验收 | 备注 |',
+    '|---|---|---|---|---|---|---|---|',
+    '| 网关限流 | cto | 进行中 | 周五 | 中 | 存储集群 | 压测通过 | 需要复核 |',
+    '| 计费对账 | cfo | 待启动 | 下周三 | 高 | 网关限流 | 对账零差异 | 等待预算 |',
+  ].join('\n')
+
+  it('renders a 6-column Chinese table readably at 100 columns', () => {
+    const lines = renderMarkdown(sixColumnChineseTable, { width: 100 })
+    const text = markdownLinesToText(lines)
+
+    assertNoOverflow(lines, 100)
+    expect(widestLine(lines)).toBeLessThanOrEqual(100)
+    expect(text).toContain('┌')
+    assertNoSingleCharCellLines(lines)
+
+    // Every column keeps a readable floor instead of collapsing to a couple of cells.
+    const widths = tableColumnWidths(lines)
+    expect(widths).toHaveLength(6)
+    for (const columnWidth of widths) expect(columnWidth).toBeGreaterThanOrEqual(12)
+
+    // Headers stay on one line; words split only at CJK boundaries without lone tails.
+    for (const header of ['维度', '固定窗口', '滑动窗口日志', '滑动窗口计数', '令牌桶', '漏桶']) {
+      expect(text).toContain(header)
+    }
+    expect(text).toContain('近似）')
+    expect(text).toContain('计数）')
+    expect(text).toContain('成本高）')
+    expect(text).toContain('租约）')
+    expect(text).toContain('开销')
+
+    // Header separator plus a rule between every pair of body rows.
+    expect(lines.filter((line) => line.spans.map((span) => span.text).join('').startsWith('├'))).toHaveLength(5)
+  })
+
+  it('degrades a 6-column table to field cards at 80 columns instead of squeezing cells', () => {
+    const lines = renderMarkdown(sixColumnChineseTable, { width: 80 })
+    const text = markdownLinesToText(lines)
+
+    assertNoOverflow(lines, 80)
+    expect(text).not.toContain('┌')
+    expect(text).not.toContain('│')
+    expect(text).toContain('维度：突发流量处理')
+    expect(text).toContain('滑动窗口日志：中（按精确时间戳可控）')
+    expect(text).toContain('漏桶：保护慢下游、严格平稳出流')
+  })
+
+  it('falls back to per-row cards when an 8-column table cannot meet the column floor', () => {
+    const lines = renderMarkdown(eightColumnTable, { width: 80 })
+    const text = markdownLinesToText(lines)
+
+    assertNoOverflow(lines, 80)
+    expect(text).not.toContain('┌')
+    expect(text).not.toContain('│')
+    expect(text).toContain('模块：网关限流')
+    expect(text).toContain('负责人：cto')
+    expect(text).toContain('备注：需要复核')
+    expect(text).toContain('\n\n模块：计费对账')
+    expect(text).toContain('验收：对账零差异')
+  })
+
+  it('balances the card summary row and keeps full-width labels on a wide fallback table', () => {
+    const rateLimitTable = [
+      '| 方案 | 突发流量处理 | 精度 / 边界效应 | 单 key 存储成本 | 实现复杂度 | 多实例下的准确性 | 适用场景 | 推荐倾向 |',
+      '| --- | --- | --- | --- | --- | --- | --- | --- |',
+      '| 固定窗口计数 | 跨边界双倍突发 | 窗口边界误差 | O(1) | 低 | 本地≈N×limit | 内部接口兜底 | 仅作兜底 |',
+    ].join('\n')
+    const lines = renderMarkdown(rateLimitTable, { width: 100 })
+    assertNoOverflow(lines, 100)
+    const texts = renderTextLines(rateLimitTable, 100)
+    expect(texts.join('\n')).not.toContain('┌')
+    expect(texts.join('\n')).not.toContain('│')
+    // 109-cell summary row splits evenly at field boundaries; continuation indented.
+    expect(texts.slice(0, 2)).toEqual([
+      '方案 · 突发流量处理 · 精度 / 边界效应 · 单 key 存储成本',
+      '  实现复杂度 · 多实例下的准确性 · 适用场景 · 推荐倾向',
+    ])
+    expect(stringWidth(texts[0]!)).toBeLessThanOrEqual(100)
+    expect(stringWidth(texts[1]!)).toBeLessThanOrEqual(100)
+    expect(texts).toContain('方案：固定窗口计数')
+    expect(texts).toContain('推荐倾向：仅作兜底')
+    expect(texts.join('\n')).not.toContain('方案: ')
+  })
+})
+
+describe('orphan tail backfill for prose and bullets', () => {
+  it('pulls a word down when a wrapped prose tail is only a few cells', () => {
+    const source = `${'测'.repeat(9)}代价）。`
+    const lines = renderTextLines(source, 20)
+    expect(lines).toEqual(['测'.repeat(9), '代价）。'])
+    for (const line of lines) expect(stringWidth(line)).toBeLessThanOrEqual(20)
+    expect(lines.join('')).toBe(source)
+  })
+
+  it('backfills a Chinese bullet tail like "价）。" from the hanging-indent line above', () => {
+    const source = `- ${'测'.repeat(9)}代价）。`
+    const lines = renderTextLines(source, 22)
+    expect(lines).toEqual([`• ${'测'.repeat(9)}`, '  代价）。'])
+    for (const line of lines) expect(stringWidth(line)).toBeLessThanOrEqual(22)
+    expect(lines.join('').replace(/\s/g, '')).toBe(`• ${'测'.repeat(9)}代价）。`.replace(/\s/g, ''))
+  })
+
+  it('leaves tails longer than the small-tail budget untouched', () => {
+    const lines = renderTextLines(`${'测'.repeat(9)}代价）。」`, 20)
+    expect(lines).toEqual([`${'测'.repeat(9)}代`, '价）。」'])
+    for (const line of lines) expect(stringWidth(line)).toBeLessThanOrEqual(20)
   })
 })
 
@@ -320,6 +476,12 @@ describe('AC19 snapshots', () => {
       '```',
     ].join('\n')
     const lines = renderMarkdown(source, { width: 80 })
+    assertNoOverflow(lines, 80)
+    expect(markdownLinesToText(lines)).toMatchSnapshot()
+  })
+
+  it('matches the rendered 4-column table snapshot at 80 columns', () => {
+    const lines = renderMarkdown(ac19TableSource, { width: 80 })
     assertNoOverflow(lines, 80)
     expect(markdownLinesToText(lines)).toMatchSnapshot()
   })

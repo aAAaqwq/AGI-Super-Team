@@ -1,5 +1,6 @@
 import type { RuntimeManifest } from '@ast/contracts'
-import { displayWidth, segmentGraphemes } from '../render/width.js'
+import { wrapDisplayLines } from '../render/chat.js'
+import { displayWidth } from '../render/width.js'
 
 /**
  * Role index for `/agent`, `/ceo` and `/ask`. Order and content come from the
@@ -9,6 +10,9 @@ import { displayWidth, segmentGraphemes } from '../render/width.js'
 
 /** Column budget for the rendered index, aligned for a 90-column terminal. */
 export const ROLE_INDEX_MAX_WIDTH = 90
+
+/** Below this width the table columns get too cramped; stack id/name above focus. */
+export const ROLE_INDEX_STACK_BELOW_WIDTH = 72
 
 export interface RoleIndexEntry {
   readonly index: number
@@ -55,18 +59,55 @@ function padRightWidth(text: string, width: number): string {
   return gap > 0 ? `${text}${' '.repeat(gap)}` : text
 }
 
-function truncateToWidth(text: string, maxWidth: number): string {
-  if (maxWidth <= 0) return ''
-  if (displayWidth(text) <= maxWidth) return text
-  if (maxWidth === 1) return '…'
-  let used = 0
-  let result = ''
-  for (const segment of segmentGraphemes(text)) {
-    if (used + segment.width > maxWidth - 1) break
-    result += segment.text
-    used += segment.width
+/**
+ * Aligned columns with the focus wrapped (never ellipsized) and hanging under
+ * the focus column. At 100 columns the full roster fits without wrapping.
+ */
+function renderRoleTable(entries: readonly RoleIndexEntry[], width: number): string[] {
+  const idWidth = Math.max(0, ...entries.map((entry) => displayWidth(entry.id)))
+  const nameWidth = Math.max(0, ...entries.map((entry) => displayWidth(entry.name)))
+  const indexWidth = Math.max(1, String(entries.length).length)
+  const prefixWidth = indexWidth + 1 + idWidth + 2 + nameWidth + 2
+  const focusWidth = Math.max(8, width - prefixWidth)
+  const hangingIndent = ' '.repeat(prefixWidth)
+  const lines: string[] = []
+  for (const entry of entries) {
+    const prefix = `${String(entry.index).padStart(indexWidth)} ${padRightWidth(
+      entry.id,
+      idWidth,
+    )}  ${padRightWidth(entry.name, nameWidth)}  `
+    const focusLines = wrapDisplayLines(entry.focus, focusWidth)
+    lines.push(`${prefix}${focusLines[0] ?? ''}`)
+    for (const continuation of focusLines.slice(1)) {
+      lines.push(`${hangingIndent}${continuation}`)
+    }
   }
-  return `${result}…`
+  return lines
+}
+
+/** Narrow-terminal fallback: index/id/name on one row, focus wrapped and indented below. */
+function renderRoleStack(entries: readonly RoleIndexEntry[], width: number): string[] {
+  const indexWidth = Math.max(1, String(entries.length).length)
+  const idIndent = ' '.repeat(2 + indexWidth + 2)
+  const headingWidth = Math.max(8, width - displayWidth(idIndent))
+  const focusWidth = Math.max(8, width - displayWidth(idIndent))
+  const lines: string[] = []
+  for (const entry of entries) {
+    const indexLabel = String(entry.index).padStart(indexWidth)
+    const prefix = `${' '.repeat(2)}${indexLabel}  `
+    const heading = `${entry.id}  ${entry.name}`
+    if (displayWidth(prefix) + displayWidth(heading) <= width) {
+      lines.push(`${prefix}${heading}`)
+    } else {
+      const headingLines = wrapDisplayLines(heading, headingWidth)
+      lines.push(`${prefix}${headingLines[0] ?? ''}`)
+      for (const continuation of headingLines.slice(1)) lines.push(`${idIndent}${continuation}`)
+    }
+    for (const focusLine of wrapDisplayLines(entry.focus, focusWidth)) {
+      lines.push(`${idIndent}${focusLine}`)
+    }
+  }
+  return lines
 }
 
 export function formatRoleIndex(
@@ -75,20 +116,12 @@ export function formatRoleIndex(
   width = ROLE_INDEX_MAX_WIDTH,
 ): string {
   const entries = buildRoleIndex(manifest)
-  const idWidth = Math.max(0, ...entries.map((entry) => displayWidth(entry.id)))
-  const nameWidth = Math.max(0, ...entries.map((entry) => displayWidth(entry.name)))
-  const indexWidth = Math.max(1, String(entries.length).length)
-  const prefixWidth = 1 + 1 + indexWidth + 2 + idWidth + 2 + nameWidth + 2
-  const focusWidth = Math.max(8, width - prefixWidth)
-  const lines = [`当前角色：${currentAgent}`]
-  for (const entry of entries) {
-    const marker = entry.id === currentAgent ? '*' : ' '
-    lines.push(
-      `${marker} ${String(entry.index).padStart(indexWidth)}  ${padRightWidth(entry.id, idWidth)}  ${padRightWidth(
-        entry.name,
-        nameWidth,
-      )}  ${truncateToWidth(entry.focus, focusWidth)}`,
-    )
-  }
-  return lines.join('\n')
+  const layoutWidth = Math.max(20, Math.floor(width))
+  const rows =
+    layoutWidth < ROLE_INDEX_STACK_BELOW_WIDTH
+      ? renderRoleStack(entries, layoutWidth)
+      : renderRoleTable(entries, layoutWidth)
+  // The header is the only current-role marker; rows carry no star that could
+  // linger in scrollback and contradict a later /agent switch.
+  return [`当前角色：${currentAgent}`, '', ...rows].join('\n')
 }
