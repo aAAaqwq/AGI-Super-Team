@@ -176,6 +176,143 @@ function isSpaceGrapheme(grapheme: string): boolean {
   return grapheme.length > 0 && /^\s+$/.test(grapheme)
 }
 
+/**
+ * CJK ideographs, kana, Hangul and fullwidth punctuation. Prose may break
+ * between any two cells when at least one side is CJK, which lets long Chinese
+ * runs fill the line instead of falling back to a distant Latin space.
+ */
+const CJK_GRAPHEME_RE =
+  /[\u2E80-\uA4CF\uAC00-\uD7FF\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFFEF\u{20000}-\u{2FA1F}]/u
+
+function isCjkGrapheme(grapheme: string): boolean {
+  return CJK_GRAPHEME_RE.test(grapheme)
+}
+
+function isWordCell(cell: StyledCell): boolean {
+  return !isSpaceGrapheme(cell.grapheme) && !isCjkGrapheme(cell.grapheme)
+}
+
+/**
+ * Basic Chinese line-breaking prohibitions (kinsoku). Closing punctuation may
+ * not start a line and opening punctuation may not end one; when a width
+ * boundary lands on either, the preceding grapheme travels with the punctuation
+ * to the next line so line widths never exceed the column limit.
+ */
+const KINSOKU_NO_LINE_START = new Set([
+  '。', '，', '、', '：', '；', '！', '？',
+  '）', '】', '》', '」', '』', '〉', '〕', '〗', '］', '｝',
+  '”', '’', '…', '—', '～', '％', '·',
+])
+
+const KINSOKU_NO_LINE_END = new Set([
+  '（', '【', '《', '「', '『', '〈', '〔', '〖', '［', '｛', '“', '‘',
+])
+
+/** Punctuation after which a code line may break without splitting an identifier. */
+const CODE_BREAK_AFTER = new Set([';', ',', '；', '，', '。'])
+
+function trailingSpaceTrimmedEnd(cells: readonly StyledCell[], end: number): number {
+  let index = end
+  while (index > 0 && isSpaceGrapheme(cells[index - 1]!.grapheme)) index -= 1
+  return index
+}
+
+function leadingSpaceSkippedStart(cells: readonly StyledCell[], start: number): number {
+  let index = start
+  while (index < cells.length && isSpaceGrapheme(cells[index]!.grapheme)) index += 1
+  return index
+}
+
+function isCodeBreakBoundary(cells: readonly StyledCell[], index: number): boolean {
+  if (index <= 0 || index >= cells.length) return true
+  const left = cells[index - 1]!
+  const right = cells[index]!
+  if (isSpaceGrapheme(left.grapheme) || isSpaceGrapheme(right.grapheme)) return true
+  return CODE_BREAK_AFTER.has(left.grapheme)
+}
+
+interface WordSpan {
+  readonly start: number
+  readonly width: number
+}
+
+function wordSpanAt(cells: readonly StyledCell[], index: number): WordSpan {
+  let start = index
+  while (start > 0 && isWordCell(cells[start - 1]!)) start -= 1
+  let end = index + 1
+  while (end < cells.length && isWordCell(cells[end]!)) end += 1
+  let width = 0
+  for (let cursor = start; cursor < end; cursor += 1) width += cells[cursor]!.width
+  return { start, width }
+}
+
+interface ProseBreak {
+  readonly breakAt: number
+  readonly nextStart: number
+}
+
+/**
+ * Finds where to split a prose line whose maximal prefix is `fit` cells.
+ * CJK boundaries are legal anywhere, Latin words break only at spaces unless
+ * the word itself is wider than the line, and trailing spaces are dropped.
+ */
+function findProseBreak(cells: readonly StyledCell[], fit: number, maxWidth: number): ProseBreak {
+  let candidate = fit
+  while (candidate >= 1) {
+    const left = cells[candidate - 1]!
+    const right = candidate < cells.length ? cells[candidate] : undefined
+    if (isSpaceGrapheme(left.grapheme) || (right !== undefined && isSpaceGrapheme(right.grapheme))) {
+      return { breakAt: candidate, nextStart: leadingSpaceSkippedStart(cells, candidate) }
+    }
+    if (isCjkGrapheme(left.grapheme) || (right !== undefined && isCjkGrapheme(right.grapheme))) {
+      return { breakAt: candidate, nextStart: candidate }
+    }
+    if (right === undefined) break
+    const word = wordSpanAt(cells, candidate - 1)
+    if (word.width > maxWidth) return { breakAt: candidate, nextStart: candidate }
+    candidate = word.start
+  }
+  return { breakAt: fit, nextStart: fit }
+}
+
+function applyKinsoku(cells: readonly StyledCell[], initial: ProseBreak): ProseBreak {
+  let breakAt = initial.breakAt
+  let nextStart = initial.nextStart
+  while (breakAt > 1) {
+    const previousEnd = trailingSpaceTrimmedEnd(cells, breakAt)
+    const nextIndex = leadingSpaceSkippedStart(cells, nextStart)
+    const nextGrapheme = cells[nextIndex]?.grapheme
+    const previousGrapheme = previousEnd > 0 ? cells[previousEnd - 1]!.grapheme : undefined
+    const nextProhibited = nextGrapheme !== undefined && KINSOKU_NO_LINE_START.has(nextGrapheme)
+    const previousProhibited = previousGrapheme !== undefined && KINSOKU_NO_LINE_END.has(previousGrapheme)
+    if (!nextProhibited && !previousProhibited) break
+    // Retreating keeps every line within width; never move the last remaining grapheme.
+    if (previousEnd <= 1) break
+    breakAt = previousEnd - 1
+    nextStart = breakAt
+  }
+  return { breakAt, nextStart }
+}
+
+/**
+ * Finds where to split a code line whose maximal prefix is `fit` cells. Code
+ * prefers breaking at spaces and low-risk punctuation so identifiers and calls
+ * stay intact; only a single word wider than the line is hard-cut at `fit`.
+ */
+function findCodeBreak(cells: readonly StyledCell[], fit: number, maxWidth: number): ProseBreak {
+  if (isCodeBreakBoundary(cells, fit)) {
+    return { breakAt: fit, nextStart: leadingSpaceSkippedStart(cells, fit) }
+  }
+  let wordStart = fit
+  while (wordStart > 0 && !isCodeBreakBoundary(cells, wordStart)) wordStart -= 1
+  let wordEnd = fit
+  while (wordEnd < cells.length && !isCodeBreakBoundary(cells, wordEnd)) wordEnd += 1
+  let wordWidth = 0
+  for (let index = wordStart; index < wordEnd; index += 1) wordWidth += cells[index]!.width
+  if (wordStart === 0 || wordWidth > maxWidth) return { breakAt: fit, nextStart: fit }
+  return { breakAt: wordStart, nextStart: wordStart }
+}
+
 function cellsToLine(cells: readonly StyledCell[]): MarkdownLine {
   const spans: MarkdownSpan[] = []
   for (const cell of cells) {
@@ -195,15 +332,18 @@ function trimTrailing(cells: readonly StyledCell[]): StyledCell[] {
   return end === cells.length ? [...cells] : cells.slice(0, end)
 }
 
+export type WrapBreakMode = 'prose' | 'code' | 'hard'
+
 export interface WrapSpansOptions {
-  /** Prefer breaking at whitespace (prose). Code and tables often break anywhere. */
-  readonly breakAtSpaces?: boolean
+  /** `prose` (default) breaks at spaces and CJK boundaries with kinsoku; `code` prefers spaces and low-risk punctuation; `hard` cuts anywhere. */
+  readonly breakMode?: WrapBreakMode
   readonly trimTrailingSpaces?: boolean
 }
 
 /**
  * Wraps styled spans to `width` terminal cells. Breaks never split a grapheme
- * cluster; long words are hard-wrapped at the width boundary.
+ * cluster; prose breaks at CJK boundaries and Latin spaces, code breaks at
+ * spaces and low-risk punctuation, and hard mode cuts at the width boundary.
  */
 export function wrapSpans(
   spans: readonly MarkdownSpan[],
@@ -211,8 +351,8 @@ export function wrapSpans(
   options: WrapSpansOptions = {},
 ): MarkdownLine[] {
   const maxWidth = Math.max(1, Math.floor(width))
-  const breakAtSpaces = options.breakAtSpaces ?? true
-  const trimSpaces = options.trimTrailingSpaces ?? breakAtSpaces
+  const breakMode = options.breakMode ?? 'prose'
+  const trimSpaces = options.trimTrailingSpaces ?? breakMode !== 'hard'
   const cells: StyledCell[] = []
   for (const span of spans) {
     for (const segment of segmentGraphemes(span.text)) {
@@ -244,17 +384,14 @@ export function wrapSpans(
 
     let breakAt = fit
     let nextStart = fit
-    if (breakAtSpaces) {
-      for (let candidate = fit - 1; candidate >= 1; candidate -= 1) {
-        if (isSpaceGrapheme(remaining[candidate]!.grapheme)) {
-          breakAt = candidate
-          nextStart = candidate + 1
-          while (nextStart < remaining.length && isSpaceGrapheme(remaining[nextStart]!.grapheme)) {
-            nextStart += 1
-          }
-          break
-        }
-      }
+    if (breakMode === 'prose') {
+      const kinsoku = applyKinsoku(remaining, findProseBreak(remaining, fit, maxWidth))
+      breakAt = kinsoku.breakAt
+      nextStart = kinsoku.nextStart
+    } else if (breakMode === 'code') {
+      const codeBreak = findCodeBreak(remaining, fit, maxWidth)
+      breakAt = codeBreak.breakAt
+      nextStart = codeBreak.nextStart
     }
     const lineCells = trimSpaces ? trimTrailing(remaining.slice(0, breakAt)) : remaining.slice(0, breakAt)
     if (lineCells.length > 0) lines.push(cellsToLine(lineCells))

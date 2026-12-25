@@ -1,4 +1,5 @@
 import { segmentGraphemes } from '../render/width.js'
+import { moveCursorVertically } from './input-layout.js'
 
 /**
  * Pure input-box state machine for the chat prompt. All cursor movement,
@@ -20,13 +21,23 @@ export interface CompletionCycle {
   readonly index: number
 }
 
+export interface CompletionNoMatch {
+  readonly noMatch: true
+}
+
+export type CompletionState = CompletionCycle | CompletionNoMatch
+
+export function isCompletionCycle(value: CompletionState | undefined): value is CompletionCycle {
+  return value !== undefined && 'candidates' in value
+}
+
 export interface InputState {
   readonly value: string
   readonly cursor: number
   readonly history: readonly string[]
   readonly historyIndex: number | null
   readonly draft: string
-  readonly completion?: CompletionCycle | undefined
+  readonly completion?: CompletionState | undefined
 }
 
 export type InputAction =
@@ -41,8 +52,8 @@ export type InputAction =
   | { readonly type: 'word-right' }
   | { readonly type: 'home' }
   | { readonly type: 'end' }
-  | { readonly type: 'up' }
-  | { readonly type: 'down' }
+  | { readonly type: 'up'; readonly width?: number | undefined }
+  | { readonly type: 'down'; readonly width?: number | undefined }
   | { readonly type: 'newline' }
   | { readonly type: 'enter' }
   | { readonly type: 'tab'; readonly completion: CompletionConfig }
@@ -225,7 +236,7 @@ function replaceToken(
 
 function applyTab(state: InputState, config: CompletionConfig): InputState {
   const match = getCompletionCandidates(state.value, state.cursor, config)
-  const cycle = state.completion
+  const cycle = isCompletionCycle(state.completion) ? state.completion : undefined
   const active = cycle !== undefined ? cycle.candidates[cycle.index] : undefined
   // After the first Tab the token equals the selected candidate, so a fresh
   // prefix filter would collapse to one item; reuse the stored cycle instead.
@@ -236,9 +247,8 @@ function applyTab(state: InputState, config: CompletionConfig): InputState {
     return { ...next, completion: { start: match.start, candidates: cycle.candidates, index: nextIndex } }
   }
   const first = match.candidates[0]
-  if (first === undefined) return clearCompletion(state)
+  if (first === undefined) return { ...state, completion: { noMatch: true } }
   const next = replaceToken(state, match.start, match.end, first)
-  if (match.candidates.length === 1) return next
   return { ...next, completion: { start: match.start, candidates: match.candidates, index: 0 } }
 }
 
@@ -273,6 +283,16 @@ function historyDown(state: InputState): InputState {
     draft: '',
     completion: undefined,
   }
+}
+
+function moveVertically(state: InputState, direction: 'up' | 'down', width: number | undefined): InputState | null {
+  const cursor = moveCursorVertically(
+    state.value,
+    state.cursor,
+    direction,
+    width ?? Number.POSITIVE_INFINITY,
+  )
+  return cursor === null ? null : { ...clearCompletion(state), cursor }
 }
 
 function submit(state: InputState): InputTransition {
@@ -337,9 +357,9 @@ export function reduceInput(state: InputState, action: InputAction): InputTransi
       return { state: { ...clearCompletion(state), cursor } }
     }
     case 'up':
-      return { state: historyUp(state) }
+      return { state: moveVertically(state, 'up', action.width) ?? historyUp(state) }
     case 'down':
-      return { state: historyDown(state) }
+      return { state: moveVertically(state, 'down', action.width) ?? historyDown(state) }
     case 'newline':
       return { state: insertText(clearCompletion(state), '\n') }
     case 'enter': {
@@ -360,6 +380,7 @@ export function inputActionForKey(
   input: string,
   key: InputKey,
   completion: CompletionConfig = { commands: [] },
+  width?: number,
 ): InputAction | null {
   if (key.ctrl === true) {
     const control = input.toLowerCase()
@@ -382,8 +403,8 @@ export function inputActionForKey(
   if (key.rightArrow === true) return key.meta === true ? { type: 'word-right' } : { type: 'right' }
   if (key.home === true) return { type: 'home' }
   if (key.end === true) return { type: 'end' }
-  if (key.upArrow === true) return { type: 'up' }
-  if (key.downArrow === true) return { type: 'down' }
+  if (key.upArrow === true) return width === undefined ? { type: 'up' } : { type: 'up', width }
+  if (key.downArrow === true) return width === undefined ? { type: 'down' } : { type: 'down', width }
   if (key.escape === true) return { type: 'escape' }
   if (key.meta === true) return null
   if (input.length > 0) return { type: 'insert', text: input }

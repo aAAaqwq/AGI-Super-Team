@@ -9,8 +9,9 @@ import type { ReactElement } from 'react'
  */
 
 class TestStdout extends EventEmitter {
-  readonly columns: number
-  readonly rows: number
+  columns: number
+  rows: number
+  isTTY = false
   readonly frames: string[] = []
   private last: string | undefined
   destroyed = false
@@ -29,6 +30,12 @@ class TestStdout extends EventEmitter {
   }
 
   lastFrame = (): string | undefined => this.last
+
+  resize(columns: number, rows: number): void {
+    this.columns = columns
+    this.rows = rows
+    this.emit('resize')
+  }
 }
 
 class TestStderr extends EventEmitter {

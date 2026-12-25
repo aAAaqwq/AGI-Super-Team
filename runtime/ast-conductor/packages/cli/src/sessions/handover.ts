@@ -1,4 +1,4 @@
-import type { ChatMessage, ChatSession } from './store.js'
+import { resolveMessageAgent, type ChatMessage, type ChatSession } from './store.js'
 
 /**
  * Role-switch handover: when a role receives its first turn (or `/ask`) after
@@ -22,7 +22,6 @@ export interface HandoverBlock {
 }
 
 export function visibleConversation(session: ChatSession): VisibleConversationEntry[] {
-  const runsByRunId = new Map(session.runs.map((run) => [run.runId, run]))
   const entries: VisibleConversationEntry[] = []
   for (const message of session.messages) {
     if (message.role === 'user') {
@@ -30,10 +29,9 @@ export function visibleConversation(session: ChatSession): VisibleConversationEn
       continue
     }
     if (message.role !== 'assistant') continue
-    const run = message.runId !== undefined ? runsByRunId.get(message.runId) : undefined
     entries.push({
       role: 'assistant',
-      speaker: message.agent ?? run?.agent ?? '助手',
+      speaker: resolveMessageAgent(session, message) ?? '助手',
       text: message.text,
     })
   }

@@ -1,11 +1,11 @@
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import type { Conductor } from '@ast/conductor'
 import { AST_ERROR_CODES, type RuntimeManifest } from '@ast/contracts'
 import { CLI_ERROR_CODES } from '../codes.js'
 import { redactPersonalPath } from '../config.js'
-import { formatErrorLine, messageOf } from '../errors.js'
+import { formatErrorLine } from '../errors.js'
 import {
   formatMemoryReviewLines,
   formatReceiptLines,
@@ -15,7 +15,14 @@ import {
   formatTeamLines,
   truncate,
 } from '../render/chat.js'
-import type { ChatMode, ChatSession, SessionStore } from '../sessions/store.js'
+import { displayWidth } from '../render/width.js'
+import {
+  resolveMessageAgent,
+  type ChatMode,
+  type ChatRunRecord,
+  type ChatSession,
+  type SessionStore,
+} from '../sessions/store.js'
 import { formatRoleIndex, resolveRoleTarget } from './agent-index.js'
 import { renderEffectiveReport } from './config.js'
 import { loadEffectiveModelConfig, serializeEffectiveModels } from './config-inspect.js'
@@ -55,7 +62,13 @@ export type ChatCommandKind = 'info' | 'error'
 
 export type ChatCommandEffect =
   | { readonly kind: 'clear' }
-  | { readonly kind: 'switch-session'; readonly session: ChatSession; readonly resumed: boolean }
+  | {
+      readonly kind: 'switch-session'
+      readonly session: ChatSession
+      readonly resumed: boolean
+      /** Session switches start from an empty viewport, like /clear. */
+      readonly clear: true
+    }
   | { readonly kind: 'set-agent'; readonly agent: string }
   | { readonly kind: 'start-turn'; readonly agent: string; readonly message: string }
 
@@ -82,27 +95,38 @@ export interface ChatCommandContext {
   readonly doctorDeps?: PartialDoctorDeps | undefined
 }
 
-export const SLASH_HELP_TEXT = `可用命令：
-  /agent [id|序号] 查看角色索引或切换当前角色
-  /ceo           切回 CEO（等同于 /agent ceo）
-  /ask <id|序号> <消息> 单次向指定角色提问（不切换当前角色）
-  /route         最近一次路由假设
-  /team          最近一轮委派明细（子 run、角色、状态、Governor）
-  /skills        最近一次技能加载
-  /memory        待审候选记忆
-  /receipt       最近一次运行回执
-  /clear         清屏（会话记录保留）
-  /new           新建会话
-  /resume [id]   恢复会话；不带 id 列出可恢复会话
-  /history [n]   查看当前会话最近 n 条消息（默认 10）
-  /export [path] 导出当前会话为 Markdown
-  /model [name]  查看模型；写入 defaultModel（下次启动生效）
-  /config        查看生效配置
-  /doctor        环境诊断
-  /cost          用量与费用（当前未记录）
-  /help          显示本帮助
-  /quit          退出（有运行中的任务时先取消）
-直接输入任务开始一次运行；Ctrl-C 取消当前运行并退出。`
+const SLASH_HELP_ROWS: ReadonlyArray<readonly [string, string]> = [
+  ['/agent [id|序号]', '查看角色索引或切换当前角色'],
+  ['/ceo', '切回 CEO（等同于 /agent ceo）'],
+  ['/ask <id|序号> <消息>', '单次向指定角色提问（不切换当前角色）'],
+  ['/route', '最近一次路由假设'],
+  ['/team', '最近一轮委派明细（子 run、角色、状态、Governor）'],
+  ['/skills', '最近一次技能加载'],
+  ['/memory', '待审候选记忆'],
+  ['/receipt', '最近一次运行回执'],
+  ['/clear', '清屏（会话记录保留）'],
+  ['/new', '新建会话'],
+  ['/resume [id]', '恢复会话；不带 id 列出可恢复会话'],
+  ['/history [n]', '查看当前会话最近 n 条消息（默认 10）'],
+  ['/export [path]', '导出当前会话为 Markdown'],
+  ['/model [name]', '查看模型；写入 defaultModel（下次启动生效）'],
+  ['/config', '查看生效配置'],
+  ['/doctor', '环境诊断'],
+  ['/cost', '用量与费用（当前未记录）'],
+  ['/help', '显示本帮助'],
+  ['/quit', '退出（有运行中的任务时先取消）'],
+]
+
+const SLASH_HELP_COMMAND_WIDTH = Math.max(...SLASH_HELP_ROWS.map(([command]) => displayWidth(command)))
+
+export const SLASH_HELP_TEXT = [
+  '可用命令：',
+  ...SLASH_HELP_ROWS.map(
+    ([command, description]) =>
+      `  ${command}${' '.repeat(SLASH_HELP_COMMAND_WIDTH - displayWidth(command))}  ${description}`,
+  ),
+  '直接输入任务开始一次运行；运行中 Ctrl-C 取消当前回合，空闲时 Ctrl-C 退出。',
+].join('\n')
 
 interface ParsedSlash {
   readonly name: string
@@ -119,6 +143,24 @@ export function parseSlashCommand(input: string): ParsedSlash | null {
 
 function lastRun(session: ChatSession) {
   return session.runs[session.runs.length - 1]
+}
+
+function hasDelegation(run: ChatRunRecord): boolean {
+  return (run.delegations?.length ?? 0) > 0 || (run.children?.length ?? 0) > 0
+}
+
+/**
+ * Prefer the in-progress run when it already recorded delegation work;
+ * otherwise walk back to the latest run that has delegations or children.
+ */
+function teamRun(session: ChatSession): ChatRunRecord | undefined {
+  const running = [...session.runs].reverse().find((run) => run.status === 'running' && hasDelegation(run))
+  if (running !== undefined) return running
+  for (let index = session.runs.length - 1; index >= 0; index -= 1) {
+    const run = session.runs[index]
+    if (run !== undefined && hasDelegation(run)) return run
+  }
+  return undefined
 }
 
 function unknownCommand(name: string): ChatCommandResult {
@@ -182,9 +224,9 @@ function historyResult(command: string, session: ChatSession, args: readonly str
     const message = shown[offset]!
     const index = session.messages.length - shown.length + offset + 1
     const oneLine = message.text.replace(/\s+/g, ' ').trim()
-    lines.push(
-      `${index}. ${ROLE_LABELS[message.role]} · ${formatTimestamp(message.at)} · ${truncate(oneLine, 160)}`,
-    )
+    const agent = message.role === 'assistant' ? resolveMessageAgent(session, message) : undefined
+    const speaker = agent !== undefined ? `${ROLE_LABELS[message.role]} · ${agent}` : ROLE_LABELS[message.role]
+    lines.push(`${index}. ${speaker} · ${formatTimestamp(message.at)} · ${truncate(oneLine, 160)}`)
   }
   return { command, kind: 'info', text: lines.join('\n') }
 }
@@ -218,11 +260,13 @@ function resumeResult(
     return {
       command,
       kind: 'info',
-      text: '',
-      effect: { kind: 'switch-session', session: loaded.session, resumed: true },
+      text: `已恢复会话 ${loaded.session.id}`,
+      effect: { kind: 'switch-session', session: loaded.session, resumed: true, clear: true },
     }
   } catch (error) {
-    return { command, kind: 'error', text: `恢复失败：${formatErrorLine(error)}` }
+    const line = formatErrorLine(error)
+    const action = line.includes('/new') ? '' : '；用 /new 新建会话'
+    return { command, kind: 'error', text: `恢复失败：${line}${action}` }
   }
 }
 
@@ -238,11 +282,100 @@ function newSessionResult(command: string, context: ChatCommandContext): ChatCom
     return {
       command,
       kind: 'info',
-      text: '',
-      effect: { kind: 'switch-session', session: saved, resumed: false },
+      text: `已新建会话 ${saved.id}（旧会话已释放，可用 /resume 恢复）`,
+      effect: { kind: 'switch-session', session: saved, resumed: false, clear: true },
     }
   } catch (error) {
     return { command, kind: 'error', text: `新建会话失败：${formatErrorLine(error)}` }
+  }
+}
+
+function fileErrorCode(error: unknown): string {
+  return typeof error === 'object' && error !== null && 'code' in error
+    ? String((error as { readonly code: unknown }).code)
+    : ''
+}
+
+function isDirectoryTarget(target: string): boolean {
+  try {
+    return statSync(target).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+interface ExportFailureCopy {
+  readonly reason: string
+  readonly action: string
+}
+
+function mkdirFailureCopy(code: string, parent: string): ExportFailureCopy {
+  switch (code) {
+    case 'EEXIST':
+    case 'ENOTDIR':
+      return { reason: `上级路径不是目录：${parent}`, action: '请换一个导出路径，确保上级目录是文件夹' }
+    case 'EACCES':
+    case 'EPERM':
+      return { reason: `没有写入权限：${parent}`, action: '请换一个有写入权限的导出路径' }
+    case 'EROFS':
+      return { reason: '目标文件系统只读', action: '请换一个可写的导出路径' }
+    default:
+      return { reason: '无法创建导出目录', action: '请换一个导出路径（如 /export out/session.md）' }
+  }
+}
+
+function writeFailureCopy(code: string, target: string, display: string, parent: string): ExportFailureCopy {
+  const directory = {
+    reason: `目标是一个目录：${display}，需要填写文件名`,
+    action: '请换一个导出路径（如 /export out/session.md）',
+  }
+  switch (code) {
+    case 'EEXIST':
+      if (isDirectoryTarget(target)) return directory
+      return {
+        reason: `目标文件已存在：${display}`,
+        action: '换一个导出路径，或删除该文件后重试',
+      }
+    case 'EISDIR':
+      return directory
+    case 'EACCES':
+    case 'EPERM':
+      return { reason: `没有写入权限：${display}`, action: '请换一个有写入权限的导出路径' }
+    case 'ENOTDIR':
+      return { reason: `上级路径不是目录：${parent}`, action: '请换一个导出路径，确保上级目录是文件夹' }
+    case 'EROFS':
+      return { reason: '目标文件系统只读', action: '请换一个可写的导出路径' }
+    case 'ENOENT':
+      return { reason: '目标目录不存在', action: '请检查并重新输入导出路径' }
+    default:
+      return { reason: '无法写入目标文件', action: '请换一个导出路径（如 /export out/session.md）' }
+  }
+}
+
+/**
+ * Turns a filesystem failure into the reason + recovery action the user can
+ * actually take. `mkdir` and `write` failures are separated because an EEXIST
+ * from mkdir means the parent path is a file, while an EEXIST from the `wx`
+ * write means the target already exists.
+ */
+function exportFailure(
+  command: string,
+  target: string,
+  home: string,
+  error: unknown,
+  stage: 'mkdir' | 'write',
+): ChatCommandResult {
+  const code = fileErrorCode(error)
+  const display = redactPersonalPath(target, home)
+  const parent = redactPersonalPath(dirname(target), home)
+  const copy =
+    stage === 'mkdir'
+      ? mkdirFailureCopy(code, parent)
+      : writeFailureCopy(code, target, display, parent)
+  return {
+    command,
+    kind: 'error',
+    text: `导出失败：${copy.reason} [${CLI_ERROR_CODES.AST_EXPORT_FAILED}]；${copy.action}`,
   }
 }
 
@@ -253,13 +386,14 @@ function exportResult(command: string, args: readonly string[], context: ChatCom
   const target = relative.length > 0 ? resolve(workspace, relative) : join(workspace, '.ast', 'exports', `${context.session.id}.md`)
   try {
     mkdirSync(dirname(target), { recursive: true })
-    writeFileSync(target, formatSessionMarkdown(context.session), 'utf8')
   } catch (error) {
-    return {
-      command,
-      kind: 'error',
-      text: `导出失败：${messageOf(error)} [${CLI_ERROR_CODES.AST_EXPORT_FAILED}]`,
-    }
+    return exportFailure(command, target, home, error, 'mkdir')
+  }
+  try {
+    // `wx` refuses to clobber an existing file instead of silently replacing it.
+    writeFileSync(target, formatSessionMarkdown(context.session), { encoding: 'utf8', flag: 'wx' })
+  } catch (error) {
+    return exportFailure(command, target, home, error, 'write')
   }
   const display = redactPersonalPath(target, home)
   return {
@@ -356,25 +490,27 @@ function currentAgentOf(context: ChatCommandContext): string {
   return context.manifest.hierarchy.coordinator
 }
 
-function roleUsageError(command: string, context: ChatCommandContext, usage: string): ChatCommandResult {
+function roleUsageError(command: string, usage: string): ChatCommandResult {
+  const hint = command === '/agent' ? '（不带参数查看索引）' : ''
   return {
     command,
     kind: 'error',
-    text: `用法：${usage} [${AST_ERROR_CODES.AST_SCHEMA_INVALID}]\n${formatRoleIndex(context.manifest, currentAgentOf(context))}`,
+    text: `用法：${usage}${hint} [${AST_ERROR_CODES.AST_SCHEMA_INVALID}]`,
   }
 }
 
-function unknownRoleResult(command: string, raw: string, context: ChatCommandContext): ChatCommandResult {
+function unknownRoleResult(command: string, raw: string): ChatCommandResult {
+  const usage = command === '/ask' ? '/ask <id|序号> <消息>' : `${command} <id|序号>（不带参数查看索引）`
   return {
     command,
     kind: 'error',
-    text: `未知角色：${raw} [${AST_ERROR_CODES.AST_UNKNOWN_ROLE}]\n${formatRoleIndex(context.manifest, currentAgentOf(context))}`,
+    text: `未知角色：${raw} [${AST_ERROR_CODES.AST_UNKNOWN_ROLE}]；用法：${usage}`,
   }
 }
 
 function agentSwitchResult(command: string, raw: string, context: ChatCommandContext): ChatCommandResult {
   const resolution = resolveRoleTarget(context.manifest, raw)
-  if (!resolution.ok) return unknownRoleResult(command, raw, context)
+  if (!resolution.ok) return unknownRoleResult(command, raw)
   const target = resolution.entry
   if (context.sessionStore !== undefined) {
     try {
@@ -440,11 +576,11 @@ export async function executeSlashCommand(
       if (parsed.args.length === 0) {
         return { command: '/agent', kind: 'info', text: formatRoleIndex(context.manifest, currentAgentOf(context)) }
       }
-      if (parsed.args.length > 1) return roleUsageError('/agent', context, '/agent [id|序号]')
+      if (parsed.args.length > 1) return roleUsageError('/agent', '/agent [id|序号]')
       return agentSwitchResult('/agent', parsed.args[0] ?? '', context)
     }
     case 'ceo': {
-      if (parsed.args.length > 0) return roleUsageError('/ceo', context, '/ceo')
+      if (parsed.args.length > 0) return roleUsageError('/ceo', '/ceo')
       return agentSwitchResult('/ceo', context.manifest.hierarchy.coordinator, context)
     }
     case 'ask': {
@@ -457,7 +593,7 @@ export async function executeSlashCommand(
         }
       }
       const resolution = resolveRoleTarget(context.manifest, ask.role)
-      if (!resolution.ok) return unknownRoleResult('/ask', ask.role, context)
+      if (!resolution.ok) return unknownRoleResult('/ask', ask.role)
       return {
         command: '/ask',
         kind: 'info',
@@ -466,25 +602,26 @@ export async function executeSlashCommand(
       }
     }
     case 'team': {
-      const run = lastRun(context.session)
+      const run = teamRun(context.session)
       if (run === undefined) {
-        return { command: '/team', kind: 'info', text: '尚无运行；先发送一条任务。' }
+        return {
+          command: '/team',
+          kind: 'info',
+          text: context.session.runs.length === 0 ? '尚未发生委派；先发送一条任务。' : '尚未发生委派。',
+        }
       }
+      const heading = run.status === 'running' ? '进行中委派' : '最近一轮委派'
       return {
         command: '/team',
         kind: 'info',
-        text: [`最近一轮委派（${run.runId}）：`, ...formatTeamLines(run)].join('\n'),
+        text: [`${heading}（${run.runId}）：`, ...formatTeamLines(run)].join('\n'),
       }
     }
     case 'skills': {
       const run = lastRun(context.session)
       const tasks = run?.tasks ?? []
       if (tasks.length === 0) {
-        return {
-          command: '/skills',
-          kind: 'info',
-          text: `尚无技能加载记录；manifest 共 ${context.manifest.roles.length} 个角色 / ${context.manifest.skills.length} 个技能，可用 ast skills list 查看角色白名单。`,
-        }
+        return { command: '/skills', kind: 'info', text: formatSkillsUsageLines(tasks).join('\n') }
       }
       return {
         command: '/skills',

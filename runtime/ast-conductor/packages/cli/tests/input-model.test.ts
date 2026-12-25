@@ -270,4 +270,90 @@ describe('AC18: history navigation and completion', () => {
     expect(getCompletionCandidates('hello', 5, completion).candidates).toEqual([])
     expect(getCompletionCandidates('/unknown ct', 11, completion).candidates).toEqual([])
   })
+
+  it('stores the visible candidate cycle and reports no-match feedback until edited', () => {
+    const single = apply(text(createInputState(), '/HE'), { type: 'tab', completion }).state
+    expect(single.value).toBe('/help')
+    expect(single.completion).toEqual({ start: 0, candidates: ['/help'], index: 0 })
+
+    let cycle = apply(text(createInputState(), '/'), { type: 'tab', completion }).state
+    expect(cycle.completion).toEqual({ start: 0, candidates: completion.commands, index: 0 })
+    cycle = apply(cycle, { type: 'tab', completion }).state
+    expect(cycle.value).toBe('/team')
+    expect(cycle.completion).toEqual({ start: 0, candidates: completion.commands, index: 1 })
+
+    const noMatch = apply(text(createInputState(), '/agent zz'), { type: 'tab', completion }).state
+    expect(noMatch.value).toBe('/agent zz')
+    expect(noMatch.cursor).toBe('/agent zz'.length)
+    expect(noMatch.completion).toEqual({ noMatch: true })
+    expect(apply(noMatch, { type: 'escape' }).state.completion).toBeUndefined()
+    const edited = apply(noMatch, { type: 'insert', text: 'x' }).state
+    expect(edited.completion).toBeUndefined()
+    expect(edited.value).toBe('/agent zzx')
+
+    const nonCommand = apply(text(createInputState(), 'hello'), { type: 'tab', completion }).state
+    expect(nonCommand.completion).toEqual({ noMatch: true })
+  })
+})
+
+describe('visual-line cursor navigation', () => {
+  it('moves between logical lines before walking history and restores the draft from the last line', () => {
+    let state = createInputState({ history: ['older', 'one\ntwo'], initialValue: 'draft' })
+    state = apply(state, { type: 'up' }).state
+    expect(state.value).toBe('one\ntwo')
+    expect(state.cursor).toBe('one\ntwo'.length)
+    expect(state.historyIndex).toBe(1)
+
+    // Up on a non-first row moves within the recalled entry first.
+    state = apply(state, { type: 'up' }).state
+    expect(state.value).toBe('one\ntwo')
+    expect(state.cursor).toBe(3)
+    expect(state.historyIndex).toBe(1)
+
+    // Only once the cursor reaches the first row does Up enter history.
+    state = apply(state, { type: 'up' }).state
+    expect(state.value).toBe('older')
+    expect(state.cursor).toBe('older'.length)
+    expect(state.historyIndex).toBe(0)
+
+    state = apply(state, { type: 'down' }).state
+    expect(state.value).toBe('one\ntwo')
+    expect(state.cursor).toBe('one\ntwo'.length)
+    expect(state.historyIndex).toBe(1)
+
+    // Down on the last row leaves history and restores the multiline draft.
+    state = apply(state, { type: 'down' }).state
+    expect(state.value).toBe('draft')
+    expect(state.cursor).toBe('draft'.length)
+    expect(state.historyIndex).toBeNull()
+  })
+
+  it('moves across CJK wrapped rows at the same display column and clamps long columns', () => {
+    const value = '一二三四五六七八'
+    let state = text(createInputState({ history: ['hist'] }), value, 7)
+    state = apply(state, { type: 'up', width: 6 }).state
+    expect(state.value).toBe(value)
+    expect(state.cursor).toBe(4) // before 五 in 四五六
+    state = apply(state, { type: 'up', width: 6 }).state
+    expect(state.cursor).toBe(1) // before 二 in 一二三
+    state = apply(state, { type: 'up', width: 6 }).state
+    expect(state.value).toBe('hist') // first visual row falls through to history
+
+    state = apply(state, { type: 'down', width: 6 }).state
+    expect(state.value).toBe(value)
+    expect(state.cursor).toBe(value.length)
+    state = apply(state, { type: 'up', width: 6 }).state
+    expect(state.cursor).toBe(5) // before 六 in 四五六
+    state = apply(state, { type: 'down', width: 6 }).state
+    expect(state.cursor).toBe(value.length)
+
+    const longColumn = text(createInputState(), '一二\n三四五六', 6)
+    expect(apply(longColumn, { type: 'up' }).state.cursor).toBe(2)
+  })
+
+  it('carries the wrap width on up/down key actions when provided', () => {
+    expect(inputActionForKey('', { upArrow: true })).toEqual({ type: 'up' })
+    expect(inputActionForKey('', { upArrow: true }, undefined, 12)).toEqual({ type: 'up', width: 12 })
+    expect(inputActionForKey('', { downArrow: true }, undefined, 12)).toEqual({ type: 'down', width: 12 })
+  })
 })

@@ -79,7 +79,7 @@ function renderInlineBlock(
 ): MarkdownLine[] {
   const spans = parseInline(text, baseStyles)
   if (spans.length === 0) return [EMPTY_MARKDOWN_LINE]
-  return wrapSpans(spans, width, { breakAtSpaces: true, trimTrailingSpaces: true })
+  return wrapSpans(spans, width, { breakMode: 'prose', trimTrailingSpaces: true })
 }
 
 function renderHeading(text: string, level: number, width: number): MarkdownLine[] {
@@ -140,7 +140,7 @@ function renderCodeBlock(codeLines: readonly string[], lang: string | undefined,
       continue
     }
     const highlighted = highlightCodeLine(line, lang)
-    const wrapped = wrapSpans(highlighted, contentWidth, { breakAtSpaces: false, trimTrailingSpaces: false })
+    const wrapped = wrapSpans(highlighted, contentWidth, { breakMode: 'code', trimTrailingSpaces: true })
     for (const wrappedLine of wrapped) {
       const spans: readonly MarkdownSpan[] =
         indent.length > 0 ? [{ text: indent, styles: ['codeBlock'] }, ...wrappedLine.spans] : wrappedLine.spans
@@ -239,7 +239,7 @@ function buildTableRow(
   const wrapped = cells.map((cellSpans, column) => {
     const styled = header ? addStylesToSpans(cellSpans, ['tableHeader']) : cellSpans
     const width = widths[column] ?? 1
-    const lines = wrapSpans(styled, width, { breakAtSpaces: true, trimTrailingSpaces: true })
+    const lines = wrapSpans(styled, width, { breakMode: 'prose', trimTrailingSpaces: true })
     return lines.length > 0 ? lines : [EMPTY_MARKDOWN_LINE]
   })
   const height = Math.max(1, ...wrapped.map((lines) => lines.length))
@@ -272,7 +272,7 @@ function renderTableFallback(
     headerSpans.push(...addStylesToSpans(cell, ['tableHeader']))
   }
   if (headerSpans.length > 0) {
-    rendered.push(...wrapSpans(headerSpans, width, { breakAtSpaces: true, trimTrailingSpaces: true }))
+    rendered.push(...wrapSpans(headerSpans, width, { breakMode: 'prose', trimTrailingSpaces: true }))
   }
   for (const row of rows) {
     const rowLines: MarkdownLine[] = []
@@ -283,7 +283,7 @@ function renderTableFallback(
       const spans: MarkdownSpan[] = []
       if (label.length > 0) spans.push({ text: `${label}: `, styles: ['tableHeader'] })
       spans.push(...cell)
-      rowLines.push(...wrapSpans(spans, width, { breakAtSpaces: true, trimTrailingSpaces: true }))
+      rowLines.push(...wrapSpans(spans, width, { breakMode: 'prose', trimTrailingSpaces: true }))
     }
     if (rowLines.length === 0) continue
     if (rendered.length > 0 && !isBlankLine(rendered[rendered.length - 1])) rendered.push(EMPTY_MARKDOWN_LINE)
