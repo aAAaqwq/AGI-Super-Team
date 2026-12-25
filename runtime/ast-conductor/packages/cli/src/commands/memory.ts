@@ -5,7 +5,7 @@ import { parseArgs } from 'node:util'
 import { createConductor } from '@ast/conductor'
 import type { MemoryReviewOptions } from '@ast/conductor'
 import { createSqliteMemoryReviewService, type SqliteMemoryReviewHandle } from '@ast/conductor/memory-sqlite'
-import { AST_ERROR_CODES, type RoutingDecision } from '@ast/contracts'
+import { AST_ERROR_CODES } from '@ast/contracts'
 import { MockExecutor } from '@ast/executors/mock'
 import { redactPersonalPath } from '../config.js'
 import { CliError, emitCliError, messageOf, writeJsonLine } from '../errors.js'
@@ -185,23 +185,10 @@ function resolveMemoryDbPath(
 
 /** Read-only conductor facade so `ast memory review` exercises the Client API seam. */
 export function memoryReviewConductor(context: WorkspaceContext, memory?: MemoryDeps['memory']) {
-  const primary = context.manifest.hierarchy.coordinator
-  const stubDecision: RoutingDecision = {
-    schemaVersion: 1,
-    intent: 'memory-review',
-    primary,
-    supporting: [],
-    team_size: 1,
-    escalation_reason: null,
-    confidence: 1,
-    assumption: null,
-    policy_hash: context.manifest.sources.policy_hash,
-  }
   return createConductor({
     manifest: context.manifest,
     executor: new MockExecutor(),
     runRoot: resolveRunRoot(context),
-    router: { route: () => Promise.resolve(stubDecision) },
     ...(memory !== undefined ? { memory } : {}),
   })
 }

@@ -754,6 +754,270 @@ describe('dsh session (T3.6)', () => {
     }
   })
 
+  it('resumes a persisted session in initialize -> session/resume -> session/prompt order and keeps dshHome', async () => {
+    const root = tempRoot()
+    const persistentHome = join(root, 'persistent-dsh-home')
+    mkdirSync(persistentHome, { recursive: true })
+    writeFileSync(join(persistentHome, 'marker.txt'), 'keep', 'utf8')
+    const sessionId = 'ast-cfo-persisted-1'
+    const state: {
+      resumeParams?: Record<string, unknown> | undefined
+      promptParams?: Record<string, unknown> | undefined
+      shutdownCount: number
+    } = { shutdownCount: 0 }
+    const fake = makeFakeSpawn((message, child) => {
+      if (message.method === 'initialize') {
+        child.sendResponse(message.id as string | number, {
+          serverInfo: { name: 'deepseek-harness-sdk-runtime', version: '0.0.1' },
+        })
+        return
+      }
+      if (message.method === 'session/resume') {
+        state.resumeParams = message.params
+        child.sendResponse(message.id as string | number, {})
+        return
+      }
+      if (message.method === 'session/prompt') {
+        state.promptParams = message.params
+        const sid = String(message.params?.sessionId ?? '')
+        child.sendResponse(message.id as string | number, { messageId: 'msg-resume' })
+        child.sendSessionEvent(sid, {
+          type: 'assistant/message',
+          seq: 1,
+          time: 1,
+          data: { turn: 1, step: 1, message: { role: 'assistant', content: [{ type: 'text', text: 'resumed history' }] } },
+        })
+        child.sendSessionEvent(sid, {
+          type: 'turn/end',
+          seq: 2,
+          time: 2,
+          data: { turn: 1, reason: { kind: 'completed' } },
+        })
+        return
+      }
+      if (message.method === 'session/wait') {
+        child.sendResponse(message.id as string | number, {})
+        return
+      }
+      if (message.method === 'shutdown') {
+        state.shutdownCount += 1
+        child.sendResponse(message.id as string | number, {})
+        setTimeout(() => child.emitExit(0, null), 0)
+      }
+    })
+    const session = new DshSession(
+      baseSessionOptions(root, fake.spawnImpl, {
+        dshHome: persistentHome,
+        sessionId,
+        resume: true,
+      }),
+    )
+    await session.start()
+    expect(fake.child.messages.map((message) => message.method)).toEqual(['initialize', 'session/resume'])
+    expect(state.resumeParams).toEqual({ sessionId })
+    expect(session.sessionId).toBe(sessionId)
+
+    const result = await session.prompt('what did I say?', { timeoutMs: 5000 })
+    expect(result).toEqual({ status: 'completed', text: 'resumed history', messageId: 'msg-resume' })
+    const methods = fake.child.messages.map((message) => message.method)
+    expect(methods.indexOf('initialize')).toBeGreaterThanOrEqual(0)
+    expect(methods.indexOf('initialize')).toBeLessThan(methods.indexOf('session/resume'))
+    expect(methods.indexOf('session/resume')).toBeLessThan(methods.indexOf('session/prompt'))
+    expect(state.promptParams?.sessionId).toBe(sessionId)
+
+    const record = fake.records[0]
+    expect(record?.options.env.DSH_HOME).toBe(persistentHome)
+    expect(record?.options.env.DSH_AGENTS_HOME).toBe(join(persistentHome, 'agents-home'))
+    expect(existsSync(join(persistentHome, 'agents-home'))).toBe(true)
+    const patchPath = record?.args[3]
+    expect(patchPath).toBeDefined()
+
+    await session.close()
+    expect(state.shutdownCount).toBe(1)
+    // Only the temp launch patch is removed; the persistent home is preserved.
+    expect(existsSync(patchPath as string)).toBe(false)
+    expect(readFileSync(join(persistentHome, 'marker.txt'), 'utf8')).toBe('keep')
+  })
+
+  it('fails loud on session/resume failure without silently creating a new session', async () => {
+    const root = tempRoot()
+    const persistentHome = join(root, 'dsh-home')
+    mkdirSync(persistentHome, { recursive: true })
+    const sessionId = 'ast-cfo-missing-1'
+    const fake = makeFakeSpawn((message, child) => {
+      if (message.method === 'initialize') {
+        child.sendResponse(message.id as string | number, {
+          serverInfo: { name: 'deepseek-harness-sdk-runtime', version: '0.0.1' },
+        })
+        return
+      }
+      if (message.method === 'session/resume') {
+        child.sendRpcError(message.id as string | number, -32603, `session "${sessionId}" not found`)
+        return
+      }
+      if (message.method === 'shutdown') {
+        child.sendResponse(message.id as string | number, {})
+        setTimeout(() => child.emitExit(0, null), 0)
+      }
+    })
+    const session = new DshSession(
+      baseSessionOptions(root, fake.spawnImpl, { dshHome: persistentHome, sessionId, resume: true }),
+    )
+    let caught: unknown
+    try {
+      await session.start()
+    } catch (error) {
+      caught = error
+    }
+    expect(caught).toBeInstanceOf(DshSessionError)
+    const resumeError = caught as DshSessionError
+    expect(resumeError.code).toBe(DSH_SESSION_ERROR_CODES.AST_DSH_RESUME_FAILED)
+    expect(resumeError.message).toContain('会话无法恢复')
+    expect(resumeError.message).toContain(sessionId)
+    expect(resumeError.message).toContain('not found')
+    expect(resumeError.message).toContain('/new')
+    expect(resumeError.details).toMatchObject({
+      sessionId,
+      resume: true,
+      rpcCode: -32603,
+      causeCode: DSH_SESSION_ERROR_CODES.AST_DSH_RPC_ERROR,
+    })
+
+    // Never falls back to session/prompt (which would create reusing the id) or a new id.
+    expect(fake.child.messages.some((message) => message.method === 'session/prompt')).toBe(false)
+    expect(fake.child.messages.filter((message) => message.method === 'session/resume')).toHaveLength(1)
+    await expect(session.prompt('hello', { timeoutMs: 5000 })).rejects.toMatchObject({
+      code: DSH_SESSION_ERROR_CODES.AST_DSH_RESUME_FAILED,
+    })
+
+    await session.close()
+    const events = await drainEvents(session.events())
+    expect(events.some((event) => event.type === 'error' && event.code === 'AST_DSH_RESUME_FAILED')).toBe(true)
+    expect(events.some((event) => event.type === 'status' && event.state === 'failed')).toBe(true)
+  })
+
+  it('requires an explicit sessionId and persistent dshHome when resume is enabled', () => {
+    const root = tempRoot()
+    const fake = makeFakeSpawn()
+    expect(() =>
+      spawnDshRoleProcess(baseSessionOptions(root, fake.spawnImpl, { resume: true, sessionId: 'ast-cfo-x' })),
+    ).toThrowError(expect.objectContaining({ code: DSH_SESSION_ERROR_CODES.AST_DSH_CONFIG_INVALID }))
+    expect(() =>
+      spawnDshRoleProcess(baseSessionOptions(root, fake.spawnImpl, { resume: true, dshHome: root })),
+    ).toThrowError(expect.objectContaining({ code: DSH_SESSION_ERROR_CODES.AST_DSH_CONFIG_INVALID }))
+  })
+
+  it('appends per-session extra patches and a coordinator-only ast_delegate MCP launch patch', () => {
+    const root = tempRoot()
+    const fake = makeFakeSpawn()
+    const extraFile = join(root, 'extra-file.patch.yml')
+    writeFileSync(extraFile, '- id: extra-file\n  config: {}\n', 'utf8')
+    const token = 'delegate-secret-token-value'
+    const handle = spawnDshRoleProcess(
+      baseSessionOptions(root, fake.spawnImpl, {
+        roleId: 'ceo',
+        sessionId: 'ast-ceo-mcp-1',
+        extraPatches: ['- id: extra-inline\n  config: {}\n'],
+        extraPatchFiles: [extraFile],
+        delegateMcp: {
+          url: 'http://127.0.0.1:9123/mcp',
+          toolCallTimeoutMs: 420_000,
+          childRunTimeoutMs: 300_000,
+        },
+        env: { RELAYROUTER_API_KEY: SECRET_KEY, AST_DELEGATE_TOKEN: token },
+      }),
+    )
+    try {
+      const record = fake.records.at(-1)
+      const args = [...(record?.args ?? [])]
+      expect(args.slice(0, 2)).toEqual(['--profile', 'ast-conductor'])
+      const patchPaths = args.filter((_, index) => args[index - 1] === '--patch')
+      expect(patchPaths).toHaveLength(4)
+      expect(readFileSync(patchPaths[0] as string, 'utf8')).toContain('default: "ast-ceo"')
+
+      const mcpPatch = readFileSync(patchPaths[1] as string, 'utf8')
+      expect(mcpPatch).toContain('id: "preset-ast-ceo"')
+      expect(mcpPatch).toContain('id: "compaction"')
+      expect(mcpPatch).toContain('id: "ast-delegate-mcp"')
+      expect(mcpPatch).toContain('name: "@deepseek-ai/dsh-mcp-client"')
+      expect(mcpPatch).toContain('- "credentials"')
+      expect(mcpPatch).toContain('serverName: "ast_delegate"')
+      expect(mcpPatch).toContain('transport: "streamable-http"')
+      expect(mcpPatch).toContain('url: "http://127.0.0.1:9123/mcp"')
+      expect(mcpPatch).toContain('Authorization: "Bearer ${credential:AST_DELEGATE_TOKEN}"')
+      expect(mcpPatch).toContain('expandTemplates: true')
+      expect(mcpPatch).toContain('toolCallTimeoutMs: 420000')
+      expect(mcpPatch).toContain('failOnStartupError: true')
+      expect(mcpPatch).toContain('enabled: false')
+      expect(mcpPatch).not.toContain('@deepseek-ai/dsh-tool-subagent')
+      // The token is passed via child env only; never written into the patch.
+      expect(mcpPatch).not.toContain(token)
+      expect(record?.options.env.AST_DELEGATE_TOKEN).toBe(token)
+
+      expect(readFileSync(patchPaths[2] as string, 'utf8')).toBe('- id: extra-file\n  config: {}\n')
+      expect(readFileSync(patchPaths[3] as string, 'utf8')).toBe('- id: extra-inline\n  config: {}\n')
+    } finally {
+      handle.cleanup()
+    }
+
+    // Coordinator-only, token required, and timeout must exceed child run timeout.
+    expect(() =>
+      spawnDshRoleProcess(
+        baseSessionOptions(root, fake.spawnImpl, {
+          roleId: 'cfo',
+          delegateMcp: { url: 'http://127.0.0.1:9123/mcp' },
+          env: { RELAYROUTER_API_KEY: SECRET_KEY, AST_DELEGATE_TOKEN: token },
+        }),
+      ),
+    ).toThrowError(expect.objectContaining({ code: DSH_SESSION_ERROR_CODES.AST_DSH_CONFIG_INVALID }))
+    expect(() =>
+      spawnDshRoleProcess(
+        baseSessionOptions(root, fake.spawnImpl, {
+          roleId: 'ceo',
+          delegateMcp: { url: 'http://127.0.0.1:9123/mcp' },
+        }),
+      ),
+    ).toThrowError(expect.objectContaining({ code: DSH_SESSION_ERROR_CODES.AST_DSH_CONFIG_INVALID }))
+    expect(() =>
+      spawnDshRoleProcess(
+        baseSessionOptions(root, fake.spawnImpl, {
+          roleId: 'ceo',
+          delegateMcp: { url: 'http://127.0.0.1:9123/mcp', toolCallTimeoutMs: 300_000, childRunTimeoutMs: 300_000 },
+          env: { RELAYROUTER_API_KEY: SECRET_KEY, AST_DELEGATE_TOKEN: token },
+        }),
+      ),
+    ).toThrowError(expect.objectContaining({ code: DSH_SESSION_ERROR_CODES.AST_DSH_CONFIG_INVALID }))
+
+    // URL/token can come from env (AST_DELEGATE_URL + delegateMcp.env); default timeout is 10 minutes.
+    const envUrlHandle = spawnDshRoleProcess(
+      baseSessionOptions(root, fake.spawnImpl, {
+        roleId: 'ceo',
+        delegateMcp: {
+          env: { AST_DELEGATE_TOKEN: token },
+        },
+        env: {
+          RELAYROUTER_API_KEY: SECRET_KEY,
+          AST_DELEGATE_URL: 'http://127.0.0.1:5555/mcp',
+        },
+      }),
+    )
+    try {
+      const record = fake.records.at(-1)
+      const args = [...(record?.args ?? [])]
+      const patchPaths = args.filter((_, index) => args[index - 1] === '--patch')
+      const mcpPatch = readFileSync(patchPaths[1] as string, 'utf8')
+      expect(mcpPatch).toContain('url: "http://127.0.0.1:5555/mcp"')
+      expect(mcpPatch).toContain('toolCallTimeoutMs: 600000')
+      expect(record?.options.env.AST_DELEGATE_TOKEN).toBe(token)
+    } finally {
+      envUrlHandle.cleanup()
+    }
+
+    expect(() =>
+      spawnDshRoleProcess(baseSessionOptions(root, fake.spawnImpl, { extraPatchFiles: [join(root, 'missing.yml')] })),
+    ).toThrowError(expect.objectContaining({ code: DSH_SESSION_ERROR_CODES.AST_DSH_CONFIG_INVALID }))
+  })
+
   it('formats TaskPacket text deterministically', () => {
     const text = formatTaskPacket(makeTask('t-format'))
     expect(text).toContain('# Task t-format')
@@ -1342,7 +1606,7 @@ describe('dsh executor (T3.6)', () => {
     expect(executor.capabilities).toEqual({
       streaming: true,
       cancel: true,
-      resume: false,
+      resume: true,
       approval: false,
       tools: true,
       delegation: true,
@@ -1619,5 +1883,92 @@ describe('dsh executor (T3.6)', () => {
     await executor.close(session)
     const events = await eventPump
     expect(events.some((event) => event.type === 'error' && event.code === 'AST_DSH_TURN_ERROR')).toBe(true)
+  })
+
+  it('forwards persistent dshHome, sessionId, resume and per-session extras to DshSession', async () => {
+    const root = tempRoot()
+    const factoryCalls: DshSessionOptions[] = []
+    const executor = new DshExecutor(
+      executorOptions(root, {
+        resume: false,
+        extraPatches: ['- id: base-extra\n  config: {}\n'],
+        extraPatchFiles: ['/tmp/base.patch.yml'],
+        sessionFactory: (options) => {
+          factoryCalls.push(options)
+          return new MockDshSession(options, {})
+        },
+      }),
+    )
+    const session = await executor.createSession({
+      task: makeTask('t-resume-pass', { role: 'ceo' }),
+      role: 'ceo',
+      workspace: root,
+      dshHome: join(root, 'persist-home'),
+      sessionId: 'ast-ceo-persisted-9',
+      resume: true,
+      extraPatches: ['- id: session-extra\n  config: {}\n'],
+      extraPatchFiles: ['/tmp/session.patch.yml'],
+      agentsHome: join(root, 'agents-override'),
+      delegateMcp: { url: 'http://127.0.0.1:7000/mcp', toolCallTimeoutMs: 900_000, childRunTimeoutMs: 300_000 },
+    })
+    expect(session.id).toBe('ast-ceo-persisted-9')
+    expect(factoryCalls[0]).toMatchObject({
+      dshHome: join(root, 'persist-home'),
+      sessionId: 'ast-ceo-persisted-9',
+      resume: true,
+      extraPatches: ['- id: base-extra\n  config: {}\n', '- id: session-extra\n  config: {}\n'],
+      extraPatchFiles: ['/tmp/base.patch.yml', '/tmp/session.patch.yml'],
+      agentsHome: join(root, 'agents-override'),
+      delegateMcp: { url: 'http://127.0.0.1:7000/mcp', toolCallTimeoutMs: 900_000, childRunTimeoutMs: 300_000 },
+    })
+
+    // Executor defaults apply when the session input omits them.
+    await executor.createSession({
+      task: makeTask('t-defaults', { role: 'cfo' }),
+      role: 'cfo',
+      workspace: root,
+    })
+    expect(factoryCalls[1]?.resume).toBe(false)
+    expect(factoryCalls[1]?.extraPatches).toEqual(['- id: base-extra\n  config: {}\n'])
+    expect(factoryCalls[1]?.sessionId).toBeUndefined()
+    await executor.close(session)
+  })
+
+  it('maps session/resume failure through DshExecutor as AST_EXECUTOR_RESUME_FAILED', async () => {
+    const root = tempRoot()
+    const persistentHome = join(root, 'persist-home')
+    mkdirSync(persistentHome, { recursive: true })
+    const fake = makeFakeSpawn((message, child) => {
+      if (message.method === 'initialize') {
+        child.sendResponse(message.id as string | number, {
+          serverInfo: { name: 'deepseek-harness-sdk-runtime', version: '0.0.1' },
+        })
+      } else if (message.method === 'session/resume') {
+        child.sendRpcError(message.id as string | number, -32603, 'session "ast-cfo-gone" not found')
+      }
+    })
+    const executor = new DshExecutor(executorOptions(root, { spawnImpl: fake.spawnImpl, killTimeoutMs: 20 }))
+    const session = await executor.createSession({
+      task: makeTask('t-resume-fail'),
+      role: 'cfo',
+      workspace: root,
+      dshHome: persistentHome,
+      sessionId: 'ast-cfo-gone',
+      resume: true,
+    })
+    const eventPump = drainExecutorEvents(executor.events(session))
+    let caught: unknown
+    try {
+      await executor.prompt(session, 'continue', { timeoutMs: 5000 })
+    } catch (error) {
+      caught = error
+    }
+    expect(caught).toBeInstanceOf(ExecutorAdapterError)
+    expect((caught as ExecutorAdapterError).code).toBe(EXECUTOR_ERROR_CODES.RESUME_FAILED)
+    expect((caught as ExecutorAdapterError).details?.dshCode).toBe('AST_DSH_RESUME_FAILED')
+    expect(fake.child.messages.some((message) => message.method === 'session/prompt')).toBe(false)
+    await executor.close(session)
+    const events = await eventPump
+    expect(events.some((event) => event.type === 'error' && event.code === 'AST_DSH_RESUME_FAILED')).toBe(true)
   })
 })

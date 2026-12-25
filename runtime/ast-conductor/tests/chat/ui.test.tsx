@@ -4,7 +4,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import { validateRuntimeManifest, type Receipt, type RoutingDecision, type RuntimeManifest } from '@ast/contracts'
-import { createConductor, type ConductorEvent, type ConductorRouter } from '../../packages/conductor/src/index.js'
+import { createConductor, type ConductorEvent } from '../../packages/conductor/src/index.js'
 import type { ApprovalRecord } from '../../packages/conductor/src/policy/approval.js'
 import { MockExecutor } from '../../packages/executors/src/mock.js'
 import {
@@ -228,7 +228,6 @@ describe('mock Conductor integration renders through the transcript reducer', ()
   it('collects routing, skill loads, delegation, text, artifact and receipt items', async () => {
     const runRoot = tempRoot()
     const fixed = decision()
-    const router: ConductorRouter = { route: () => Promise.resolve(fixed) }
     const executor = new MockExecutor({
       scripts: {
         ceo: {
@@ -250,15 +249,16 @@ describe('mock Conductor integration renders through the transcript reducer', ()
     const conductor = createConductor({
       manifest,
       executor,
-      router,
       runRoot,
       workspace: tempRoot(),
     })
-    const handle = conductor.submit({ goal: '梳理内部技术文档结构并给出技术方案' })
+    const result = await conductor.executeDecision({
+      decision: fixed,
+      goal: '梳理内部技术文档结构并给出技术方案',
+    })
+    expect(result.receipt?.status).toBe('pending')
     const events: ConductorEvent[] = []
-    for await (const event of handle.events) events.push(event)
-    const result = await handle.result
-    expect(result.receipt.status).toBe('pending')
+    for await (const event of conductor.events(result.runId)) events.push(event)
 
     let items: ChatItem[] = []
     for (const event of events) items = applyConductorEvent(items, event)

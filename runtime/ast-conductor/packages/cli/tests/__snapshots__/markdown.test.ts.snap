@@ -1,0 +1,15 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`AC19 snapshots > matches the rendered table and code block snapshot at 80 columns 1`] = `
+"交付摘要
+
+┌──────┬─────────────────────────┬─────────┐
+│ 角色 │ 任务                    │  状态   │
+├──────┼─────────────────────────┼─────────┤
+│ ceo  │ 整理并汇总团队方案      │  done   │
+│ cto  │ 设计限流 API 与接口定义 │ running │
+└──────┴─────────────────────────┴─────────┘
+
+  const limit = 100 as const
+  export function allow(user: string): boolean { return user.length > 0 }"
+`;

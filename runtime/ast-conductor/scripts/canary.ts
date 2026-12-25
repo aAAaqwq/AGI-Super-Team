@@ -1,11 +1,17 @@
 /**
- * AST Conductor canary: `ast-ceo -> manager-output -> ast-governor -> ast-ceo-synthesis`.
+ * AST Conductor canary: CEO `chatTurn` -> `ast_delegate` child run
+ * (`cto` manager-output -> auto-added `governor`) -> CEO synthesis reply.
+ *
+ * The legacy static route + `synthesis.ts` task appended after Governor are
+ * retired. The CEO session decides to call `ast_delegate`; conductor assembles
+ * and executes the child run (with Governor review when triggered) and returns
+ * the structured tool result to the CEO, which then synthesizes the answer.
  *
  * Default (`--mock`) runs fully offline with the real runtime manifest, a
- * fixed valid cross-domain routing decision (ceo + cto, which triggers the
- * independent Governor review node) and a scripted MockExecutor. It prints the
- * stage order, roles, skill-whitelist checks, Governor decision, human-approval
- * floor and receipt path/status.
+ * scripted CEO/CTO/Governor dsh session runtime and the real loopback
+ * DelegateServer (`ast_delegate`). It prints the stage order, roles,
+ * skill-whitelist checks, Governor decision, human-approval floor and receipt
+ * path/status.
  *
  * `--live` never runs implicitly: it requires explicit `--live`, model config
  * (home/project `.ast/config.json` or `AST_CONFIG`) and the `apiKeyEnv`
@@ -25,15 +31,18 @@ import {
   AST_ERROR_CODES,
   AstError,
   sha256Hex,
-  validateReceipt,
-  validateRoutingDecision,
   type Receipt,
   type RoutingDecision,
   type RuntimeManifest,
+  type TaskPacket,
 } from '@ast/contracts'
 import { loadWorkspaceContext, type WorkspaceContext } from '../packages/cli/src/workspace.js'
-import { assembleTeam, GOVERNOR_ROLE_ID, type PlannedTask, type RunPlan } from '../packages/conductor/src/assembler/assembler.js'
-import { withPrimarySynthesisTask } from '../packages/conductor/src/api/synthesis.js'
+import {
+  assembleTeam,
+  GOVERNOR_ROLE_ID,
+  type PlannedTask,
+  type RunPlan,
+} from '../packages/conductor/src/assembler/assembler.js'
 import {
   evaluateGovernorReview,
   evaluateHumanApprovalFloor,
@@ -48,15 +57,21 @@ import {
 } from '../packages/conductor/src/api/receipt-verification.js'
 import {
   createConductor,
+  type ChatTurnEvent,
+  type ChatTurnResult,
   type ConductorEvent,
-  type ConductorRouter,
-  type RunResult,
 } from '../packages/conductor/src/index.js'
-import { createChatClient } from '../packages/conductor/src/llm/client.js'
-import type { RunSummary as SchedulerRunSummary } from '../packages/conductor/src/scheduler/scheduler.js'
+import {
+  validateReceipt,
+  type ConductorReceipt,
+} from '../packages/conductor/src/run/receipt.js'
+import { validateAstDelegateArguments } from '../packages/conductor/src/delegate/schema.js'
+import type { RunSummary as SchedulerRunSummary, TaskExecutionStatus, TaskResult } from '../packages/conductor/src/scheduler/scheduler.js'
 import { DshExecutor } from '../packages/executors/src/dsh.js'
-import { MockExecutor, type MockEventTemplate, type MockScript } from '../packages/executors/src/mock.js'
+import { MockExecutor } from '../packages/executors/src/mock.js'
 import { loadAstModelConfig } from '../packages/runtime-dsh/src/provider-config.js'
+import type { DshArtifact, DshSessionEvent } from '../packages/runtime-dsh/src/session.js'
+import { callAstDelegate, createFakeDshRuntime, type FakeDshRuntime } from '../tests/helpers/fake-dsh.js'
 
 const scriptDir = dirname(fileURLToPath(import.meta.url))
 export const CANARY_PACKAGE_ROOT = resolve(scriptDir, '..')
@@ -79,6 +94,13 @@ export interface CanaryFlowOptions {
   readonly invalidSkill?: { readonly stage: CanaryStage; readonly skillId: string }
 }
 
+export interface CanaryDelegateArgs {
+  readonly brief: string
+  readonly primary: string
+  readonly supporting?: readonly string[]
+  readonly intent?: string
+}
+
 export interface CanaryRunDeps {
   readonly cwd?: string
   readonly home?: string
@@ -97,11 +119,12 @@ const defaultIo: CanaryIo = {
 
 export const CANARY_HELP = `Usage: pnpm canary [options]
 
-Runs the canary flow ast-ceo -> manager-output -> ast-governor -> ast-ceo-synthesis
-against the real runtime manifest with a scripted MockExecutor.
+Runs the canary flow CEO chatTurn -> ast_delegate -> manager-output -> Governor
+-> CEO synthesis against the real runtime manifest, with a scripted CEO/CTO/
+Governor dsh runtime and the real loopback DelegateServer.
 
 Options:
-  --mock              Offline mode (default): fixed valid route + MockExecutor (no network, no dsh)
+  --mock              Offline mode (default): scripted sessions (no network, no real dsh)
   --live              Explicit live mode: requires model config and apiKeyEnv in env
   --json              Machine-readable JSON output (no ANSI)
   --runs-dir <dir>    Run store root (default: a fresh temp directory)
@@ -114,7 +137,7 @@ credentials are missing. Real relay calls cost money: confirm the model and cost
 budget with the user before running --live.`
 
 // ---------------------------------------------------------------------------
-// Fixtures / manifest / routing / plan helpers
+// Fixtures / manifest / plan helpers
 // ---------------------------------------------------------------------------
 
 function fixturePath(name: string): string {
@@ -148,38 +171,45 @@ export function loadCanaryContext(options: CanaryContextOptions = {}): Workspace
   })
 }
 
-export function buildCanaryDecision(
-  manifest: RuntimeManifest,
-  _goal: string = CANARY_GOAL,
-): RoutingDecision {
-  const raw = readFixture<Record<string, unknown>>('routing-ceo-cto.json')
-  return validateRoutingDecision({ ...raw, policy_hash: manifest.sources.policy_hash }, manifest)
+export function buildCanaryDelegateArgs(goal: string = CANARY_GOAL): CanaryDelegateArgs {
+  return {
+    brief: goal,
+    primary: 'cto',
+    supporting: [],
+    intent: '跨职能产品发布评审：技术交付与产品结论冲突裁决',
+  }
+}
+
+export interface CanaryPlanPreview {
+  readonly decision: RoutingDecision
+  readonly plan: RunPlan
 }
 
 export function previewCanaryPlan(
   manifest: RuntimeManifest,
-  decision: RoutingDecision,
+  args: CanaryDelegateArgs = buildCanaryDelegateArgs(),
   goal: string = CANARY_GOAL,
-): RunPlan {
-  const base = assembleTeam({
+): CanaryPlanPreview {
+  const validation = validateAstDelegateArguments(manifest, { ...args, supporting: args.supporting ?? [] })
+  if (!validation.ok) {
+    throw new AstError(AST_ERROR_CODES.AST_SCHEMA_INVALID, `canary delegate args invalid: ${validation.message}`)
+  }
+  const plan = assembleTeam({
     manifest,
-    decision,
-    goal,
+    decision: validation.decision,
+    goal: goal.trim().length > 0 ? goal : args.brief,
     runId: 'run-canary-preview',
     policyHash: manifest.sources.policy_hash,
   })
-  return withPrimarySynthesisTask(base, manifest)
+  return { decision: validation.decision, plan }
 }
 
 export function classifyCanaryStage(plan: RunPlan, planned: PlannedTask): string {
-  if ((planned.node as string) === 'synthesis' || planned.task.task_id.endsWith('-synthesis')) {
-    return 'ast-ceo-synthesis'
-  }
   if (plan.governor_review.task_id !== null && planned.task.task_id === plan.governor_review.task_id) {
     return 'ast-governor'
   }
   if (planned.task.role === GOVERNOR_ROLE_ID) return 'ast-governor'
-  if (planned.node === 'primary') return planned.task.role === 'ceo' ? 'ast-ceo' : 'primary'
+  if (planned.node === 'primary') return planned.task.role === 'ceo' ? 'ast-ceo' : 'manager-output'
   if (planned.node === 'supporting') return 'manager-output'
   return planned.node
 }
@@ -211,12 +241,8 @@ function verdictForMode(mode: CanaryGovernorMode): GovernorReviewVerdict {
   return approve
 }
 
-function artifactEvent(name: string, path: string, sha256: string, description: string): MockEventTemplate {
-  return { type: 'artifact', name, path, sha256, description }
-}
-
-function skillEvents(manifest: RuntimeManifest, task: PlannedTask): MockEventTemplate[] {
-  const skillId = canarySkillForTask(manifest, task)
+function skillEventsFor(manifest: RuntimeManifest, planned: PlannedTask): DshSessionEvent[] {
+  const skillId = canarySkillForTask(manifest, planned)
   if (skillId === undefined) return []
   const sha = manifest.skills.find((skill) => skill.id === skillId)?.sha256
   return [
@@ -230,113 +256,148 @@ function skillEvents(manifest: RuntimeManifest, task: PlannedTask): MockEventTem
   ]
 }
 
+// ---------------------------------------------------------------------------
+// Scripted offline dsh runtime for the canary flow
+// ---------------------------------------------------------------------------
+
+export interface CanaryMockScriptContext {
+  readonly manifest: RuntimeManifest
+  readonly plan: RunPlan
+  readonly options: CanaryFlowOptions
+  readonly delegateArgs: CanaryDelegateArgs
+  readonly goal: string
+  readonly outcomes: Array<Awaited<ReturnType<typeof callAstDelegate>>>
+}
+
 /**
- * Build deterministic MockExecutor scripts keyed by planned task id so the
- * four canary stages produce CEO decision, manager output, Governor review and
- * CEO synthesis artifacts in dependency order.
+ * Build a scripted dsh runtime that exercises the real chatTurn + DelegateServer
+ * + SessionPoolExecutor path without network or real dsh processes.
  */
-export function buildCanaryMockScripts(
-  manifest: RuntimeManifest,
-  plan: RunPlan,
-  options: CanaryFlowOptions = {},
-): Record<string, MockScript> {
+export function createCanaryMockRuntime(context: CanaryMockScriptContext): FakeDshRuntime {
+  const { manifest, plan, options, delegateArgs, goal, outcomes } = context
+  const runtime = createFakeDshRuntime()
   const governorMode = options.governor ?? 'approve'
-  const scripts: Record<string, MockScript> = {}
+  const ctoPlanned = plan.tasks.find((planned) => planned.task.role === 'cto')
+  const governorPlanned = plan.tasks.find((planned) => planned.task.role === GOVERNOR_ROLE_ID)
+  // Let the SessionPool forwarder drain queued session events before prompt settles.
+  const drainEvents = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
 
-  for (const planned of plan.tasks) {
-    const stage = classifyCanaryStage(plan, planned)
-    const events: MockEventTemplate[] = [...skillEvents(manifest, planned)]
-
-    if (options.invalidSkill !== undefined && options.invalidSkill.stage === stage) {
-      events.push(
-        { type: 'tool', name: 'skill', phase: 'start', input: { skill_id: options.invalidSkill.skillId } },
-        { type: 'tool', name: 'skill', phase: 'end', output: { loaded: true, unauthorized: true } },
-      )
+  runtime.setBehavior('ceo', async ({ options: sessionOptions, emit }) => {
+    if (options.failStage === 'ast-ceo') {
+      throw new Error('canary scripted failure at ast-ceo')
     }
+    const ceoArtifacts: DshArtifact[] = []
+    emit({
+      type: 'artifact',
+      name: 'ceo-decision.json',
+      path: 'out/ceo-decision.json',
+      sha256: sha256Hex('canary:ceo-decision'),
+      description: 'CEO 决策：委派目标与执行约束',
+    })
+    ceoArtifacts.push({ name: 'ceo-decision.json', path: 'out/ceo-decision.json', sha256: sha256Hex('canary:ceo-decision') })
+    emit({ type: 'tool', name: 'mcp__ast_delegate__ast_delegate', phase: 'start', input: delegateArgs })
+    emit({ type: 'text', text: '[canary] ast-ceo 通过 ast_delegate 组织跨职能评审' })
+    const outcome = await callAstDelegate(sessionOptions, delegateArgs)
+    outcomes.push(outcome)
+    emit({
+      type: 'tool',
+      name: 'mcp__ast_delegate__ast_delegate',
+      phase: 'end',
+      output: outcome.content[0] ?? '',
+    })
+    if (options.failStage === 'ast-ceo-synthesis') {
+      throw new Error('canary scripted failure at ast-ceo-synthesis')
+    }
+    emit({
+      type: 'artifact',
+      name: 'ceo-synthesis.json',
+      path: 'out/ceo-synthesis.json',
+      sha256: sha256Hex('canary:ceo-synthesis'),
+      description: 'CEO 综合结论：基于 Governor 复核决定',
+    })
+    ceoArtifacts.push({ name: 'ceo-synthesis.json', path: 'out/ceo-synthesis.json', sha256: sha256Hex('canary:ceo-synthesis') })
+    const structured = outcome.structured as { governor?: { decision?: string } | null; passed?: boolean } | undefined
+    const governorRejected = structured?.governor?.decision === 'reject'
+    const finalText = governorRejected
+      ? '[canary] ast-ceo-synthesis 记录 Governor 异议，结论保持待定'
+      : '[canary] ast-ceo-synthesis 综合各角色产出与 Governor 复核结论'
+    emit({ type: 'text', text: finalText })
+    await drainEvents()
+    return { text: finalText, artifacts: ceoArtifacts }
+  })
 
-    if (stage === 'ast-ceo') {
-      events.push({ type: 'text', text: '[canary] ast-ceo 输出路由假设、团队与决策约束' })
-      const supporting = plan.decision.supporting[0]
-      if (supporting !== undefined) {
-        events.push({ type: 'delegation', toRole: supporting, summary: 'CEO 向 Manager 分派交付任务并约定证据回传' })
-      }
-      events.push(
-        artifactEvent(
-          'ceo-decision.json',
-          'out/ceo-decision.json',
-          sha256Hex('canary:ceo-decision'),
-          'CEO 决策：路由假设、团队与执行约束',
-        ),
-      )
-    } else if (stage === 'manager-output') {
-      events.push({ type: 'text', text: '[canary] manager-output 输出技术方案与执行证据' })
-      events.push(
-        artifactEvent(
-          'manager-output.json',
-          'out/manager-output.json',
-          sha256Hex('canary:manager-output'),
-          'Manager（cto）交付物：技术方案与执行证据',
-        ),
-      )
-    } else if (stage === 'ast-governor') {
-      const verdict = verdictForMode(governorMode)
-      events.push({ type: 'text', text: `[canary] ast-governor 独立复核：decision=${verdict.decision}` })
-      if (governorMode !== 'no-evidence') {
-        events.push({
-          type: 'tool',
-          name: GOVERNOR_REVIEW_TOOL_NAME,
-          phase: 'end',
-          output: verdict,
-        })
-      }
-      if (governorMode !== 'missing-artifact') {
-        events.push(
-          artifactEvent(
-            GOVERNOR_REVIEW_ARTIFACT_NAME,
-            'out/governor-review.json',
-            sha256Hex(JSON.stringify(verdict)),
-            `Governor review: ${verdict.decision}`,
-          ),
-        )
-      }
-    } else if (stage === 'ast-ceo-synthesis') {
-      events.push({
-        type: 'text',
-        text:
-          governorMode === 'reject'
-            ? '[canary] ast-ceo-synthesis 记录 Governor 异议，结论保持待定'
-            : '[canary] ast-ceo-synthesis 综合各角色产出与 Governor 复核结论',
+  runtime.setBehavior('cto', async ({ emit }) => {
+    if (ctoPlanned !== undefined) {
+      for (const event of skillEventsFor(manifest, ctoPlanned)) emit(event)
+    }
+    if (options.invalidSkill !== undefined && options.invalidSkill.stage === 'manager-output') {
+      emit({ type: 'tool', name: 'skill', phase: 'start', input: { skill_id: options.invalidSkill.skillId } })
+      emit({ type: 'tool', name: 'skill', phase: 'end', output: { loaded: true, unauthorized: true } })
+    }
+    if (options.failStage === 'manager-output') {
+      await drainEvents()
+      throw new Error('canary scripted failure at manager-output')
+    }
+    emit({ type: 'text', text: '[canary] manager-output 输出技术方案与执行证据' })
+    emit({
+      type: 'artifact',
+      name: 'manager-output.json',
+      path: 'out/manager-output.json',
+      sha256: sha256Hex('canary:manager-output'),
+      description: 'Manager（cto）交付物：技术方案与执行证据',
+    })
+    await drainEvents()
+    return {
+      text: '[canary] manager-output done',
+      artifacts: [
+        {
+          name: 'manager-output.json',
+          path: 'out/manager-output.json',
+          sha256: sha256Hex('canary:manager-output'),
+        },
+      ],
+    }
+  })
+
+  runtime.setBehavior('governor', async ({ emit }) => {
+    if (governorPlanned !== undefined) {
+      for (const event of skillEventsFor(manifest, governorPlanned)) emit(event)
+    }
+    if (options.invalidSkill !== undefined && options.invalidSkill.stage === 'ast-governor') {
+      emit({ type: 'tool', name: 'skill', phase: 'start', input: { skill_id: options.invalidSkill.skillId } })
+      emit({ type: 'tool', name: 'skill', phase: 'end', output: { loaded: true, unauthorized: true } })
+    }
+    if (options.failStage === 'ast-governor') {
+      await drainEvents()
+      throw new Error('canary scripted failure at ast-governor')
+    }
+    const verdict = verdictForMode(governorMode)
+    emit({ type: 'text', text: `[canary] ast-governor 独立复核：decision=${verdict.decision}` })
+    const artifacts: DshArtifact[] = []
+    if (governorMode !== 'no-evidence') {
+      emit({
+        type: 'tool',
+        name: GOVERNOR_REVIEW_TOOL_NAME,
+        phase: 'end',
+        output: verdict,
       })
-      events.push(
-        artifactEvent(
-          'ceo-synthesis.json',
-          'out/ceo-synthesis.json',
-          sha256Hex('canary:ceo-synthesis'),
-          'CEO 综合结论：基于 Governor 复核决定',
-        ),
-      )
-    } else {
-      events.push({ type: 'text', text: `[canary] ${planned.task.role} 完成 ${stage}` })
-      events.push(
-        artifactEvent(
-          `${planned.task.role}-output.json`,
-          `out/${planned.task.role}-output.json`,
-          sha256Hex(`canary:${planned.task.role}`),
-          `${planned.task.role} 交付物`,
-        ),
-      )
     }
+    if (governorMode !== 'missing-artifact') {
+      const sha = sha256Hex(JSON.stringify(verdict))
+      emit({
+        type: 'artifact',
+        name: GOVERNOR_REVIEW_ARTIFACT_NAME,
+        path: 'out/governor-review.json',
+        sha256: sha,
+        description: `Governor review: ${verdict.decision}`,
+      })
+      artifacts.push({ name: GOVERNOR_REVIEW_ARTIFACT_NAME, path: 'out/governor-review.json', sha256: sha })
+    }
+    await drainEvents()
+    return { text: `[canary-mock] ast-governor done`, artifacts }
+  })
 
-    const fail = options.failStage === stage
-    scripts[planned.task.task_id] = {
-      events,
-      text: fail ? `[canary-mock] ${stage}` : `[canary-mock] ${stage} done`,
-      ...(fail
-        ? { error: { code: 'AST_EXECUTOR_FAILED', message: `canary scripted failure at ${stage}` } }
-        : {}),
-    }
-  }
-  return scripts
+  return runtime
 }
 
 // ---------------------------------------------------------------------------
@@ -381,13 +442,27 @@ export interface CanaryReport {
   }
   readonly contractHash: string
   readonly sourceCommit: string
-  readonly routing: {
-    readonly intent: string
+  readonly turn: {
+    readonly runId: string
+    readonly chatId: string
+    readonly agent: string
+    readonly status: string
+    readonly text: string
+    readonly agents: readonly string[]
+    readonly children: readonly string[]
+    readonly receiptStatus: Receipt['status']
+    readonly receiptPath: string
+  }
+  readonly delegation: {
+    readonly childRunId: string
     readonly primary: string
     readonly supporting: readonly string[]
     readonly teamSize: number
-    readonly escalationReason: string | null
-    readonly confidence: number
+    readonly brief: string
+    readonly intent: string
+    readonly assumption: string | null
+    readonly status: string
+    readonly receiptStatus: Receipt['status']
   }
   readonly stages: readonly CanaryStageReport[]
   readonly artifactSequence: readonly string[]
@@ -396,39 +471,150 @@ export interface CanaryReport {
   readonly humanApproval: HumanApprovalFloorReport
   readonly receiptPath: string
   readonly receiptStatus: Receipt['status']
+  readonly receipt: ConductorReceipt
+}
+
+export interface CanaryRunParts {
+  readonly manifest: RuntimeManifest
+  readonly mode: 'mock' | 'live'
+  readonly goal: string
+  readonly turn: ChatTurnResult
+  readonly turnEvents: readonly ChatTurnEvent[]
+  readonly childRunId: string
+  readonly childEvents: readonly ConductorEvent[]
   readonly receipt: Receipt
+  readonly receiptPath: string
+  readonly home: string
 }
 
 export interface CanaryMockRunResult {
   readonly goal: string
-  readonly decision: RoutingDecision
-  readonly result: RunResult
-  readonly events: readonly ConductorEvent[]
+  readonly delegateArgs: CanaryDelegateArgs
+  readonly turn: ChatTurnResult
+  readonly turnEvents: readonly ChatTurnEvent[]
+  readonly childRunId: string
+  readonly childEvents: readonly ConductorEvent[]
+  readonly receipt: ConductorReceipt
   readonly stages: readonly CanaryStageReport[]
   readonly artifactSequence: readonly string[]
   readonly skillReport: SkillWhitelistReport
   readonly governorReview: GovernorReviewEvaluation
   readonly humanApproval: HumanApprovalFloorReport
+  readonly outcomes: ReadonlyArray<Awaited<ReturnType<typeof callAstDelegate>>>
 }
 
-export interface CanaryMockRunOptions {
-  readonly manifest: RuntimeManifest
-  readonly workspace: string
-  readonly runRoot: string
-  readonly goal?: string
-  readonly decision?: RoutingDecision
-  readonly synthesis?: boolean
-  readonly flow?: CanaryFlowOptions
-  readonly timeoutMs?: number
+function planFromEvents(events: readonly ConductorEvent[]): RunPlan | undefined {
+  for (const event of events) {
+    if (event.type === 'plan') return event.plan
+  }
+  return undefined
+}
+
+function reconstructChildSummary(
+  plan: RunPlan,
+  childEvents: readonly ConductorEvent[],
+  receipt: ConductorReceipt | null,
+  runId: string,
+): SchedulerRunSummary {
+  const taskResults: TaskResult[] = plan.tasks.map((planned) => {
+    const taskId = planned.task.task_id
+    const taskEvents = childEvents.filter((event) => 'taskId' in event && event.taskId === taskId)
+    const statusEvents = childEvents.filter(
+      (event): event is Extract<ConductorEvent, { type: 'task.status' }> =>
+        event.type === 'task.status' && event.taskId === taskId,
+    )
+    const lastStatus = statusEvents[statusEvents.length - 1]
+    const rawStatus = lastStatus?.status
+    const status: TaskExecutionStatus =
+      rawStatus === 'succeeded' ||
+      rawStatus === 'failed' ||
+      rawStatus === 'timed_out' ||
+      rawStatus === 'cancelled' ||
+      rawStatus === 'skipped'
+        ? rawStatus
+        : receipt?.status === 'failed'
+          ? 'failed'
+          : 'succeeded'
+    const artifacts = childEvents
+      .filter((event): event is Extract<ConductorEvent, { type: 'artifact' }> => event.type === 'artifact' && event.taskId === taskId)
+      .map((event) => ({
+        name: event.name,
+        ...(event.path !== undefined ? { path: event.path } : {}),
+        ...(event.sha256 !== undefined ? { sha256: event.sha256 } : {}),
+        ...(event.description !== undefined ? { description: event.description } : {}),
+      }))
+    const text = childEvents
+      .filter((event): event is Extract<ConductorEvent, { type: 'text' }> => event.type === 'text' && event.taskId === taskId)
+      .map((event) => event.text)
+      .join('')
+    const at = taskEvents[0]?.at ?? new Date().toISOString()
+    return {
+      taskId,
+      runId,
+      role: planned.task.role as TaskPacket['role'],
+      wave: planned.task.wave,
+      status,
+      text,
+      artifacts,
+      events: taskEvents as unknown as TaskResult['events'],
+      sessionId: lastStatus?.sessionId ?? null,
+      error: lastStatus?.error ?? null,
+      startedAt: at,
+      completedAt: at,
+      durationMs: 0,
+    }
+  })
+  const byTaskId: Record<string, TaskResult> = {}
+  for (const task of taskResults) byTaskId[task.taskId] = task
+  const runStatus: SchedulerRunSummary['status'] =
+    receipt?.cancelled === true || receipt?.error?.code === 'AST_EXECUTOR_CANCELLED'
+      ? 'cancelled'
+      : receipt?.status === 'failed'
+        ? 'failed'
+        : 'succeeded'
+  const counts = {
+    total: taskResults.length,
+    succeeded: taskResults.filter((task) => task.status === 'succeeded').length,
+    failed: taskResults.filter((task) => task.status === 'failed').length,
+    timedOut: taskResults.filter((task) => task.status === 'timed_out').length,
+    cancelled: taskResults.filter((task) => task.status === 'cancelled').length,
+    skipped: taskResults.filter((task) => task.status === 'skipped').length,
+  }
+  const firstAt = childEvents[0]?.at ?? new Date().toISOString()
+  const lastAt = childEvents[childEvents.length - 1]?.at ?? firstAt
+  return { runId, status: runStatus, tasks: taskResults, byTaskId, counts, startedAt: firstAt, completedAt: lastAt, durationMs: 0 }
+}
+
+function parentArtifacts(turnEvents: readonly ChatTurnEvent[]): string[] {
+  return turnEvents
+    .filter((event): event is Extract<ChatTurnEvent, { type: 'artifact' }> => event.type === 'artifact')
+    .map((event) => event.name)
 }
 
 function buildStageReports(
   plan: RunPlan,
   summary: SchedulerRunSummary,
   skillReport: SkillWhitelistReport,
+  turn: ChatTurnResult,
+  turnEvents: readonly ChatTurnEvent[],
 ): CanaryStageReport[] {
   const skillByTask = new Map(skillReport.tasks.map((entry) => [entry.taskId, entry]))
-  return plan.tasks.map((planned) => {
+  const parentArtifactNames = parentArtifacts(turnEvents)
+  const maxChildWave = Math.max(0, ...plan.tasks.map((planned) => planned.task.wave))
+  const parentStage = (stage: CanaryStage, node: string, wave: number, artifactName: string): CanaryStageReport => ({
+    stage,
+    taskId: turn.runId,
+    role: turn.agent,
+    node,
+    wave,
+    status: turn.status,
+    artifacts: parentArtifactNames.includes(artifactName) ? [artifactName] : [],
+    skillAllowlist: [],
+    skillsInvoked: [],
+    allowlistSubsetOfManifest: true,
+    invokedSkillsAllowed: true,
+  })
+  const childStages: CanaryStageReport[] = plan.tasks.map((planned) => {
     const taskId = planned.task.task_id
     const result = summary.byTaskId[taskId] ?? summary.tasks.find((candidate) => candidate.taskId === taskId)
     const skillEntry = skillByTask.get(taskId)
@@ -438,7 +624,7 @@ function buildStageReports(
       taskId,
       role: planned.task.role,
       node: planned.node as string,
-      wave: planned.task.wave,
+      wave: planned.task.wave + 1,
       status: result?.status ?? 'missing',
       artifacts,
       skillAllowlist: skillEntry?.allowlist ?? [...(planned.task.skill_allowlist ?? [])],
@@ -447,83 +633,197 @@ function buildStageReports(
       invokedSkillsAllowed: (skillEntry?.invalidInvocations.length ?? 0) === 0,
     }
   })
+  return [
+    parentStage('ast-ceo', 'chat-turn', 0, 'ceo-decision.json'),
+    ...childStages,
+    parentStage('ast-ceo-synthesis', 'synthesis', maxChildWave + 2, 'ceo-synthesis.json'),
+  ]
 }
 
-function artifactSequenceOf(events: readonly ConductorEvent[]): string[] {
-  const sequence: string[] = []
-  for (const event of events) {
-    if (event.type === 'artifact') sequence.push(event.name)
-  }
-  return sequence
-}
-
-function makeMockRunResult(
-  manifest: RuntimeManifest,
-  goal: string,
-  decision: RoutingDecision,
-  result: RunResult,
-  events: readonly ConductorEvent[],
-): CanaryMockRunResult {
-  const skillReport = evaluateSkillWhitelist(manifest, result.plan, result.summary)
-  const stages = buildStageReports(result.plan, result.summary, skillReport)
-  const governorReview = evaluateGovernorReview(result.plan, result.summary)
-  const humanApproval = evaluateHumanApprovalFloor(manifest)
+function governorReport(
+  receipt: ConductorReceipt | null,
+  evaluation: GovernorReviewEvaluation,
+): CanaryGovernorReport {
+  const approvalCheck = receipt?.verification?.checks.find((check) => check.name === 'governor_review_approved')
+  const approved = approvalCheck?.passed === true
+  const decision = receipt?.governor?.decision ?? evaluation.effectiveDecision
+  const effectiveDecision =
+    receipt?.governor?.decision ??
+    (evaluation.effectiveDecision === 'not_required' ? 'not_required' : 'pending')
+  const verdict = evaluation.verdict
   return {
-    goal,
     decision,
-    result,
-    events,
-    stages,
-    artifactSequence: artifactSequenceOf(events),
-    skillReport,
-    governorReview,
-    humanApproval,
+    ...(receipt?.governor?.reviewer !== undefined ? { reviewer: receipt.governor.reviewer } : {}),
+    ...(receipt?.governor?.rationale !== undefined ? { rationale: receipt.governor.rationale } : {}),
+    approved,
+    effectiveDecision,
+    artifactPresent: evaluation.artifactPresent,
+    reviewChecks: verdict?.checks ?? [],
+    reviewedArtifacts: verdict?.reviewedArtifacts ?? [],
   }
+}
+
+export function buildCanaryReportFromParts(parts: CanaryRunParts): { report: CanaryReport; skillReport: SkillWhitelistReport; governorReview: GovernorReviewEvaluation; humanApproval: HumanApprovalFloorReport } {
+  const { manifest, mode, goal, turn, turnEvents, childRunId, childEvents, receipt, receiptPath, home } = parts
+  const plan = planFromEvents(childEvents)
+  if (plan === undefined) {
+    throw new AstError(AST_ERROR_CODES.AST_SCHEMA_INVALID, `canary child run ${childRunId} has no persisted plan event`)
+  }
+  const summary = reconstructChildSummary(plan, childEvents, receipt, childRunId)
+  const skillReport = evaluateSkillWhitelist(manifest, plan, summary)
+  const governorReview = evaluateGovernorReview(plan, summary)
+  const humanApproval = evaluateHumanApprovalFloor(manifest)
+  const stages = buildStageReports(plan, summary, skillReport, turn, turnEvents)
+  const artifactSequence = stages.flatMap((stage) => stage.artifacts)
+  const delegation = turn.delegations[0]
+  const started = turnEvents.find((event) => event.type === 'delegation.started')
+  const validatedReceipt = validateReceipt(receipt) as ConductorReceipt
+  const report: CanaryReport = {
+    ok: true,
+    mode,
+    goal,
+    runId: childRunId,
+    manifest: {
+      contractHash: manifest.contract_hash,
+      sourceCommit: manifest.source.commit,
+      roleCount: manifest.roles.length,
+      skillCount: manifest.skills.length,
+    },
+    contractHash: validatedReceipt.contract_hash,
+    sourceCommit: manifest.source.commit,
+    turn: {
+      runId: turn.runId,
+      chatId: turn.chatId,
+      agent: turn.agent,
+      status: turn.status,
+      text: turn.text,
+      agents: [...turn.agents],
+      children: [...turn.children],
+      receiptStatus: turn.receipt.status,
+      receiptPath: redactHome(join(dirname(receiptPath), '..', turn.runId, 'receipt.json'), home),
+    },
+    delegation: {
+      childRunId,
+      primary: delegation?.primary ?? (started?.type === 'delegation.started' ? started.primary : plan.decision.primary),
+      supporting:
+        delegation?.supporting ??
+        (started?.type === 'delegation.started' ? started.supporting : plan.decision.supporting),
+      teamSize: started?.type === 'delegation.started' ? started.teamSize : plan.decision.team_size,
+      brief: started?.type === 'delegation.started' ? started.brief : plan.goal,
+      intent: started?.type === 'delegation.started' ? started.intent : plan.decision.intent,
+      assumption: started?.type === 'delegation.started' ? started.assumption : plan.decision.assumption,
+      status: delegation?.status ?? 'unknown',
+      receiptStatus: validatedReceipt.status,
+    },
+    stages,
+    artifactSequence,
+    skills: skillReport,
+    governor: governorReport(validatedReceipt, governorReview),
+    humanApproval,
+    receiptPath: redactHome(receiptPath, home),
+    receiptStatus: validatedReceipt.status,
+    receipt: validatedReceipt,
+  }
+  return { report, skillReport, governorReview, humanApproval }
+}
+
+// ---------------------------------------------------------------------------
+// Mock execution
+// ---------------------------------------------------------------------------
+
+export interface CanaryMockRunOptions {
+  readonly manifest: RuntimeManifest
+  readonly workspace: string
+  readonly runRoot: string
+  readonly goal?: string
+  readonly delegateArgs?: CanaryDelegateArgs
+  readonly flow?: CanaryFlowOptions
+  readonly timeoutMs?: number
 }
 
 /**
  * Execute the mock canary flow against an injected manifest/workspace/runRoot.
  * Exported so e2e tests can run variants (Governor reject, missing evidence,
- * task failure, unauthorized skill) through the real Conductor API.
+ * task failure, unauthorized skill) through CEO chatTurn + ast_delegate.
  */
 export async function executeCanaryMock(options: CanaryMockRunOptions): Promise<CanaryMockRunResult> {
   const goal = options.goal ?? CANARY_GOAL
-  const synthesis = options.synthesis !== false
-  const decision = options.decision ?? buildCanaryDecision(options.manifest, goal)
-  const preview =
-    synthesis
-      ? previewCanaryPlan(options.manifest, decision, goal)
-      : assembleTeam({
-          manifest: options.manifest,
-          decision,
-          goal,
-          runId: 'run-canary-preview',
-          policyHash: options.manifest.sources.policy_hash,
-        })
-  const scripts = buildCanaryMockScripts(options.manifest, preview, options.flow ?? {})
-  const executor = new MockExecutor({
-    id: 'canary-mock',
-    scripts,
-    defaultScript: { text: '[canary-mock] done' },
+  const delegateArgs = options.delegateArgs ?? buildCanaryDelegateArgs(goal)
+  const preview = previewCanaryPlan(options.manifest, delegateArgs, goal)
+  const outcomes: Array<Awaited<ReturnType<typeof callAstDelegate>>> = []
+  const runtime = createCanaryMockRuntime({
+    manifest: options.manifest,
+    plan: preview.plan,
+    options: options.flow ?? {},
+    delegateArgs,
+    goal,
+    outcomes,
   })
-  const router: ConductorRouter = { route: () => Promise.resolve(decision) }
   const conductor = createConductor({
     manifest: options.manifest,
-    router,
-    executor,
+    executor: new MockExecutor({ id: 'canary-unused', defaultScript: { text: '[canary] unused' } }),
     runRoot: options.runRoot,
     workspace: options.workspace,
+    model: 'canary-mock',
+    chat: {
+      dsh: { sessionFactory: runtime.factory, initProfile: false },
+      idleTtlMs: 0,
+      delegateServer: { port: 0 },
+    },
   })
-  const events: ConductorEvent[] = []
-  const handle = conductor.submit({
-    goal,
-    workspace: options.workspace,
-    ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
-    ...(synthesis ? { synthesis: true } : {}),
-  })
-  for await (const event of handle.events) events.push(event)
-  const result = await handle.result
-  return makeMockRunResult(options.manifest, goal, decision, result, events)
+  try {
+    const handle = conductor.chatTurn({
+      chatId: 'canary-run',
+      agent: options.manifest.hierarchy.coordinator,
+      message: goal,
+      workspace: options.workspace,
+      ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+    })
+    const turnEvents: ChatTurnEvent[] = []
+    const eventsPromise = (async () => {
+      for await (const event of handle.events) turnEvents.push(event)
+    })()
+    const turn = await handle.result
+    await eventsPromise
+    const childRunId = turn.children[0]
+    if (childRunId === undefined) {
+      throw new AstError(AST_ERROR_CODES.AST_SCHEMA_INVALID, 'canary mock expected the CEO to call ast_delegate')
+    }
+    const childEvents: ConductorEvent[] = []
+    for await (const event of conductor.events(childRunId)) childEvents.push(event)
+    const receipt = await conductor.getReceipt(childRunId)
+    if (receipt === null) {
+      throw new AstError(AST_ERROR_CODES.AST_SCHEMA_INVALID, `canary child run ${childRunId} receipt missing`)
+    }
+    const validatedReceipt = validateReceipt(receipt) as ConductorReceipt
+    const plan = planFromEvents(childEvents)
+    if (plan === undefined) {
+      throw new AstError(AST_ERROR_CODES.AST_SCHEMA_INVALID, `canary child run ${childRunId} has no plan event`)
+    }
+    const summary = reconstructChildSummary(plan, childEvents, validatedReceipt, childRunId)
+    const skillReport = evaluateSkillWhitelist(options.manifest, plan, summary)
+    const governorReview = evaluateGovernorReview(plan, summary)
+    const humanApproval = evaluateHumanApprovalFloor(options.manifest)
+    const stages = buildStageReports(plan, summary, skillReport, turn, turnEvents)
+    const artifactSequence = stages.flatMap((stage) => stage.artifacts)
+    return {
+      goal,
+      delegateArgs,
+      turn,
+      turnEvents,
+      childRunId,
+      childEvents,
+      receipt: validatedReceipt,
+      stages,
+      artifactSequence,
+      skillReport,
+      governorReview,
+      humanApproval,
+      outcomes,
+    }
+  } finally {
+    await conductor.shutdown().catch(() => {})
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -587,63 +887,6 @@ function errorInfo(error: unknown): { code: string; message: string } {
   }
 }
 
-function buildCanaryReport(input: {
-  readonly mode: 'mock' | 'live'
-  readonly goal: string
-  readonly manifest: RuntimeManifest
-  readonly result: RunResult
-  readonly events: readonly ConductorEvent[]
-  readonly receiptPath: string
-  readonly home: string
-}): CanaryReport {
-  const { mode, goal, manifest, result, events, receiptPath, home } = input
-  const receipt = validateReceipt(result.receipt)
-  const skillReport = evaluateSkillWhitelist(manifest, result.plan, result.summary)
-  const stages = buildStageReports(result.plan, result.summary, skillReport)
-  const governorReview = evaluateGovernorReview(result.plan, result.summary)
-  const humanApproval = evaluateHumanApprovalFloor(manifest)
-  const governor: CanaryGovernorReport = {
-    decision: receipt.governor?.decision ?? governorReview.effectiveDecision,
-    ...(receipt.governor?.reviewer !== undefined ? { reviewer: receipt.governor.reviewer } : {}),
-    ...(receipt.governor?.rationale !== undefined ? { rationale: receipt.governor.rationale } : {}),
-    approved: governorReview.approved,
-    effectiveDecision: governorReview.effectiveDecision,
-    artifactPresent: governorReview.artifactPresent,
-    reviewChecks: governorReview.verdict?.checks ?? [],
-    reviewedArtifacts: governorReview.verdict?.reviewedArtifacts ?? [],
-  }
-  return {
-    ok: true,
-    mode,
-    goal,
-    runId: result.runId,
-    manifest: {
-      contractHash: manifest.contract_hash,
-      sourceCommit: manifest.source.commit,
-      roleCount: manifest.roles.length,
-      skillCount: manifest.skills.length,
-    },
-    contractHash: result.receipt.contract_hash,
-    sourceCommit: manifest.source.commit,
-    routing: {
-      intent: result.routing.intent,
-      primary: result.routing.primary,
-      supporting: [...result.routing.supporting],
-      teamSize: result.routing.team_size,
-      escalationReason: result.routing.escalation_reason,
-      confidence: result.routing.confidence,
-    },
-    stages,
-    artifactSequence: artifactSequenceOf(events),
-    skills: skillReport,
-    governor,
-    humanApproval,
-    receiptPath: redactHome(receiptPath, home),
-    receiptStatus: receipt.status,
-    receipt,
-  }
-}
-
 function renderCanaryText(report: CanaryReport): string {
   const lines: string[] = []
   lines.push(`== AST Conductor canary (${report.mode}${report.mode === 'mock' ? ', offline' : ''}) ==`)
@@ -652,7 +895,10 @@ function renderCanaryText(report: CanaryReport): string {
   )
   lines.push(`goal: ${report.goal}`)
   lines.push(
-    `route: primary=${report.routing.primary} supporting=${report.routing.supporting.join(',') || '(none)'} team_size=${report.routing.teamSize}`,
+    `turn: agent=${report.turn.agent} status=${report.turn.status} children=${report.turn.children.join(',') || '(none)'}`,
+  )
+  lines.push(
+    `delegation: primary=${report.delegation.primary} supporting=${report.delegation.supporting.join(',') || '(none)'} team_size=${report.delegation.teamSize} status=${report.delegation.status}`,
   )
   lines.push('stages:')
   report.stages.forEach((stage, index) => {
@@ -674,7 +920,7 @@ function renderCanaryText(report: CanaryReport): string {
     `human approval floor: ${report.humanApproval.passed ? 'INTACT' : 'BROKEN'} (${report.humanApproval.floor.join(',')})`,
   )
   lines.push(`receipt: ${report.receiptPath} status=${report.receiptStatus}`)
-  lines.push(`runId: ${report.runId}`)
+  lines.push(`runId: ${report.runId} turnRunId: ${report.turn.runId}`)
   lines.push(
     report.mode === 'mock'
       ? 'note: mock 模式未调用网络/dsh/真实模型；真实中转 live 需显式 --live + 模型配置，并先获用户批准模型与成本上限。'
@@ -726,19 +972,25 @@ export async function runCanary(
         : mkdtempSync(join(tmpdir(), 'ast-canary-runs-'))
     mkdirSync(runRoot, { recursive: true })
 
-    let goal = CANARY_GOAL
-    let result: RunResult
-    let events: ConductorEvent[] = []
-
+    let report: CanaryReport
     if (mode === 'mock') {
       const run = await executeCanaryMock({
         manifest: context.manifest,
         workspace: context.effectiveWorkspace,
         runRoot,
       })
-      goal = run.goal
-      result = run.result
-      events = [...run.events]
+      report = buildCanaryReportFromParts({
+        manifest: context.manifest,
+        mode: 'mock',
+        goal: run.goal,
+        turn: run.turn,
+        turnEvents: run.turnEvents,
+        childRunId: run.childRunId,
+        childEvents: run.childEvents,
+        receipt: run.receipt,
+        receiptPath: join(runRoot, run.childRunId, 'receipt.json'),
+        home,
+      }).report
     } else {
       // Fail loudly before any network request when config/credentials are absent.
       const loaded = loadAstModelConfig({
@@ -748,47 +1000,69 @@ export async function runCanary(
         requireCredentials: true,
       })
       const modelConfig = loaded.config
-      const llm = createChatClient({
-        baseURL: modelConfig.baseURL,
-        apiKeyEnv: modelConfig.apiKeyEnv,
-        defaultModel: modelConfig.defaultModel,
-        ...(modelConfig.roleModels !== undefined ? { roleModels: { ...modelConfig.roleModels } } : {}),
-        ...(modelConfig.timeoutMs !== undefined ? { timeoutMs: modelConfig.timeoutMs } : {}),
-        env,
-      })
-      const executor = new DshExecutor({
-        manifest: context.manifest,
-        profile: context.projectConfig?.execution.profile ?? 'ast-conductor',
-        modelConfig,
-        env,
-      })
       const conductor = createConductor({
         manifest: context.manifest,
-        llm,
-        executor,
+        executor: new DshExecutor({
+          manifest: context.manifest,
+          profile: context.projectConfig?.execution.profile ?? 'ast-conductor',
+          modelConfig,
+          env,
+        }),
         runRoot,
         workspace: context.effectiveWorkspace,
         model: modelConfig.defaultModel,
+        chat: {
+          dsh: {
+            modelConfig,
+            env,
+            profile: context.projectConfig?.execution.profile ?? 'ast-conductor',
+          },
+          delegateServer: { port: 0 },
+        },
       })
-      const handle = conductor.submit({
-        goal: CANARY_GOAL,
-        workspace: context.effectiveWorkspace,
-        synthesis: true,
-      })
-      for await (const event of handle.events) events.push(event)
-      result = await handle.result
+      try {
+        const handle = conductor.chatTurn({
+          chatId: `canary-live-${Date.now()}`,
+          agent: context.manifest.hierarchy.coordinator,
+          message: CANARY_GOAL,
+          workspace: context.effectiveWorkspace,
+        })
+        const turnEvents: ChatTurnEvent[] = []
+        const eventsPromise = (async () => {
+          for await (const event of handle.events) turnEvents.push(event)
+        })()
+        const turn = await handle.result
+        await eventsPromise
+        const childRunId = turn.children[0]
+        if (childRunId === undefined) {
+          throw new AstError(
+            AST_ERROR_CODES.AST_SCHEMA_INVALID,
+            'canary live 需要 CEO 调用 ast_delegate 产生子 run 才能校验 Governor 与回执',
+          )
+        }
+        const childEvents: ConductorEvent[] = []
+        for await (const event of conductor.events(childRunId)) childEvents.push(event)
+        const receipt = await conductor.getReceipt(childRunId)
+        if (receipt === null) {
+          throw new AstError(AST_ERROR_CODES.AST_SCHEMA_INVALID, `canary child run ${childRunId} receipt missing`)
+        }
+        report = buildCanaryReportFromParts({
+          manifest: context.manifest,
+          mode: 'live',
+          goal: CANARY_GOAL,
+          turn,
+          turnEvents,
+          childRunId,
+          childEvents,
+          receipt,
+          receiptPath: join(runRoot, childRunId, 'receipt.json'),
+          home,
+        }).report
+      } finally {
+        await conductor.shutdown().catch(() => {})
+      }
     }
 
-    const receiptPath = resolve(runRoot, result.runId, 'receipt.json')
-    const report = buildCanaryReport({
-      mode,
-      goal,
-      manifest: context.manifest,
-      result,
-      events,
-      receiptPath,
-      home,
-    })
     if (flags.json) {
       io.writeStdout(`${JSON.stringify(report, null, 2)}\n`)
     } else {

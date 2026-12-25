@@ -1,7 +1,13 @@
-import type { ConductorEvent, RunPlan } from '@ast/conductor'
+import type { ChatTurnEvent, ConductorEvent, RunPlan } from '@ast/conductor'
 import type { ApprovalRecord } from '@ast/conductor/approval'
 import type { MemoryEntry, Receipt, RoutingDecision } from '@ast/contracts'
-import type { ChatPlanTask, ChatRunRecord, ChatSession, ChatSessionEvent } from '../sessions/store.js'
+import type {
+  ChatDelegationGovernor,
+  ChatPlanTask,
+  ChatRunRecord,
+  ChatSession,
+  ChatSessionEvent,
+} from '../sessions/store.js'
 
 /**
  * Pure formatting + transcript-state helpers shared by the Ink UI, slash
@@ -49,28 +55,43 @@ export function routingBannerSummary(decision: RoutingDecision): string {
   ].join(' · ')
 }
 
+function formatGovernorOutcome(governor: ChatDelegationGovernor | null): string {
+  if (governor === null) return '未要求复核'
+  const verdict =
+    governor.decision === 'approve' ? '通过' : governor.decision === 'not_required' ? '无需复核' : '未通过'
+  const reviewer = governor.reviewer !== undefined && governor.reviewer.length > 0 ? ` by ${governor.reviewer}` : ''
+  const rationale =
+    governor.rationale !== undefined && governor.rationale.length > 0 ? ` — ${governor.rationale}` : ''
+  return `${governor.decision}（${verdict}）${reviewer}${rationale}`
+}
+
+/** `/team` reads the latest chatTurn result's delegations/children, never legacy routing/tasks. */
 export function formatTeamLines(run: ChatRunRecord): string[] {
+  const delegations = run.delegations ?? []
+  const children = run.children ?? []
+  if (delegations.length === 0) {
+    return [children.length > 0 ? `子 run：${children.join(', ')}（无委派明细）` : '最近一轮没有委派。']
+  }
   const lines: string[] = []
-  if (run.routing !== undefined) {
+  for (const delegation of delegations) {
+    const roles =
+      delegation.roles.length > 0
+        ? delegation.roles
+        : [delegation.primary, ...delegation.supporting]
     lines.push(
-      `路由：primary=${run.routing.primary} supporting=${
-        run.routing.supporting.length > 0 ? run.routing.supporting.join(', ') : '(none)'
-      } team_size=${run.routing.team_size}`,
+      `子 run ${delegation.childRunId} · 角色 ${roles.join('、')} · 状态 ${delegation.status} · 回执 ${delegation.receiptStatus}`,
     )
-  }
-  const tasks = run.tasks ?? []
-  if (tasks.length === 0) {
-    if (lines.length === 0) return ['尚无团队计划；先发送一条任务。']
-    lines.push('团队计划：尚未规划（仅路由假设）')
-    return lines
-  }
-  for (const task of tasks) {
-    const skills = task.skills.length > 0 ? task.skills.slice(0, 3).join(', ') : '(none)'
-    const more = task.skills.length > 3 ? `, …(+${task.skills.length - 3})` : ''
     lines.push(
-      `[wave ${task.wave}] ${task.task_id} · role=${task.role} · depth=${task.depth} · node=${task.node} · skills=${task.skills.length}: ${skills}${more}`,
+      `  primary=${delegation.primary} supporting=${
+        delegation.supporting.length > 0 ? delegation.supporting.join('、') : '(none)'
+      }`,
     )
+    lines.push(`  Governor：${formatGovernorOutcome(delegation.governor)}`)
+    if (delegation.error !== null) {
+      lines.push(`  失败：${delegation.error.message} [${delegation.error.code}]`)
+    }
   }
+  if (children.length > 0) lines.push(`children：${children.join(', ')}`)
   return lines
 }
 
@@ -121,6 +142,16 @@ export function formatReceiptLines(receipt: Receipt): string[] {
     )
   }
   if (receipt.error !== undefined) lines.push(`error: ${receipt.error.message} [${receipt.error.code}]`)
+  const lineage = receipt as Receipt & {
+    readonly parent_run_id?: string
+    readonly children?: readonly string[]
+    readonly cancelled?: boolean
+  }
+  if (lineage.parent_run_id !== undefined) lines.push(`parent_run_id: ${lineage.parent_run_id}`)
+  if (lineage.children !== undefined && lineage.children.length > 0) {
+    lines.push(`children: ${lineage.children.join(', ')}`)
+  }
+  if (lineage.cancelled === true) lines.push('cancelled: true')
   lines.push(`created_at: ${receipt.created_at}`)
   if (receipt.completed_at !== undefined) lines.push(`completed_at: ${receipt.completed_at}`)
   return lines
@@ -331,18 +362,126 @@ function toolEndDetail(event: Extract<ConductorEvent, { type: 'tool' }>): string
   return ` · ${describeValue(event.output)}`
 }
 
-function eventBase(event: ConductorEvent): { id: string; at: string; runId: string } {
+function eventBase(event: ChatTurnEvent): { id: string; at: string; runId: string } {
   return { id: `${event.runId}:${event.seq}`, at: event.at, runId: event.runId }
 }
 
 /**
- * Immutably folds a Conductor event into transcript items. Tool start/end pairs
- * collapse into one indented process line; text chunks for the same task stream
- * into one assistant item. Deterministic and terminal-independent.
+ * User-facing error copy: human message + AST code (displayed next to it).
+ * Resume failures always offer the only recovery action that keeps history
+ * honest: create a fresh chat with /new.
  */
-export function applyConductorEvent(items: readonly ChatItem[], event: ConductorEvent): ChatItem[] {
+export function chatErrorText(code: string, message: string): string {
+  const resumeFailure = code === 'AST_DSH_RESUME_FAILED' || code === 'AST_EXECUTOR_RESUME_FAILED'
+  if (resumeFailure && !message.includes('/new')) return `${message}；请使用 /new 新建会话`
+  return message
+}
+
+function roleLabel(role: string): string {
+  return role.toUpperCase()
+}
+
+function delegationRolesLabel(roles: readonly string[]): string {
+  return roles.map(roleLabel).join('、')
+}
+
+function governorNotPassed(governor: { readonly decision: string } | null | undefined): boolean {
+  return governor !== null && governor !== undefined && (governor.decision === 'reject' || governor.decision === 'pending')
+}
+
+function delegationFinishedText(event: Extract<ChatTurnEvent, { type: 'delegation.finished' }>): {
+  readonly label: string
+  readonly text: string
+  readonly tone: ChatTone
+} {
+  const roles = event.children.length > 0 ? event.children : [event.primary, ...event.supporting]
+  const label = `${roleLabel(event.fromRole)} → ${delegationRolesLabel(roles)}`
+  if (event.status === 'succeeded') {
+    if (governorNotPassed(event.governor)) {
+      return { label, text: `  ✗ ${label} · 未通过复核`, tone: 'error' }
+    }
+    return { label, text: `  ✓ ${label} 完成`, tone: 'info' }
+  }
+  const detail =
+    event.error !== null && event.error !== undefined
+      ? `：${chatErrorText(event.error.code, event.error.message)} [${event.error.code}]`
+      : event.summary !== undefined && event.summary.length > 0
+        ? `：${truncate(event.summary, 120)}`
+        : ''
+  const verb = event.status === 'cancelled' ? '已取消' : '失败'
+  return { label, text: `  ✗ ${label} ${verb}${detail}`, tone: 'error' }
+}
+
+/**
+ * Immutably folds a Conductor event into transcript items. Tool start/end pairs
+ * collapse into one indented process line; delegation start/finished pairs do
+ * the same with a ✓/✗ outcome; text chunks for the same task stream into one
+ * assistant item. Deterministic and terminal-independent.
+ */
+export function applyConductorEvent(items: readonly ChatItem[], event: ChatTurnEvent): ChatItem[] {
   const base = eventBase(event)
   switch (event.type) {
+    case 'chat.turn.started':
+      return [...items]
+    case 'delegation.started': {
+      const label = `${roleLabel(event.fromRole)} → ${delegationRolesLabel(event.children)}`
+      return [
+        ...items,
+        {
+          kind: 'process',
+          id: `${base.id}:delegation`,
+          runId: event.runId,
+          role: event.fromRole,
+          taskId: event.childRunId,
+          text: `  ⇢ ${label}`,
+          at: event.at,
+          tone: 'info',
+          toolKey: `delegation:${event.childRunId}`,
+          toolPhase: 'start',
+          toolLabel: label,
+        },
+      ]
+    }
+    case 'delegation.finished': {
+      const { label, text, tone } = delegationFinishedText(event)
+      const toolKey = `delegation:${event.childRunId}`
+      for (let index = items.length - 1; index >= 0; index -= 1) {
+        const candidate = items[index]
+        if (
+          candidate !== undefined &&
+          candidate.kind === 'process' &&
+          candidate.toolKey === toolKey &&
+          candidate.toolPhase === 'start' &&
+          candidate.runId === event.runId
+        ) {
+          const replaced: ChatProcessItem = {
+            ...candidate,
+            text,
+            tone,
+            at: event.at,
+            toolPhase: 'end',
+            toolLabel: label,
+          }
+          return [...items.slice(0, index), replaced, ...items.slice(index + 1)]
+        }
+      }
+      return [
+        ...items,
+        {
+          kind: 'process',
+          id: `${base.id}:delegation`,
+          runId: event.runId,
+          role: event.fromRole,
+          taskId: event.childRunId,
+          text,
+          at: event.at,
+          tone,
+          toolKey,
+          toolPhase: 'end',
+          toolLabel: label,
+        },
+      ]
+    }
     case 'routing':
       return [
         ...items,
@@ -537,11 +676,31 @@ export function applyConductorEvent(items: readonly ChatItem[], event: Conductor
           id: `${base.id}:error`,
           runId: event.runId,
           code: event.code,
-          message: event.message,
+          message: chatErrorText(event.code, event.message),
           at: event.at,
         },
       ]
   }
+}
+
+/** Markdown transcript used by `/export`; messages are the canonical record. */
+export function formatSessionMarkdown(session: ChatSession, exportedAt = new Date().toISOString()): string {
+  const lines: string[] = [
+    `# 会话 ${session.id}`,
+    '',
+    `- 模式：${session.mode}`,
+    `- 导出时间：${exportedAt}`,
+    `- 消息：${session.messages.length}`,
+    '',
+  ]
+  for (const message of session.messages) {
+    const heading = message.role === 'user' ? '用户' : message.role === 'assistant' ? '助手' : '系统'
+    lines.push(`## ${heading}`)
+    lines.push('')
+    lines.push(message.text)
+    lines.push('')
+  }
+  return `${lines.join('\n').trimEnd()}\n`
 }
 
 export function chatItemsFromSession(session: ChatSession, options: { readonly resumed?: boolean } = {}): ChatItem[] {

@@ -5,9 +5,14 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import { validateRuntimeManifest } from '@ast/contracts'
 import {
+  COMMAND_COMPACT_PACKAGE,
+  COMPACTION_BASIC_PACKAGE,
+  COMPACTION_GROUP_ID,
   PRESET_GENERATED_HEADER,
   PRESET_PREFIX,
   ROLE_PLUGIN_PACKAGE,
+  TOOL_RESULT_PRUNER_CONFIG,
+  TOOL_RESULT_PRUNER_PACKAGE,
   buildRolePresets,
   buildRolePersona,
   loadRuntimeManifestFile,
@@ -78,6 +83,30 @@ describe('role presets generation (T3.2)', () => {
     }
   })
 
+  it('declares the compaction group in every preset so auto compact is mounted', () => {
+    const presets = buildRolePresets(manifest)
+    for (const preset of presets) {
+      const content = preset.content
+      expect(content, preset.roleId).toContain(`id: ${JSON.stringify(COMPACTION_GROUP_ID)}`)
+      expect(content, preset.roleId).toContain('name: "cordis:group"')
+      expect(content, preset.roleId).toContain('group: true')
+      expect(content, preset.roleId).toContain('compaction: true')
+      expect(content, preset.roleId).toContain('toolResultPruner: true')
+      expect(content, preset.roleId).toContain('id: "compaction-basic"')
+      expect(content, preset.roleId).toContain(`name: ${JSON.stringify(COMPACTION_BASIC_PACKAGE)}`)
+      expect(content, preset.roleId).toContain('id: "command-compact"')
+      expect(content, preset.roleId).toContain(`name: ${JSON.stringify(COMMAND_COMPACT_PACKAGE)}`)
+      expect(content, preset.roleId).toContain('id: "tool-result-pruner"')
+      expect(content, preset.roleId).toContain(`name: ${JSON.stringify(TOOL_RESULT_PRUNER_PACKAGE)}`)
+      expect(content, preset.roleId).toContain(`thresholdChars: ${TOOL_RESULT_PRUNER_CONFIG.thresholdChars}`)
+      expect(content, preset.roleId).toContain(`headChars: ${TOOL_RESULT_PRUNER_CONFIG.headChars}`)
+      expect(content, preset.roleId).toContain(`tailChars: ${TOOL_RESULT_PRUNER_CONFIG.tailChars}`)
+      // compaction-basic relies on dsh defaults, not probe-sized overrides.
+      expect(content, preset.roleId).not.toContain('thresholdRatio:')
+      expect(content, preset.roleId).not.toContain('retainTokens:')
+    }
+  })
+
   it('keeps each preset to its own identity, boundary and skills', () => {
     const presets = buildRolePresets(manifest)
     expect(presets).toHaveLength(14)
@@ -88,13 +117,31 @@ describe('role presets generation (T3.2)', () => {
       if (role === undefined) continue
       expect(preset.presetId).toBe(`${PRESET_PREFIX}${role.id}`)
       expect(preset.name).toBe(role.name)
-      expect(preset.persona).toBe(buildRolePersona(role, preset.presetId))
+      expect(preset.persona).toBe(buildRolePersona(role, preset.presetId, manifest))
       expect(preset.persona).toContain(`身份: ${role.name} (role: ${role.id})`)
       expect(preset.persona).toContain(`focus: ${role.focus}`)
       expect(preset.persona).toContain(`trigger: ${role.trigger}`)
       expect(preset.persona).toContain(`boundary: ${role.boundary}`)
       expect(preset.persona).toContain(`do_not_use_when: ${role.do_not_use_when}`)
+      expect(preset.persona).toContain('交付型任务才产出以下 outputs 交付物；是否属于交付型任务由你判断')
       for (const output of role.outputs) expect(preset.persona).toContain(`- ${output}`)
+      if (role.id === manifest.hierarchy.coordinator) {
+        expect(preset.persona).toContain('协调职责:')
+        expect(preset.persona).toContain('简单问题或你本人足以判断的问题：直接回答')
+        expect(preset.persona).toContain('先只问一个澄清问题')
+        expect(preset.persona).toContain('用 ast_delegate 组织下级 C-suite')
+        expect(preset.persona).toContain('拿到结果后综合作答')
+        expect(preset.persona).toContain('意图路由参考（来自 runtime manifest 的 intent 配置；这是参考，不是关键词表')
+        expect(preset.persona).toContain(`policy: ${manifest.intent.policy}`)
+        for (const route of manifest.intent.routes) {
+          expect(preset.persona).toContain(`intent: ${route.intent} | primary: ${route.primary}`)
+        }
+        expect(preset.persona).toContain(`escalation: primary=${manifest.intent.escalation.primary}`)
+        expect(preset.persona).toContain(`fallback: ${manifest.intent.fallback}`)
+      } else {
+        expect(preset.persona).not.toContain('协调职责:')
+        expect(preset.persona).not.toContain('意图路由参考')
+      }
       expect(preset.skills.required).toEqual(role.skills.required)
       expect(preset.skills.optional).toEqual(role.skills.optional)
       expect(preset.skills.harnessSpecific).toEqual(role.skills.harness_specific)

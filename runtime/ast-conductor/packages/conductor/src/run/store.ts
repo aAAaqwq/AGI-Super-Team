@@ -18,7 +18,7 @@ import {
   type Receipt,
   type ReceiptStatus,
 } from '@ast/contracts'
-import { validateReceipt } from './receipt.js'
+import { validateReceipt, type ConductorReceipt } from './receipt.js'
 import {
   assertTransition,
   isRunState,
@@ -62,14 +62,14 @@ export interface RunStoreEventInput {
 export interface LoadedRun {
   run_id: string
   events: RunEvent[]
-  receipt: Receipt | null
+  receipt: ConductorReceipt | null
 }
 
 export interface RunSnapshot {
   run_id: string
   state: RunState
   events: RunEvent[]
-  receipt: Receipt | null
+  receipt: ConductorReceipt | null
 }
 
 export interface RunSummary {
@@ -236,7 +236,7 @@ export class RunStore {
     return event
   }
 
-  writeReceipt(runId: string, receipt: Receipt): Receipt {
+  writeReceipt(runId: string, receipt: Receipt): ConductorReceipt {
     const paths = this.paths(runId)
     const validated = validateReceipt(receipt)
     if (validated.run_id !== runId) {
@@ -344,7 +344,7 @@ export class RunStore {
     return events
   }
 
-  private readReceiptFile(runId: string, paths: RunPaths): Receipt | null {
+  private readReceiptFile(runId: string, paths: RunPaths): ConductorReceipt | null {
     if (!existsSync(paths.receipt)) return null
     assertNotSymlink(paths.receipt, 'Receipt file')
     let parsed: unknown

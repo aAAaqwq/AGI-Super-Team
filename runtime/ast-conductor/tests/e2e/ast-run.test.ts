@@ -3,9 +3,17 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { AST_ERROR_CODES, validateProjectConfig, validateReceipt } from '@ast/contracts'
+import { AST_ERROR_CODES, validateProjectConfig, type Receipt } from '@ast/contracts'
+import { validateReceipt } from '../../packages/conductor/src/run/receipt.js'
+import {
+  DSH_SESSION_ERROR_CODES,
+  DshSessionError,
+  type DshSessionLike,
+  type DshSessionOptions,
+} from '../../packages/runtime-dsh/src/session.js'
 import { runRun, type RunIo } from '../../packages/cli/src/commands/run.js'
 import { main } from '../../packages/cli/src/index.js'
+import { callAstDelegate, createFakeDshRuntime } from '../helpers/fake-dsh.js'
 
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const exampleWorkspace = join(packageRoot, 'examples', 'project-overlay')
@@ -67,6 +75,24 @@ function writeOverlayConfig(workspace: string, ref: string): void {
   )
 }
 
+function writeModelConfig(root: string): Record<string, string> {
+  const configPath = join(root, 'models.json')
+  writeFileSync(
+    configPath,
+    `${JSON.stringify(
+      {
+        baseURL: 'http://127.0.0.1:9/v1',
+        apiKeyEnv: 'AST_TEST_API_KEY',
+        defaultModel: 'test-model',
+      },
+      null,
+      2,
+    )}\n`,
+    'utf8',
+  )
+  return { AST_CONFIG: configPath, AST_TEST_API_KEY: 'test-key-not-real' }
+}
+
 describe('examples/project-overlay/.ast/config.json', () => {
   it('is a valid ProjectConfig pinned to the manifest AGI commit', () => {
     const manifest = JSON.parse(
@@ -80,16 +106,17 @@ describe('examples/project-overlay/.ast/config.json', () => {
 })
 
 describe('ast run --mock end-to-end', () => {
-  it('renders routing hypothesis, plan, skills/events and a persisted pending receipt', async () => {
+  it('runs a one-shot CEO turn, prints turn/delegations/events and persists a pending receipt', async () => {
     forbidNetwork()
     const root = tempRoot()
     const home = join(root, 'home')
     const runsDir = join(root, 'runs')
     mkdirSync(home, { recursive: true })
     const capture = captureIo()
+    const goal = '梳理内部技术文档结构并给出技术方案'
 
     const code = await runRun(
-      ['梳理内部技术文档结构并给出技术方案', '--workspace', exampleWorkspace, '--runs-dir', runsDir, '--mock'],
+      [goal, '--workspace', exampleWorkspace, '--runs-dir', runsDir, '--mock'],
       { cwd: root, home, env: {} },
       capture.io,
     )
@@ -99,49 +126,55 @@ describe('ast run --mock end-to-end', () => {
     expect(capture.stderr()).toBe('')
     expect(out).not.toMatch(/\u001b\[/)
 
-    // Routing hypothesis is at the top and carries every required field.
-    expect(out).toContain('== 路由假设 ==')
-    expect(out).toMatch(/primary: ceo/)
-    expect(out).toMatch(/supporting: cto/)
-    expect(out).toMatch(/team_size: 2/)
-    expect(out).toMatch(/confidence: 0\.86/)
-    expect(out).toContain('assumption:')
-    expect(out).toContain('escalation_reason:')
+    expect(out).toContain('AST run (mock)')
+    expect(out).toContain(`goal: ${goal}`)
+    expect(out).toContain('agent: ceo')
 
-    // Plan + process show roles, bound/loaded skills, delegation and artifacts.
-    expect(out).toContain('role=ceo')
-    expect(out).toContain('role=cto')
-    expect(out).toContain('tool ceo skill start')
-    expect(out).toContain('competitive-analysis')
-    expect(out).toContain('delegation ceo → cto')
-    expect(out).toContain('artifact ceo')
+    // CEO turn section: direct answer without delegating.
+    expect(out).toContain('== 会话回合 ==')
+    expect(out).toContain('status: succeeded')
+    expect(out).toContain('agents_invoked: ceo')
+    expect(out).toContain('children: (none)')
+    expect(out).toContain('answer:')
+    expect(out).toContain(`[mock] ceo 收到：${goal}`)
+    expect(out).toContain('== 委派 ==')
+    expect(out).toContain('(none)')
 
-    // Receipt summary footer.
+    // Process events carry the chat control event and terminal receipt.
+    expect(out).toContain('== 过程事件 ==')
+    expect(out).toContain('chat.turn.started')
+    expect(out).toContain('receipt')
+
+    // Receipt footer + persisted artifacts.
     expect(out).toContain('== 回执 ==')
     expect(out).toContain('status: pending')
-    expect(out).toContain('== 过程事件 ==')
+    expect(out).toContain('contract_hash: ')
+    expect(out).toContain('policy_hash: ')
+    const chatId = /chatId: (run-[0-9a-f-]+)/.exec(out)?.[1]
+    expect(chatId).toBeTruthy()
     const runIdMatch = /runId: (run-[0-9a-f-]+)/.exec(out)
     expect(runIdMatch?.[1]).toBeTruthy()
     const runId = runIdMatch?.[1] as string
     const receiptPath = join(runsDir, runId, 'receipt.json')
     expect(out).toContain(receiptPath)
-    expect(out).toContain('contract_hash: ')
     expect(existsSync(receiptPath)).toBe(true)
     expect(existsSync(join(runsDir, runId, 'events.jsonl'))).toBe(true)
 
     const receipt = validateReceipt(JSON.parse(readFileSync(receiptPath, 'utf8')) as unknown)
     expect(receipt.run_id).toBe(runId)
     expect(receipt.status).toBe('pending')
-    expect(receipt.agents_invoked).toEqual(expect.arrayContaining(['ceo', 'cto']))
-    expect(receipt.skills_invoked.length).toBeGreaterThan(0)
-    expect(receipt.artifacts.length).toBeGreaterThan(0)
+    expect(receipt.agents_invoked).toEqual(['ceo'])
     expect(receipt.contract_hash).toMatch(/^[0-9a-f]{64}$/)
 
     const eventsLines = readFileSync(join(runsDir, runId, 'events.jsonl'), 'utf8')
       .trim()
       .split('\n')
-    expect(eventsLines.length).toBeGreaterThan(3)
+    expect(eventsLines.length).toBeGreaterThanOrEqual(3)
     for (const line of eventsLines) expect(() => JSON.parse(line)).not.toThrow()
+
+    // One-shot chat home is cleaned up; no persistent chat session is stored.
+    expect(existsSync(join(exampleWorkspace, '.ast', 'dsh-home', chatId as string))).toBe(false)
+    expect(existsSync(join(exampleWorkspace, '.ast', 'chat-sessions'))).toBe(false)
   })
 
   it('emits parseable JSON without ANSI via --json', async () => {
@@ -151,9 +184,10 @@ describe('ast run --mock end-to-end', () => {
     const runsDir = join(root, 'runs')
     mkdirSync(home, { recursive: true })
     const capture = captureIo()
+    const goal = '梳理内部技术文档结构并给出技术方案'
 
     const code = await runRun(
-      ['梳理内部技术文档结构并给出技术方案', '--workspace', exampleWorkspace, '--runs-dir', runsDir, '--mock', '--json'],
+      [goal, '--workspace', exampleWorkspace, '--runs-dir', runsDir, '--mock', '--json'],
       { cwd: root, home, env: {} },
       capture.io,
     )
@@ -165,32 +199,49 @@ describe('ast run --mock end-to-end', () => {
       ok: boolean
       mode: string
       runId: string
-      routing: { primary: string; supporting: string[]; assumption: string; escalation_reason: string | null }
-      plan: { tasks: Array<{ task_id: string; role: string; skills: Array<{ skill_id: string }> }> }
+      chatId: string
+      goal: string
+      workspace: string
+      kitId: string | null
+      agent: string
+      status: string
+      text: string
+      agents: string[]
+      children: string[]
+      delegations: unknown[]
       events: Array<{ type: string }>
       receipt: unknown
       receiptPath: string
-      status: string
+      eventsPath: string
       contractHash: string
+      policyHash: string
     }
 
     expect(report.ok).toBe(true)
     expect(report.mode).toBe('mock')
-    expect(report.routing.primary).toBe('ceo')
-    expect(report.routing.supporting).toEqual(['cto'])
-    expect(report.routing.assumption.length).toBeGreaterThan(0)
-    expect(report.routing.escalation_reason).toBeTruthy()
-    expect(report.plan.tasks.map((task) => task.role)).toEqual(['ceo', 'cto'])
-    expect(report.plan.tasks.every((task) => task.skills.length > 0)).toBe(true)
+    expect(report.runId).toMatch(/^run-/)
+    expect(report.chatId).toMatch(/^run-/)
+    expect(report.goal).toBe(goal)
+    expect(report.workspace).toBe(exampleWorkspace)
+    expect(report.kitId).toBeNull()
+    expect(report.agent).toBe('ceo')
+    expect(report.status).toBe('pending')
+    expect(report.text).toBe(`[mock] ceo 收到：${goal}`)
+    expect(report.agents).toEqual(['ceo'])
+    expect(report.children).toEqual([])
+    expect(report.delegations).toEqual([])
     const types = new Set(report.events.map((event) => event.type))
-    for (const expected of ['routing', 'plan', 'task.status', 'tool', 'delegation', 'artifact', 'receipt']) {
+    for (const expected of ['chat.turn.started', 'text', 'receipt']) {
       expect(types.has(expected)).toBe(true)
     }
-    expect(report.status).toBe('pending')
     expect(existsSync(report.receiptPath)).toBe(true)
+    expect(existsSync(report.eventsPath)).toBe(true)
     const receipt = validateReceipt(report.receipt)
     expect(receipt.status).toBe('pending')
+    expect(receipt.run_id).toBe(report.runId)
     expect(report.contractHash).toBe(receipt.contract_hash)
+    expect(report.policyHash).toBe(receipt.policy_hash)
+    expect(existsSync(join(exampleWorkspace, '.ast', 'dsh-home', report.chatId))).toBe(false)
   })
 
   it('fails loud on an invalid manifest with human text + AST code and non-zero exit', async () => {
@@ -280,12 +331,250 @@ describe('ast run --mock end-to-end', () => {
   })
 })
 
+describe('ast run live path (scripted dsh session, no network)', () => {
+  it('routes through conductor.chatTurn as the coordinator and cleans its one-shot dsh home', async () => {
+    forbidNetwork()
+    const root = tempRoot()
+    const home = join(root, 'home')
+    const workspace = join(root, 'workspace')
+    const runsDir = join(root, 'runs')
+    mkdirSync(home, { recursive: true })
+    mkdirSync(workspace, { recursive: true })
+    const env = writeModelConfig(root)
+    const runtime = createFakeDshRuntime()
+    const seen: DshSessionOptions[] = []
+    const factory = (options: DshSessionOptions): DshSessionLike => {
+      seen.push(options)
+      return runtime.factory(options)
+    }
+    runtime.setBehavior('ceo', ({ input, emit }) => {
+      emit({ type: 'text', text: `CEO 回答：${input}` })
+      return { text: `CEO 回答：${input}` }
+    })
+    const goal = '梳理内部技术文档结构并给出技术方案'
+    const capture = captureIo()
+
+    const code = await runRun(
+      [goal, '--workspace', workspace, '--runs-dir', runsDir, '--json'],
+      { cwd: root, home, env, sessionFactory: factory },
+      capture.io,
+    )
+
+    expect(code).toBe(0)
+    expect(capture.stderr()).toBe('')
+    expect(capture.stdout()).not.toMatch(/\u001b\[/)
+    const report = JSON.parse(capture.stdout()) as {
+      ok: boolean
+      mode: string
+      runId: string
+      chatId: string
+      agent: string
+      status: string
+      text: string
+      agents: string[]
+      children: string[]
+      delegations: unknown[]
+      events: Array<{ type: string }>
+      receipt: unknown
+      receiptPath: string
+    }
+    expect(report.ok).toBe(true)
+    expect(report.mode).toBe('live')
+    expect(report.agent).toBe('ceo')
+    expect(report.status).toBe('pending')
+    expect(report.text).toBe(`CEO 回答：${goal}`)
+    expect(report.agents).toEqual(['ceo'])
+    expect(report.children).toEqual([])
+    expect(report.delegations).toEqual([])
+    expect(report.events.map((event) => event.type)).toEqual(
+      expect.arrayContaining(['chat.turn.started', 'text', 'receipt']),
+    )
+    const receipt = validateReceipt(report.receipt)
+    expect(receipt.status).toBe('pending')
+    expect(receipt.agents_invoked).toEqual(['ceo'])
+    expect(existsSync(report.receiptPath)).toBe(true)
+
+    expect(seen).toHaveLength(1)
+    expect(seen[0]).toMatchObject({
+      roleId: 'ceo',
+      resume: false,
+      workspace: resolve(workspace),
+      dshHome: join(resolve(workspace), '.ast', 'dsh-home', report.chatId),
+    })
+    expect(seen[0]?.delegateMcp?.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/mcp$/)
+
+    // Cleanup policy: run-specific dsh home is removed and nothing lands in chat-sessions.
+    expect(existsSync(join(resolve(workspace), '.ast', 'dsh-home', report.chatId))).toBe(false)
+    expect(existsSync(join(resolve(workspace), '.ast', 'chat-sessions'))).toBe(false)
+  })
+
+  it('reports CEO delegations, child runs and agent lineage from a single ast_delegate call', async () => {
+    const root = tempRoot()
+    const home = join(root, 'home')
+    const workspace = join(root, 'workspace')
+    const runsDir = join(root, 'runs')
+    mkdirSync(home, { recursive: true })
+    mkdirSync(workspace, { recursive: true })
+    const env = writeModelConfig(root)
+    const runtime = createFakeDshRuntime()
+    const outcomes: Awaited<ReturnType<typeof callAstDelegate>>[] = []
+    runtime.setBehavior('cto', ({ emit }) => {
+      emit({ type: 'artifact', name: 'design.md', path: 'out/design.md', description: '技术方案' })
+      return { text: 'CTO 交付：技术方案', artifacts: [{ name: 'design.md', path: 'out/design.md' }] }
+    })
+    runtime.setBehavior('ceo', async ({ options, emit }) => {
+      const args = { brief: '梳理内部技术文档结构并给出技术方案', primary: 'cto' }
+      emit({ type: 'tool', name: 'mcp__ast_delegate__ast_delegate', phase: 'start', input: args })
+      const outcome = await callAstDelegate(options, args)
+      outcomes.push(outcome)
+      emit({ type: 'text', text: 'CEO 综合回答：已汇总 CTO 方案' })
+      return { text: 'CEO 综合回答：已汇总 CTO 方案' }
+    })
+    const capture = captureIo()
+
+    const code = await runRun(
+      ['梳理内部技术文档结构并给出技术方案', '--workspace', workspace, '--runs-dir', runsDir, '--json'],
+      { cwd: root, home, env, sessionFactory: runtime.factory },
+      capture.io,
+    )
+
+    expect(code).toBe(0)
+    expect(capture.stderr()).toBe('')
+    expect(outcomes).toHaveLength(1)
+    expect(outcomes[0]?.isError).toBe(false)
+    const report = JSON.parse(capture.stdout()) as {
+      ok: boolean
+      mode: string
+      runId: string
+      chatId: string
+      text: string
+      agents: string[]
+      children: string[]
+      delegations: Array<{
+        childRunId: string
+        status: string
+        receiptStatus: string
+        primary: string
+        supporting: string[]
+        roles: string[]
+      }>
+      events: Array<{ type: string; role?: string; primary?: string; childRunId?: string }>
+      receipt: { children?: string[]; agents_invoked: string[] }
+      receiptPath: string
+    }
+    expect(report.ok).toBe(true)
+    expect(report.mode).toBe('live')
+    expect(report.text).toBe('CEO 综合回答：已汇总 CTO 方案')
+    expect(report.agents).toEqual(expect.arrayContaining(['ceo', 'cto']))
+    expect(report.children).toHaveLength(1)
+    const delegation = report.delegations[0]!
+    expect(delegation).toMatchObject({
+      childRunId: report.children[0],
+      status: 'succeeded',
+      receiptStatus: 'pending',
+      primary: 'cto',
+      supporting: [],
+    })
+    expect(delegation.roles).toEqual(expect.arrayContaining(['cto']))
+    expect(report.receipt.agents_invoked).toEqual(expect.arrayContaining(['ceo', 'cto']))
+    expect(report.receipt.children).toEqual(report.children)
+
+    const types = new Set(report.events.map((event) => event.type))
+    for (const expected of ['chat.turn.started', 'delegation.started', 'delegation.finished', 'task.status', 'receipt']) {
+      expect(types.has(expected)).toBe(true)
+    }
+
+    const childReceiptPath = join(runsDir, report.children[0] as string, 'receipt.json')
+    expect(existsSync(childReceiptPath)).toBe(true)
+    const childReceipt = validateReceipt(JSON.parse(readFileSync(childReceiptPath, 'utf8')) as unknown)
+    expect(childReceipt).toMatchObject({
+      run_id: report.children[0],
+      parent_run_id: report.runId,
+      status: 'pending',
+      agents_invoked: expect.arrayContaining(['cto']),
+    })
+    expect(existsSync(join(resolve(workspace), '.ast', 'dsh-home', report.chatId))).toBe(false)
+  })
+
+  it('fails with human text + AST code, a failed receipt and non-zero exit on a model error', async () => {
+    forbidNetwork()
+    const root = tempRoot()
+    const home = join(root, 'home')
+    const workspace = join(root, 'workspace')
+    const runsDir = join(root, 'runs')
+    mkdirSync(home, { recursive: true })
+    mkdirSync(workspace, { recursive: true })
+    const env = writeModelConfig(root)
+    const runtime = createFakeDshRuntime()
+    runtime.setBehavior('ceo', () => {
+      throw new DshSessionError(
+        DSH_SESSION_ERROR_CODES.AST_DSH_TURN_ERROR,
+        '模型调用失败：上游返回 500',
+      )
+    })
+    const goal = '梳理内部技术文档结构并给出技术方案'
+
+    const plain = captureIo()
+    const plainCode = await runRun(
+      [goal, '--workspace', workspace, '--runs-dir', runsDir],
+      { cwd: root, home, env, sessionFactory: runtime.factory },
+      plain.io,
+    )
+    expect(plainCode).toBe(1)
+    expect(plain.stdout()).toBe('')
+    expect(plain.stderr()).toContain('运行失败：模型调用失败：上游返回 500 [AST_DSH_TURN_ERROR]')
+    const runIdMatch = /runId：(run-[0-9a-f-]+)/.exec(plain.stderr())
+    expect(runIdMatch?.[1]).toBeTruthy()
+    const runId = runIdMatch?.[1] as string
+    const receiptPath = join(runsDir, runId, 'receipt.json')
+    expect(plain.stderr()).toContain(`receipt：${receiptPath}`)
+    expect(existsSync(receiptPath)).toBe(true)
+    const receipt = validateReceipt(JSON.parse(readFileSync(receiptPath, 'utf8')) as unknown)
+    expect(receipt.status).toBe('failed')
+    expect(receipt.error).toEqual({
+      code: 'AST_DSH_TURN_ERROR',
+      message: '模型调用失败：上游返回 500',
+    })
+
+    const json = captureIo()
+    const jsonCode = await runRun(
+      [goal, '--workspace', workspace, '--runs-dir', runsDir, '--json'],
+      { cwd: root, home, env, sessionFactory: runtime.factory },
+      json.io,
+    )
+    expect(jsonCode).toBe(1)
+    expect(json.stderr()).toBe('')
+    expect(json.stdout()).not.toMatch(/\u001b\[/)
+    const parsed = JSON.parse(json.stdout()) as {
+      ok: boolean
+      error: { code: string; message: string; runId: string }
+      receipt: Receipt
+      receiptPath: string
+    }
+    expect(parsed.ok).toBe(false)
+    expect(parsed.error.code).toBe('AST_DSH_TURN_ERROR')
+    expect(parsed.error.message).toContain('模型调用失败')
+    expect(parsed.error.runId).toMatch(/^run-/)
+    expect(parsed.receipt.status).toBe('failed')
+    expect(parsed.receiptPath).toBeTruthy()
+    expect(existsSync(parsed.receiptPath)).toBe(true)
+
+    // Failed runs still clean up their one-shot chat home.
+    const dshHomeRoot = join(resolve(workspace), '.ast', 'dsh-home')
+    expect(existsSync(dshHomeRoot) ? readdirSync(dshHomeRoot).length : 0).toBe(0)
+  })
+})
+
 describe('CLI registration', () => {
   it('routes `ast run --help` to the run command help', async () => {
-    const spy = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
+    const messages: string[] = []
+    const spy = vi.spyOn(process.stdout, 'write').mockImplementation((chunk: string | Uint8Array): boolean => {
+      messages.push(typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8'))
+      return true
+    })
     try {
       const code = await main(['run', '--help'])
-      const text = spy.mock.calls.map((call) => String(call[0])).join('')
+      const text = messages.join('')
       expect(code).toBe(0)
       expect(text).toContain('Usage: ast run')
       expect(text).toContain('--mock')

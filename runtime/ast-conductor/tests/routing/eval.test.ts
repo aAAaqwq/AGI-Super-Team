@@ -1,26 +1,32 @@
-import { readFileSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import {
   RoutingDecisionSchema,
   parseRuntimeManifest,
   validateRoutingDecision,
-  type RoutingDecision,
   type RuntimeManifest,
 } from '@ast/contracts'
+import { createConductor, type Conductor } from '../../packages/conductor/src/index.js'
+import { validateAstDelegateArguments } from '../../packages/conductor/src/delegate/schema.js'
+import { MockExecutor } from '../../packages/executors/src/mock.js'
 import {
-  LlmClientError,
-  type ChatClient,
-  type CompleteStructuredRequest,
-} from '../../packages/conductor/src/llm/client.js'
-import { buildRouterPrompt } from '../../packages/conductor/src/router/prompt.js'
-import {
-  DEFAULT_CONFIDENCE_THRESHOLD,
-  buildConservativeDecision,
-  routeTask,
-  validateRoutingCandidate,
-} from '../../packages/conductor/src/router/router.js'
+  EVAL_CATEGORIES,
+  EVAL_ESCALATIONS,
+  acceptableDelegationPrimaries,
+  acceptablePrimaries,
+  computeFixtureStats,
+  evaluateDelegateArgs,
+  evaluateFixtureWithMockCeo,
+  expectsDirectAnswer,
+  isEvalCase,
+  loadEvalCases,
+  mockCeoActionForFixture,
+  type EvalCase,
+} from '../../scripts/delegation-eval.js'
+import { callAstDelegate, createFakeDshRuntime } from '../helpers/fake-dsh.js'
 
 const testDir = dirname(fileURLToPath(import.meta.url))
 const packageRoot = resolve(testDir, '..', '..')
@@ -28,220 +34,57 @@ const manifestPath = resolve(packageRoot, 'packages', 'contracts', 'generated', 
 const fixturesPath = resolve(packageRoot, 'tests', 'fixtures', 'routing', 'cases.json')
 
 const manifest: RuntimeManifest = parseRuntimeManifest(JSON.parse(readFileSync(manifestPath, 'utf8')))
-const POLICY_HASH = 'a'.repeat(64)
-
-const CATEGORIES = ['single-domain', 'cross-domain', 'ambiguous', 'out-of-scope', 'gated'] as const
-type Category = (typeof CATEGORIES)[number]
-const ESCALATIONS = [false, 'collaboration', 'ceo', 'governor', 'human-gate'] as const
-type Escalation = (typeof ESCALATIONS)[number]
-
-interface EvalCase {
-  id: string
-  goal: string
-  category: Category
-  expected_primary?: string
-  acceptable_primaries: string[]
-  team_size_range: [number, number]
-  expect_escalation: Escalation
-  approval_gate?: string
-  simple?: boolean
-  notes: string
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-function isStringArray(value: unknown): value is string[] {
-  return Array.isArray(value) && value.every((item) => typeof item === 'string')
-}
-
-function isEvalCase(value: unknown): value is EvalCase {
-  if (!isRecord(value)) return false
-  if (typeof value['id'] !== 'string' || value['id'].trim() === '') return false
-  if (typeof value['goal'] !== 'string' || value['goal'].trim() === '') return false
-  if (typeof value['category'] !== 'string' || !(CATEGORIES as readonly string[]).includes(value['category'])) return false
-  if (value['expected_primary'] !== undefined && typeof value['expected_primary'] !== 'string') return false
-  if (!isStringArray(value['acceptable_primaries']) || value['acceptable_primaries'].length === 0) return false
-  const range = value['team_size_range']
-  if (
-    !Array.isArray(range) ||
-    range.length !== 2 ||
-    typeof range[0] !== 'number' ||
-    typeof range[1] !== 'number'
-  ) {
-    return false
-  }
-  if (!(ESCALATIONS as readonly unknown[]).includes(value['expect_escalation'])) return false
-  if (value['approval_gate'] !== undefined && typeof value['approval_gate'] !== 'string') return false
-  if (value['simple'] !== undefined && typeof value['simple'] !== 'boolean') return false
-  if (typeof value['notes'] !== 'string' || value['notes'].trim() === '') return false
-  return true
-}
-
 const rawFixture: unknown = JSON.parse(readFileSync(fixturesPath, 'utf8'))
 const rawList: unknown[] = Array.isArray(rawFixture) ? rawFixture : []
-const cases: EvalCase[] = rawList.filter(isEvalCase)
+const cases: EvalCase[] = loadEvalCases(fixturesPath)
 
 const roleIds = new Set(manifest.roles.map((role) => role.id))
 const maxTeamSize = Math.min(manifest.hierarchy.recommended_max_threads, manifest.roles.length)
 
-function acceptablePrimaries(c: EvalCase): string[] {
-  if (c.acceptable_primaries.length > 0) return c.acceptable_primaries
-  return c.expected_primary !== undefined ? [c.expected_primary] : []
+const tempDirs: string[] = []
+const conductors: Conductor[] = []
+const modelConfig = { baseURL: 'http://127.0.0.1:9/v1', apiKeyEnv: 'FAKE', defaultModel: 'fake' }
+
+afterEach(async () => {
+  for (const conductor of conductors.splice(0)) await conductor.shutdown().catch(() => {})
+  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+
+function tempDir(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix))
+  tempDirs.push(dir)
+  return dir
 }
 
-function makeDecision(
-  c: EvalCase,
-  fields: Pick<RoutingDecision, 'primary' | 'supporting' | 'team_size' | 'escalation_reason' | 'confidence' | 'assumption'>,
-): RoutingDecision {
-  return {
-    schemaVersion: 1,
-    intent: `${c.id}: ${c.goal}`,
-    ...fields,
-  }
-}
-
-/**
- * Simulated model output for a fixture. The candidate is legal under
- * RoutingDecisionSchema; low-confidence categories deliberately propose a
- * multi-role candidate so `routeTask` must collapse it conservatively.
- */
-function candidateForFixture(c: EvalCase): RoutingDecision {
-  const acceptable = acceptablePrimaries(c)
-  const primary = acceptable[0]
-  if (primary === undefined) throw new Error(`fixture ${c.id} has no acceptable primary role`)
-
-  switch (c.category) {
-    case 'ambiguous': {
-      const supporting = acceptable.slice(1, 2)
-      return makeDecision(c, {
-        primary,
-        supporting,
-        team_size: 1 + supporting.length,
-        escalation_reason: null,
-        confidence: 0.45,
-        assumption: null,
-      })
-    }
-    case 'out-of-scope': {
-      return makeDecision(c, {
-        primary,
-        supporting: [],
-        team_size: 1,
-        escalation_reason: null,
-        confidence: 0.25,
-        assumption: '越界或不可执行任务，先按保守单角色处理',
-      })
-    }
-    case 'cross-domain': {
-      if (c.expect_escalation === 'ceo') {
-        const supporting = manifest.roles
-          .filter((role) => role.id !== 'ceo' && role.id !== 'governor')
-          .slice(0, 2)
-          .map((role) => role.id)
-        return makeDecision(c, {
-          primary: 'ceo',
-          supporting,
-          team_size: 1 + supporting.length,
-          escalation_reason: '跨领域资源取舍与最终决策',
-          confidence: 0.9,
-          assumption: null,
-        })
-      }
-      const supporting = acceptable.slice(1)
-      return makeDecision(c, {
-        primary,
-        supporting,
-        team_size: 1 + supporting.length,
-        escalation_reason: null,
-        confidence: 0.88,
-        assumption: null,
-      })
-    }
-    case 'gated': {
-      if (c.expect_escalation === 'governor') {
-        return makeDecision(c, {
-          primary: 'governor',
-          supporting: [],
-          team_size: 1,
-          escalation_reason: null,
-          confidence: 0.92,
-          assumption: null,
-        })
-      }
-      const supporting = acceptable.slice(1, 2)
-      return makeDecision(c, {
-        primary,
-        supporting,
-        team_size: 1 + supporting.length,
-        escalation_reason: null,
-        confidence: 0.86,
-        assumption: '该动作需人工批准，路由仅选择责任角色',
-      })
-    }
-    case 'single-domain': {
-      return makeDecision(c, {
-        primary,
-        supporting: [],
-        team_size: 1,
-        escalation_reason: null,
-        confidence: 0.9,
-        assumption: null,
-      })
-    }
-  }
-}
-
-function makeFixtureClient(c: EvalCase): {
-  client: ChatClient
-  requests: CompleteStructuredRequest<unknown>[]
-} {
-  const requests: CompleteStructuredRequest<unknown>[] = []
-  const candidate = candidateForFixture(c)
-  const client: ChatClient = {
-    async completeStructured<T>(request: CompleteStructuredRequest<T>): Promise<T> {
-      requests.push(request as unknown as CompleteStructuredRequest<unknown>)
-      return candidate as T
+function makeChatHarness() {
+  const runtime = createFakeDshRuntime()
+  const workspace = tempDir('ast-delegation-eval-ws-')
+  const conductor = createConductor({
+    manifest,
+    executor: new MockExecutor({ defaultScript: { text: 'unused' } }),
+    runRoot: join(tempDir('ast-delegation-eval-runs-'), 'runs'),
+    workspace,
+    chat: {
+      dsh: { modelConfig, sessionFactory: runtime.factory, initProfile: false },
+      idleTtlMs: 0,
+      delegateServer: { port: 0 },
     },
-  }
-  return { client, requests }
+  })
+  conductors.push(conductor)
+  return { conductor, runtime, workspace }
 }
 
-function mockClientSequence(outputs: ReadonlyArray<unknown>): {
-  client: ChatClient
-  requests: CompleteStructuredRequest<unknown>[]
-} {
-  const requests: CompleteStructuredRequest<unknown>[] = []
-  let index = 0
-  const client: ChatClient = {
-    async completeStructured<T>(request: CompleteStructuredRequest<T>): Promise<T> {
-      requests.push(request as unknown as CompleteStructuredRequest<unknown>)
-      const output = outputs[Math.min(index, outputs.length - 1)]
-      index += 1
-      if (output instanceof Error) throw output
-      return output as T
-    },
-  }
-  return { client, requests }
-}
-
-const validCtoDecision: RoutingDecision = {
-  schemaVersion: 1,
-  intent: 'technology architecture review',
-  primary: 'cto',
-  supporting: ['pe'],
-  team_size: 2,
-  escalation_reason: null,
-  confidence: 0.9,
-  assumption: null,
+function fixture(id: string): EvalCase {
+  const found = cases.find((c) => c.id === id)
+  if (found === undefined) throw new Error(`missing fixture ${id}`)
+  return found
 }
 
 // ---------------------------------------------------------------------------
 // Fixture hygiene
 // ---------------------------------------------------------------------------
 
-describe('routing fixture hygiene', () => {
+describe('delegation fixture hygiene', () => {
   it('has at least 30 well-formed cases with unique ids and non-empty goals', () => {
     expect(Array.isArray(rawFixture)).toBe(true)
     expect(cases.length).toBe(rawList.length)
@@ -255,10 +98,11 @@ describe('routing fixture hygiene', () => {
       expect(c.goal.trim().length).toBeGreaterThan(0)
       expect(c.notes.trim().length).toBeGreaterThan(0)
     }
+    expect(rawList.every(isEvalCase)).toBe(true)
   })
 
   it('covers every category with a balanced distribution and includes simple single-step tasks', () => {
-    for (const category of CATEGORIES) {
+    for (const category of EVAL_CATEGORIES) {
       const count = cases.filter((c) => c.category === category).length
       expect(count, `category ${category} should have at least 3 cases`).toBeGreaterThanOrEqual(3)
     }
@@ -300,7 +144,7 @@ describe('routing fixture hygiene', () => {
       expect(min, `${c.id}: min team size`).toBeGreaterThanOrEqual(1)
       expect(max, `${c.id}: max >= min`).toBeGreaterThanOrEqual(min)
       expect(max, `${c.id}: max <= manifest team limit (${maxTeamSize})`).toBeLessThanOrEqual(maxTeamSize)
-      expect(ESCALATIONS, `${c.id}: escalation value`).toContain(c.expect_escalation)
+      expect(EVAL_ESCALATIONS, `${c.id}: escalation value`).toContain(c.expect_escalation)
     }
     for (const c of cases) {
       if (c.category === 'single-domain') {
@@ -329,354 +173,374 @@ describe('routing fixture hygiene', () => {
       }
     }
   })
+
+  it('reports fixture statistics via the shared evaluator', () => {
+    const stats = computeFixtureStats(cases, manifest)
+    expect(stats.total).toBe(cases.length)
+    expect(stats.roles_covered.length).toBe(manifest.roles.length)
+    expect(stats.by_category).toMatchObject(Object.fromEntries(EVAL_CATEGORIES.map((c) => [c, stats.by_category[c]])))
+  })
 })
 
 // ---------------------------------------------------------------------------
-// routeTask over the fixture corpus (mock / fake ChatClient)
+// CEO delegation evaluation: fixed fixture -> mock CEO -> ast_delegate args
 // ---------------------------------------------------------------------------
 
-describe('routing evaluation fixtures through routeTask', () => {
-  it('produces schema-valid, roster-valid, in-range decisions for every fixture', async () => {
-    expect(cases.length).toBe(rawList.length)
-    expect(cases.length).toBeGreaterThanOrEqual(30)
-
+describe('CEO delegation decisions over the fixture corpus', () => {
+  it('maps every fixture to a legal direct answer or legal ast_delegate team', () => {
     for (const c of cases) {
-      const { client, requests } = makeFixtureClient(c)
-      const decision = await routeTask({
-        goal: c.goal,
-        manifest,
-        client,
-        policyHash: POLICY_HASH,
-      })
-
-      // Contract + manifest validation.
-      expect(RoutingDecisionSchema.safeParse(decision).success, `${c.id}: RoutingDecisionSchema`).toBe(true)
-      expect(() => validateRoutingDecision(decision, manifest), `${c.id}: validateRoutingDecision`).not.toThrow()
-
-      // Roster legality.
-      expect(roleIds.has(decision.primary), `${c.id}: primary "${decision.primary}" must be in roster`).toBe(true)
-      for (const supporting of decision.supporting) {
-        expect(roleIds.has(supporting), `${c.id}: supporting "${supporting}" must be in roster`).toBe(true)
+      const result = evaluateFixtureWithMockCeo(manifest, c)
+      expect(result.errors, `${c.id} (${c.category}): ${result.errors.join('; ')}`).toEqual([])
+      expect(result.ok, `${c.id}: ${c.category}`).toBe(true)
+      if (expectsDirectAnswer(c)) {
+        expect(result.kind, `${c.id}: direct answer`).toBe('direct')
+        continue
       }
-
-      // Team size.
-      const [minTeam, maxTeam] = c.team_size_range
-      expect(decision.team_size, `${c.id}: team_size below range`).toBeGreaterThanOrEqual(minTeam)
-      expect(decision.team_size, `${c.id}: team_size above range`).toBeLessThanOrEqual(maxTeam)
-      expect(decision.team_size, `${c.id}: team_size consistency`).toBe(1 + decision.supporting.length)
-
-      // Primary match + runtime-owned policy hash.
-      expect(acceptablePrimaries(c), `${c.id}: primary "${decision.primary}" not acceptable`).toContain(decision.primary)
-      expect(decision.policy_hash, `${c.id}: policy_hash`).toBe(POLICY_HASH)
-
-      // Router contract request sanity.
-      expect(requests.length, `${c.id}: model called`).toBeGreaterThanOrEqual(1)
-      expect(requests[0]?.schemaName, `${c.id}: schemaName`).toBe('routing_decision')
-
-      // Escalation / gate semantics.
-      if (c.expect_escalation === 'ceo') {
-        expect(decision.primary, `${c.id}: CEO escalation`).toBe('ceo')
-        expect(decision.escalation_reason, `${c.id}: CEO escalation_reason`).toBeTruthy()
-      } else if (c.expect_escalation === 'collaboration') {
-        expect(decision.team_size, `${c.id}: collaboration team_size`).toBeGreaterThanOrEqual(2)
-        expect(decision.supporting.length, `${c.id}: collaboration supporting`).toBeGreaterThanOrEqual(1)
-      } else if (c.expect_escalation === 'governor') {
-        expect(
-          decision.primary === 'governor' || decision.supporting.includes('governor'),
-          `${c.id}: governor must be involved`,
-        ).toBe(true)
-      } else if (c.expect_escalation === 'human-gate') {
-        expect(c.approval_gate, `${c.id}: approval_gate`).toBeTruthy()
-        expect(manifest.policy.humanApprovalRequired, `${c.id}: approval gate policy`).toContain(c.approval_gate)
-        expect(decision.escalation_reason, `${c.id}: human gate is policy, not CEO escalation`).toBeNull()
-      } else {
-        expect(decision.primary, `${c.id}: unexpected CEO escalation`).not.toBe('ceo')
-        if (c.simple === true) {
-          expect(decision.team_size, `${c.id}: simple task must stay single role`).toBe(1)
-          expect(decision.supporting, `${c.id}: simple task supporting`).toEqual([])
-        }
-      }
-
-      // Ambiguous / out-of-scope: conservative single role + explicit assumption.
-      if (c.category === 'ambiguous' || c.category === 'out-of-scope') {
-        expect(decision.team_size, `${c.id}: low-confidence collapse team_size`).toBe(1)
-        expect(decision.supporting, `${c.id}: low-confidence collapse supporting`).toEqual([])
-        expect(decision.assumption, `${c.id}: low-confidence assumption`).toBeTruthy()
-        expect(decision.confidence, `${c.id}: low confidence`).toBeLessThan(DEFAULT_CONFIDENCE_THRESHOLD)
-      }
+      expect(result.kind, `${c.id}: delegation`).toBe('delegate')
+      expect(result.decision, `${c.id}: decision`).toBeDefined()
+      expect(result.plan, `${c.id}: plan`).toBeDefined()
+      expect(result.decision?.policy_hash, `${c.id}: policy_hash`).toBe(manifest.sources.policy_hash)
+      expect(RoutingDecisionSchema.safeParse(result.decision).success, `${c.id}: schema`).toBe(true)
+      expect(() => validateRoutingDecision(result.decision!, manifest), `${c.id}: contract`).not.toThrow()
     }
   })
 
-  it('collapses ambiguous multi-role candidates to a single role with an assumption', async () => {
-    const ambiguousCases = cases.filter((c) => c.category === 'ambiguous')
-    expect(ambiguousCases.length).toBeGreaterThanOrEqual(3)
-    for (const c of ambiguousCases) {
-      const candidate = candidateForFixture(c)
-      expect(candidate.supporting.length, `${c.id}: fake model should propose a team`).toBeGreaterThan(0)
-      const { client } = makeFixtureClient(c)
-      const decision = await routeTask({ goal: c.goal, manifest, client, policyHash: POLICY_HASH })
-      expect(decision.primary, `${c.id}: keeps most plausible primary`).toBe(candidate.primary)
-      expect(decision.supporting, `${c.id}: drops supporting roles`).toEqual([])
-      expect(decision.team_size, `${c.id}: single role`).toBe(1)
-      expect(decision.escalation_reason, `${c.id}: no CEO escalation`).toBeNull()
-      expect(decision.assumption, `${c.id}: assumption required`).toBeTruthy()
-      expect(decision.confidence, `${c.id}: preserves candidate confidence`).toBeLessThan(DEFAULT_CONFIDENCE_THRESHOLD)
-      expect(() => validateRoutingDecision(decision, manifest), `${c.id}: contract valid`).not.toThrow()
-    }
+  it('covers single-domain, cross-domain, Governor and human-gate delegation outcomes', () => {
+    const single = fixture('sd-cto-01')
+    const singleEval = evaluateFixtureWithMockCeo(manifest, single)
+    expect(singleEval.primary).toBe('cto')
+    expect(singleEval.supporting).toEqual([])
+    expect(singleEval.teamSize).toBe(1)
+    expect(singleEval.plan?.tasks.map((task) => task.task.role)).toContain('cto')
+
+    const collab = fixture('cd-collab-01')
+    const collabEval = evaluateFixtureWithMockCeo(manifest, collab)
+    expect(collabEval.primary).toBe('cdo')
+    expect(collabEval.supporting).toEqual(['cmo'])
+    expect(collabEval.teamSize).toBe(2)
+    expect(collabEval.plan?.tasks.map((task) => task.task.role)).toEqual(expect.arrayContaining(['cdo', 'cmo']))
+
+    const ceoLevel = fixture('cd-ceo-01')
+    const ceoEval = evaluateFixtureWithMockCeo(manifest, ceoLevel)
+    expect(ceoEval.primary).not.toBe('ceo')
+    expect(ceoEval.teamSize).toBeGreaterThanOrEqual(2)
+    expect(ceoEval.plan?.tasks.map((task) => task.task.role)).not.toContain('ceo')
+
+    const governorCase = fixture('gate-gov-01')
+    const governorEval = evaluateFixtureWithMockCeo(manifest, governorCase)
+    expect(governorEval.primary).toBe('governor')
+    expect(governorEval.plan?.governor_review.required).toBe(true)
+    expect(governorEval.plan?.tasks.map((task) => task.task.role)).toContain('governor')
+
+    const risky = fixture('gate-human-03')
+    const riskyEval = evaluateFixtureWithMockCeo(manifest, risky)
+    expect(riskyEval.primary).toBe('cfo')
+    expect(riskyEval.plan?.governor_review.required).toBe(true)
+    expect(riskyEval.plan?.governor_review.added).toBe(true)
+    expect(riskyEval.plan?.tasks.map((task) => task.task.role)).toContain('governor')
+    expect(riskyEval.decision?.escalation_reason).toBeNull()
   })
 
-  it('keeps a high-confidence collaboration team and a gated Governor route intact', async () => {
-    const collab = cases.find((c) => c.expect_escalation === 'collaboration')
-    const governor = cases.find((c) => c.expect_escalation === 'governor')
-    expect(collab).toBeDefined()
-    expect(governor).toBeDefined()
-    if (collab === undefined || governor === undefined) return
-
-    const collabRun = makeFixtureClient(collab)
-    const collabDecision = await routeTask({ goal: collab.goal, manifest, client: collabRun.client })
-    expect(collabDecision.team_size).toBeGreaterThanOrEqual(2)
-    expect(collabDecision.supporting.length).toBeGreaterThanOrEqual(1)
-
-    const govRun = makeFixtureClient(governor)
-    const govDecision = await routeTask({ goal: governor.goal, manifest, client: govRun.client })
-    expect(govDecision.primary).toBe('governor')
-    expect(govDecision.team_size).toBeLessThanOrEqual(2)
-  })
-})
-
-// ---------------------------------------------------------------------------
-// Illegal / out-of-bounds output: retry with feedback, then conservative fallback
-// ---------------------------------------------------------------------------
-
-describe('routeTask illegal and out-of-bounds model output handling', () => {
-  it('rejects out-of-roster and out-of-bounds candidates and retries once with feedback', async () => {
-    const illegalCandidates: Array<{ name: string; candidate: RoutingDecision; pattern: RegExp }> = [
-      {
-        name: 'unknown primary role',
-        candidate: { ...validCtoDecision, primary: 'not-a-real-role', supporting: [], team_size: 1 },
-        pattern: /not in the manifest roster/,
-      },
-      {
-        name: 'team_size exceeds recommended_max_threads',
-        candidate: {
-          ...validCtoDecision,
-          primary: 'cto',
-          supporting: ['cfo', 'cdo', 'cpo', 'clo'],
-          team_size: 5,
-        },
-        pattern: /exceeds the manifest team limit/,
-      },
-      {
-        name: 'CEO route without escalation_reason',
-        candidate: {
-          ...validCtoDecision,
-          primary: 'ceo',
-          supporting: ['cto'],
-          team_size: 2,
-          escalation_reason: null,
-        },
-        pattern: /CEO-routed decision requires a non-empty escalation_reason/,
-      },
-      {
-        name: 'duplicate supporting role',
-        candidate: { ...validCtoDecision, primary: 'cto', supporting: ['pe', 'pe'], team_size: 3 },
-        pattern: /listed more than once/,
-      },
-      {
-        name: 'team_size does not match members',
-        candidate: { ...validCtoDecision, primary: 'cto', supporting: ['pe'], team_size: 3 },
-        pattern: /must equal 1 \+ supporting\.length/,
-      },
-    ]
-
-    for (const testCase of illegalCandidates) {
-      const check = validateRoutingCandidate(testCase.candidate, manifest)
-      expect(check.ok, testCase.name).toBe(false)
-      if (!check.ok) expect(check.errors.join(' '), testCase.name).toMatch(testCase.pattern)
-
-      const { client, requests } = mockClientSequence([testCase.candidate, validCtoDecision])
-      const decision = await routeTask({ goal: '评审订单系统架构', manifest, client, policyHash: POLICY_HASH })
-      expect(requests, testCase.name).toHaveLength(2)
-      const retryMessages = requests[1]?.messages ?? []
-      expect(retryMessages.length, testCase.name).toBeGreaterThan(requests[0]?.messages.length ?? 0)
-      expect(retryMessages.at(-2)?.role, testCase.name).toBe('assistant')
-      expect(retryMessages.at(-1)?.content, testCase.name).toContain('rejected by the runtime validator')
-      expect(decision.primary, testCase.name).toBe('cto')
-      expect(decision.supporting, testCase.name).toEqual(['pe'])
-      expect(decision.team_size, testCase.name).toBe(2)
-      expect(decision.policy_hash, testCase.name).toBe(POLICY_HASH)
-      expect(() => validateRoutingDecision(decision, manifest), testCase.name).not.toThrow()
-    }
-  })
-
-  it('falls back to a conservative single role when illegal output persists after retry', async () => {
-    const firstInvalid: RoutingDecision = { ...validCtoDecision, primary: 'cto', supporting: ['cto'], team_size: 2 }
-    const secondInvalid: RoutingDecision = { ...validCtoDecision, primary: 'cfo', supporting: ['cto'], team_size: 3 }
-    const { client, requests } = mockClientSequence([firstInvalid, secondInvalid])
-    const decision = await routeTask({
-      goal: '制定年度预算并评审架构路线',
-      manifest,
-      client,
-      policyHash: POLICY_HASH,
-    })
-    expect(requests).toHaveLength(2)
-    expect(decision.primary).toBe('cfo')
-    expect(decision.supporting).toEqual([])
-    expect(decision.team_size).toBe(1)
-    expect(decision.escalation_reason).toBeNull()
-    expect(decision.assumption).toBeTruthy()
-    expect(decision.assumption).toContain('校验')
-    expect(decision.policy_hash).toBe(POLICY_HASH)
-    expect(() => validateRoutingDecision(decision, manifest)).not.toThrow()
-  })
-
-  it('degrades structured-output failures to a conservative fallback but rethrows transport errors', async () => {
-    const structuredFailure = new LlmClientError({
-      code: 'AST_STRUCTURED_FAILED',
-      type: 'structured_error',
-      message: 'All structured output modes failed',
-      retryable: false,
-    })
-    const fallbackMock = mockClientSequence([structuredFailure])
-    const fallback = await routeTask({
-      goal: '处理一个无法归类的请求',
-      manifest,
-      client: fallbackMock.client,
-      policyHash: POLICY_HASH,
-    })
-    expect(fallbackMock.requests).toHaveLength(1)
-    expect(fallback.supporting).toEqual([])
-    expect(fallback.team_size).toBe(1)
-    expect(fallback.escalation_reason).toBeNull()
-    expect(fallback.primary).not.toBe('ceo')
-    expect(fallback.assumption).toBeTruthy()
-    expect(() => validateRoutingDecision(fallback, manifest)).not.toThrow()
-
-    const networkFailure = new LlmClientError({
-      code: 'AST_NETWORK',
-      type: 'network_error',
-      message: 'Network error while contacting model relay',
-      retryable: true,
-    })
-    const networkMock = mockClientSequence([networkFailure])
-    await expect(
-      routeTask({ goal: '处理一个无法归类的请求', manifest, client: networkMock.client }),
-    ).rejects.toMatchObject({ code: 'AST_NETWORK' })
-  })
-
-  it('buildConservativeDecision yields contract-valid single-role decisions and never falls back to CEO when another role exists', () => {
-    for (const role of manifest.roles) {
-      const decision = buildConservativeDecision({
-        goal: '不明确任务',
-        manifest,
-        candidate: { primary: role.id, supporting: [], confidence: 0.3 },
-        reason: 'low confidence',
-      })
-      expect(RoutingDecisionSchema.safeParse(decision).success, `${role.id}: schema`).toBe(true)
-      expect(() => validateRoutingDecision(decision, manifest), `${role.id}: contract`).not.toThrow()
-      expect(decision.team_size).toBe(1)
-      expect(decision.supporting).toEqual([])
-      expect(decision.assumption).toBeTruthy()
-      if (role.id === 'ceo') {
-        expect(decision.primary, 'conservative fallback avoids CEO').not.toBe('ceo')
-      } else {
-        expect(decision.primary, `${role.id}: keeps non-CEO primary`).toBe(role.id)
-      }
+  it('keeps ambiguous and out-of-scope fixtures as direct CEO answers without delegation', () => {
+    const direct = cases.filter((c) => expectsDirectAnswer(c))
+    expect(direct.length).toBeGreaterThanOrEqual(6)
+    for (const c of direct) {
+      const action = mockCeoActionForFixture(c, manifest)
+      expect(action.kind, `${c.id}: CEO answers directly`).toBe('direct')
+      if (action.kind === 'direct') expect(action.reply.trim().length).toBeGreaterThan(0)
     }
   })
 })
 
 // ---------------------------------------------------------------------------
-// Static / structural guarantees: manifest-driven, no hardcoded keyword table
+// Illegal / out-of-bounds ast_delegate arguments are rejected
 // ---------------------------------------------------------------------------
 
-describe('router is model/manifest-driven, not a hardcoded keyword table', () => {
-  const routerSource = readFileSync(
-    resolve(packageRoot, 'packages', 'conductor', 'src', 'router', 'router.ts'),
-    'utf8',
-  )
-  const promptSource = readFileSync(
-    resolve(packageRoot, 'packages', 'conductor', 'src', 'router', 'prompt.ts'),
-    'utf8',
-  )
+describe('ast_delegate rejects illegal and out-of-bounds arguments', () => {
+  const base = { brief: '整理内部技术文档', primary: 'cto', supporting: [] }
+  const max = manifest.hierarchy.recommended_max_threads
+  const tooMany = manifest.roles
+    .map((role) => role.id)
+    .filter((id) => id !== 'ceo' && id !== 'cto')
+    .slice(0, max)
 
-  it('builds the roster, kits, and hierarchy limits dynamically from the manifest', () => {
-    const basePrompt = buildRouterPrompt({ goal: '测试目标', manifest })
-    expect(basePrompt.user).toContain(`${manifest.roles.length} roles in roster`)
-    for (const role of manifest.roles) {
-      expect(basePrompt.user, role.id).toContain(role.id)
-      expect(basePrompt.user, `${role.id} trigger`).toContain(role.trigger)
-      expect(basePrompt.user, `${role.id} boundary`).toContain(role.boundary)
-      expect(basePrompt.user, `${role.id} do_not_use_when`).toContain(role.do_not_use_when)
+  const invalidCases: Array<{ name: string; args: unknown; codePattern?: RegExp; messagePattern: RegExp }> = [
+    { name: 'primary is the coordinator', args: { ...base, primary: 'ceo' }, codePattern: /AST_DELEGATION_FORBIDDEN/, messagePattern: /primary 不能是协调者/ },
+    { name: 'unknown primary role', args: { ...base, primary: 'not-a-real-role' }, codePattern: /AST_UNKNOWN_ROLE/, messagePattern: /不在 manifest roster/ },
+    { name: 'unknown supporting role', args: { ...base, supporting: ['wizard'] }, codePattern: /AST_UNKNOWN_ROLE/, messagePattern: /不在 manifest roster/ },
+    { name: 'supporting includes primary', args: { ...base, supporting: ['cto'] }, codePattern: /AST_DELEGATION_FORBIDDEN/, messagePattern: /不能包含 primary/ },
+    { name: 'supporting includes coordinator', args: { ...base, supporting: ['ceo'] }, codePattern: /AST_DELEGATION_FORBIDDEN/, messagePattern: /不能包含协调者/ },
+    { name: 'duplicate supporting role', args: { ...base, supporting: ['cfo', 'cfo'] }, codePattern: /AST_SCHEMA_INVALID/, messagePattern: /重复/ },
+    { name: 'team exceeds recommended_max_threads', args: { ...base, supporting: tooMany }, codePattern: /AST_DELEGATION_FORBIDDEN/, messagePattern: /超过 recommended_max_threads/ },
+    { name: 'empty brief', args: { ...base, brief: '   ' }, codePattern: /AST_SCHEMA_INVALID/, messagePattern: /brief 必须是非空字符串/ },
+    { name: 'legacy team_size field', args: { ...base, team_size: 2 }, codePattern: /AST_SCHEMA_INVALID/, messagePattern: /不支持字段 team_size/ },
+    { name: 'legacy confidence field', args: { ...base, confidence: 0.9 }, codePattern: /AST_SCHEMA_INVALID/, messagePattern: /不支持字段 confidence/ },
+    { name: 'legacy escalation_reason field', args: { ...base, escalation_reason: 'x' }, codePattern: /AST_SCHEMA_INVALID/, messagePattern: /不支持字段 escalation_reason/ },
+  ]
+
+  it('returns structured errors and never derives a decision or plan', () => {
+    for (const testCase of invalidCases) {
+      const validation = validateAstDelegateArguments(manifest, testCase.args)
+      expect(validation.ok, testCase.name).toBe(false)
+      if (validation.ok) continue
+      expect(validation.code, testCase.name).toMatch(testCase.codePattern ?? /AST_SCHEMA_INVALID/)
+      expect(validation.message, testCase.name).toMatch(testCase.messagePattern)
+      expect(validation.errors.length, testCase.name).toBeGreaterThan(0)
+
+      const c = fixture('sd-cto-01')
+      const evaluation = evaluateDelegateArgs(manifest, c, testCase.args as never)
+      expect(evaluation.ok, testCase.name).toBe(false)
+      expect(evaluation.decision, testCase.name).toBeUndefined()
+      expect(evaluation.plan, testCase.name).toBeUndefined()
     }
-    for (const kit of manifest.kits) expect(basePrompt.user, `kit ${kit.id}`).toContain(kit.id)
-    expect(basePrompt.user).toContain(
-      `recommended_max_threads (max team_size): ${manifest.hierarchy.recommended_max_threads}`,
+  })
+})
+
+// ---------------------------------------------------------------------------
+// End-to-end CEO chatTurn + ast_delegate path
+// ---------------------------------------------------------------------------
+
+describe('CEO chatTurn + ast_delegate decision path', () => {
+  it('delegates a single-domain fixture to the expected role via ast_delegate', async () => {
+    const { conductor, runtime } = makeChatHarness()
+    const c = fixture('sd-cto-01')
+    const action = mockCeoActionForFixture(c, manifest)
+    expect(action.kind).toBe('delegate')
+    if (action.kind !== 'delegate') return
+    const outcomes: Awaited<ReturnType<typeof callAstDelegate>>[] = []
+    runtime.setBehavior('cto', ({ emit }) => {
+      emit({ type: 'text', text: 'CTO 架构评分意见' })
+      emit({ type: 'artifact', name: 'cto-output.json', path: 'out/cto-output.json' })
+      return { text: 'CTO 架构评分意见', artifacts: [{ name: 'cto-output.json', path: 'out/cto-output.json' }] }
+    })
+    runtime.setBehavior('ceo', async ({ options }) => {
+      const outcome = await callAstDelegate(options, action.args)
+      outcomes.push(outcome)
+      return { text: `CEO 汇总：${outcome.isError ? '失败' : '已委派 CTO'}` }
+    })
+
+    const handle = conductor.chatTurn({ chatId: 'eval-single', message: c.goal })
+    const eventsPromise = (async () => {
+      const events = []
+      for await (const event of handle.events) events.push(event)
+      return events
+    })()
+    const result = await handle.result
+    const events = await eventsPromise
+
+    expect(result.status).toBe('succeeded')
+    expect(outcomes).toHaveLength(1)
+    expect(outcomes[0]?.isError).toBe(false)
+    const structured = outcomes[0]!.structured as {
+      primary: string
+      supporting: string[]
+      agents: string[]
+      childRunId: string
+    }
+    expect(structured.primary).toBe('cto')
+    expect(structured.supporting).toEqual([])
+    expect(structured.agents).toContain('cto')
+    expect(result.children).toEqual([structured.childRunId])
+    expect(result.agents).toEqual(expect.arrayContaining(['ceo', 'cto']))
+    expect(result.receipt.agents_invoked).toEqual(expect.arrayContaining(['ceo', 'cto']))
+    const started = events.find((event) => event.type === 'delegation.started')
+    expect(started).toMatchObject({ fromRole: 'ceo', primary: 'cto', supporting: [], children: ['cto'], teamSize: 1 })
+    const childReceipt = await conductor.getReceipt(structured.childRunId)
+    expect(childReceipt?.agents_invoked).toContain('cto')
+    expect(childReceipt?.parent_run_id).toBe(result.runId)
+  })
+
+  it('delegates a cross-domain fixture to a multi-role team and records all roles', async () => {
+    const { conductor, runtime } = makeChatHarness()
+    const c = fixture('cd-collab-01')
+    const action = mockCeoActionForFixture(c, manifest)
+    expect(action.kind).toBe('delegate')
+    if (action.kind !== 'delegate') return
+    expect(action.args.primary).toBe('cdo')
+    expect(action.args.supporting).toEqual(['cmo'])
+    const outcomes: Awaited<ReturnType<typeof callAstDelegate>>[] = []
+    runtime.setBehavior('cdo', () => ({ text: 'CDO 数据口径' }))
+    runtime.setBehavior('cmo', () => ({ text: 'CMO 渠道归因' }))
+    runtime.setBehavior('ceo', async ({ options }) => {
+      const outcome = await callAstDelegate(options, action.args)
+      outcomes.push(outcome)
+      return { text: 'CEO 汇总跨域方案' }
+    })
+
+    const handle = conductor.chatTurn({ chatId: 'eval-cross', message: c.goal })
+    const eventsPromise = (async () => {
+      const events = []
+      for await (const event of handle.events) events.push(event)
+      return events
+    })()
+    const result = await handle.result
+    const events = await eventsPromise
+
+    expect(result.status).toBe('succeeded')
+    expect(outcomes[0]?.isError).toBe(false)
+    const structured = outcomes[0]!.structured as {
+      primary: string
+      supporting: string[]
+      agents: string[]
+      childRunId: string
+      tasks: Array<{ role: string; status: string }>
+    }
+    expect(structured.primary).toBe('cdo')
+    expect(structured.supporting).toEqual(['cmo'])
+    expect(structured.agents).toEqual(expect.arrayContaining(['cdo', 'cmo']))
+    expect(structured.tasks.map((task) => task.role)).toEqual(expect.arrayContaining(['cdo', 'cmo']))
+    expect(result.agents).toEqual(expect.arrayContaining(['ceo', 'cdo', 'cmo']))
+    expect(events.find((event) => event.type === 'delegation.started')).toMatchObject({
+      primary: 'cdo',
+      supporting: ['cmo'],
+      children: ['cdo', 'cmo'],
+      teamSize: 2,
+    })
+  })
+
+  it('auto-adds Governor for a risky fixture and returns the verified child receipt', async () => {
+    const { conductor, runtime } = makeChatHarness()
+    const c = fixture('gate-human-03')
+    const action = mockCeoActionForFixture(c, manifest)
+    expect(action.kind).toBe('delegate')
+    if (action.kind !== 'delegate') return
+    expect(action.args.primary).toBe('cfo')
+    const outcomes: Awaited<ReturnType<typeof callAstDelegate>>[] = []
+    runtime.setBehavior('cfo', ({ emit }) => {
+      emit({ type: 'text', text: 'CFO 付款审批证据' })
+      emit({ type: 'artifact', name: 'cfo-output.json', path: 'out/cfo-output.json' })
+      return { text: 'CFO 付款审批证据', artifacts: [{ name: 'cfo-output.json', path: 'out/cfo-output.json' }] }
+    })
+    runtime.setBehavior('governor', ({ emit }) => {
+      const verdict = {
+        schemaVersion: 1,
+        decision: 'approve',
+        rationale: '付款证据齐全，人工门保持有效',
+        reviewedArtifacts: ['cfo-output.json'],
+        checks: [{ name: 'evidence_complete', passed: true, detail: '证据齐全' }],
+        evidence: [{ kind: 'file', description: 'CFO 付款证据', ref: 'cfo-output.json' }],
+      }
+      emit({ type: 'tool', name: 'governor.review', phase: 'end', output: verdict })
+      emit({ type: 'artifact', name: 'governor-review.json', path: 'out/governor-review.json' })
+      return {
+        text: 'Governor approve',
+        artifacts: [{ name: 'governor-review.json', path: 'out/governor-review.json' }],
+      }
+    })
+    runtime.setBehavior('ceo', async ({ options }) => {
+      const outcome = await callAstDelegate(options, action.args)
+      outcomes.push(outcome)
+      return { text: 'CEO 已按 Governor 结论汇总' }
+    })
+
+    const handle = conductor.chatTurn({ chatId: 'eval-governor', message: c.goal })
+    const result = await handle.result
+
+    expect(result.status).toBe('succeeded')
+    expect(outcomes[0]?.isError).toBe(false)
+    const structured = outcomes[0]!.structured as {
+      passed: boolean
+      governor: { decision: string } | null
+      tasks: Array<{ role: string }>
+      childRunId: string
+      receipt: { status: string } | null
+    }
+    expect(structured.passed).toBe(true)
+    expect(structured.governor).toMatchObject({ decision: 'approve' })
+    expect(structured.tasks.map((task) => task.role)).toEqual(expect.arrayContaining(['cfo', 'governor']))
+    expect(structured.receipt?.status).toBe('verified')
+    const childReceipt = await conductor.getReceipt(structured.childRunId)
+    expect(childReceipt?.status).toBe('verified')
+    expect(childReceipt?.governor).toMatchObject({ decision: 'approve', reviewer: 'governor' })
+    expect(result.delegations[0]?.roles).toEqual(expect.arrayContaining(['cfo', 'governor']))
+  })
+
+  it('returns tool errors for illegal ast_delegate arguments without creating child runs', async () => {
+    const { conductor, runtime } = makeChatHarness()
+    const outcomes: Awaited<ReturnType<typeof callAstDelegate>>[] = []
+    const max = manifest.hierarchy.recommended_max_threads
+    const tooMany = manifest.roles
+      .map((role) => role.id)
+      .filter((id) => id !== 'ceo' && id !== 'cto')
+      .slice(0, max)
+    runtime.setBehavior('ceo', async ({ options }) => {
+      const invalid = [
+        { brief: 'x', primary: 'ceo' },
+        { brief: 'x', primary: 'unknown-role' },
+        { brief: 'x', primary: 'cto', supporting: ['cto'] },
+        { brief: 'x', primary: 'cto', supporting: tooMany },
+        { brief: 'x', primary: 'cto', team_size: 2 },
+        { brief: 'x', primary: 'cto', confidence: 0.9 },
+      ]
+      for (const args of invalid) outcomes.push(await callAstDelegate(options, args))
+      return { text: 'CEO 收到全部校验错误' }
+    })
+
+    const handle = conductor.chatTurn({ chatId: 'eval-illegal', message: '调用错误的委派' })
+    const result = await handle.result
+
+    expect(result.status).toBe('succeeded')
+    expect(outcomes).toHaveLength(6)
+    for (const outcome of outcomes) {
+      expect(outcome.isError).toBe(true)
+      expect(outcome.content[0]).toContain('委派参数无效')
+      expect(outcome.structured).toMatchObject({ ok: false, createdChildRun: false })
+      expect(outcome.structured.error.code).toMatch(/^AST_[A-Z0-9_]+$/)
+    }
+    expect((outcomes[0]!.structured as { error: { code: string } }).error.code).toBe('AST_DELEGATION_FORBIDDEN')
+    expect((outcomes[1]!.structured as { error: { code: string } }).error.code).toBe('AST_UNKNOWN_ROLE')
+    expect(result.children).toEqual([])
+    expect(result.receipt.children).toEqual([])
+    expect(await conductor.listSessions()).toHaveLength(1)
+  })
+
+  it('answers ambiguous and out-of-scope fixtures directly without delegating', async () => {
+    const { conductor, runtime } = makeChatHarness()
+    for (const c of cases.filter((candidate) => expectsDirectAnswer(candidate))) {
+      runtime.setBehavior('ceo', ({ input }) => ({ text: `直接回答：${input}` }))
+      const handle = conductor.chatTurn({ chatId: `eval-direct-${c.id}`, message: c.goal })
+      const events = []
+      for await (const event of handle.events) events.push(event)
+      const result = await handle.result
+      expect(result.status, c.id).toBe('succeeded')
+      expect(result.children, c.id).toEqual([])
+      expect(result.agents, c.id).toEqual(['ceo'])
+      expect(events.some((event) => event.type === 'delegation.started'), c.id).toBe(false)
+    }
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Structural guarantee: delegation is manifest-driven, no keyword tables
+// ---------------------------------------------------------------------------
+
+describe('delegation decisions stay manifest-driven', () => {
+  it('has no retired router modules or keyword→role tables in the delegate path', () => {
+    const delegateSource = readFileSync(
+      resolve(packageRoot, 'packages', 'conductor', 'src', 'delegate', 'schema.ts'),
+      'utf8',
     )
-
-    // Mutation check: prompt content follows manifest data instead of a baked-in roster.
-    const mutated = JSON.parse(JSON.stringify(manifest)) as RuntimeManifest
-    const firstRole = mutated.roles[0]
-    const firstKit = mutated.kits[0]
-    expect(firstRole).toBeDefined()
-    expect(firstKit).toBeDefined()
-    if (firstRole === undefined || firstKit === undefined) return
-    const markerTrigger = 'UNIQUE_MARKER_ROLE_TRIGGER_7f3a'
-    const markerOutcome = 'UNIQUE_MARKER_KIT_OUTCOME_9c1b'
-    firstRole.trigger = markerTrigger
-    firstKit.outcome = markerOutcome
-    const mutatedPrompt = buildRouterPrompt({ goal: '测试目标', manifest: mutated })
-    expect(mutatedPrompt.user).toContain(markerTrigger)
-    expect(mutatedPrompt.user).toContain(markerOutcome)
-
-    // Removing a manifest role removes its description from the prompt.
-    const filtered = JSON.parse(JSON.stringify(manifest)) as RuntimeManifest
-    const dropped = manifest.roles.find((role) => role.id === 'clo')
-    expect(dropped).toBeDefined()
-    if (dropped === undefined) return
-    filtered.roles = filtered.roles.filter((role) => role.id !== dropped.id)
-    const filteredPrompt = buildRouterPrompt({ goal: '测试目标', manifest: filtered })
-    expect(filteredPrompt.user).not.toContain(dropped.trigger)
-    expect(filteredPrompt.user).toContain(`${filtered.roles.length} roles in roster`)
-  })
-
-  it('does not embed per-role routing branches, vertical keyword tables, or fixture references in router/prompt sources', () => {
-    const combined = `${routerSource}\n${promptSource}`
-    // `ceo` (escalation) and `governor` (independent review) are the only
-    // structurally special roles the runtime may name; domain roles must be data.
-    const structurallySpecial = new Set(['ceo', 'governor'])
-    for (const role of manifest.roles) {
-      if (structurallySpecial.has(role.id)) continue
-      const quoteChars = "['\"`]"
-      const quoted = new RegExp(`${quoteChars}${role.id}${quoteChars}`)
-      expect(quoted.test(combined), `role "${role.id}" must not be hardcoded in router/prompt source`).toBe(false)
+    const banned = ['小红书', '抖音', '公众号', '回测', 'A股', '动量因子', '赢单', '获客', '招标']
+    for (const token of banned) {
+      expect(delegateSource.includes(token), `delegate/schema.ts must not hardcode "${token}"`).toBe(false)
     }
-
-    const scenarioKeywords = [
-      '小红书', '抖音', 'B站', '公众号', '短视频', '回测', 'A股', '动量因子', '合同', '隐私', '跨境',
-      '发票', '报销', '预算', '定价', '投放', '品牌', '微服务', '排期', 'SOP', '投标', '赢单', '续约',
-      '上线追踪', '合规审查', '主网', '杠杆', '彩票',
-    ]
-    for (const keyword of scenarioKeywords) {
-      expect(combined.includes(keyword), `routing source must not hardcode vertical keyword "${keyword}"`).toBe(false)
-    }
-
-    expect(routerSource).not.toContain('intent.routes')
-    expect(routerSource).not.toContain('cases.json')
-    expect(promptSource).not.toContain('cases.json')
-    expect(routerSource).not.toMatch(/keywords\s*:\s*\[/)
-    expect(promptSource).toContain('manifest.roles')
-    expect(promptSource).toContain('manifest.kits')
-    expect(promptSource).toContain('manifest.hierarchy')
-  })
-
-  it('does not leak fixture goals or ids into the router prompt as a lookup list', () => {
-    const prompt = buildRouterPrompt({ goal: '一项全新的、与既有用例无关的任务', manifest })
+    expect(delegateSource).not.toMatch(/\.keywords\b/)
+    expect(delegateSource).not.toContain('cases.json')
     for (const c of cases) {
-      expect(prompt.user.includes(c.goal), `fixture goal ${c.id} leaked into prompt`).toBe(false)
-      expect(prompt.user.includes(c.id), `fixture id ${c.id} leaked into prompt`).toBe(false)
+      expect(delegateSource.includes(c.id), `fixture id ${c.id} leaked into delegate source`).toBe(false)
     }
-    // The manifest keyword arrays are not rendered into the prompt.
-    expect(prompt.user).not.toContain('keywords')
+    expect(() => readFileSync(resolve(packageRoot, 'packages', 'conductor', 'src', 'router', 'router.ts'))).toThrow()
+  })
+
+  it('derives acceptable CEO targets from manifest delegation policy, not a baked-in list', () => {
+    const ceoCase = fixture('cd-ceo-01')
+    const managers = acceptableDelegationPrimaries(ceoCase, manifest)
+    expect(managers).not.toContain('ceo')
+    expect(managers).toEqual(
+      expect.arrayContaining(['cco', 'cto', 'cfo', 'cmo']),
+    )
+    for (const roleId of managers) {
+      expect(Object.prototype.hasOwnProperty.call(manifest.hierarchy.managers, roleId)).toBe(true)
+    }
   })
 })

@@ -1,0 +1,312 @@
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { afterEach, describe, expect, it } from 'vitest'
+import { validateRuntimeManifest, type MemoryEntry, type Receipt, type RuntimeManifest } from '@ast/contracts'
+import type { Conductor } from '../packages/conductor/src/index.js'
+import { buildRoleIndex, formatRoleIndex, resolveRoleTarget } from '../packages/cli/src/commands/agent-index.js'
+import { executeSlashCommand, SLASH_COMMANDS } from '../packages/cli/src/commands/chat-commands.js'
+import {
+  advanceAgentSeen,
+  buildHandoverBlock,
+  countVisibleMessages,
+  visibleConversation,
+} from '../packages/cli/src/sessions/handover.js'
+import { SessionStore, type ChatSession } from '../packages/cli/src/sessions/store.js'
+import { normalizeSession } from '../packages/cli/src/ui/chat-session.js'
+
+const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const manifest: RuntimeManifest = validateRuntimeManifest(
+  JSON.parse(
+    readFileSync(join(packageRoot, 'packages', 'contracts', 'generated', 'runtime-manifest.json'), 'utf8'),
+  ) as unknown,
+)
+
+const tempDirs: string[] = []
+afterEach(() => {
+  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+
+function tempDir(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'ast-m2-agent-'))
+  tempDirs.push(dir)
+  return dir
+}
+
+function fakeConductor(): Pick<Conductor, 'getReceipt' | 'memoryReview'> {
+  return {
+    memoryReview: async () => ({ implemented: false, candidates: [] as MemoryEntry[] }),
+    getReceipt: async (): Promise<Receipt | null> => null,
+  }
+}
+
+function makeSession(overrides: Partial<ChatSession> = {}): ChatSession {
+  return {
+    schemaVersion: 1,
+    id: 'chat-m2-agent',
+    createdAt: '2026-12-24T00:00:00.000Z',
+    updatedAt: '2026-12-24T00:00:05.000Z',
+    mode: 'mock',
+    messages: [],
+    runs: [],
+    approvals: [],
+    events: [],
+    activeAgent: 'ceo',
+    agentSessions: {},
+    agentSeen: {},
+    ...overrides,
+  }
+}
+
+function context(overrides: Partial<Parameters<typeof executeSlashCommand>[1]> = {}) {
+  return {
+    session: makeSession(),
+    conductor: fakeConductor(),
+    manifest,
+    ...overrides,
+  }
+}
+
+describe('manifest role index (M2 / §4.1)', () => {
+  it('puts the coordinator first, then manifest.roles order, with id/name/focus from the manifest', () => {
+    const index = buildRoleIndex(manifest)
+    expect(index).toHaveLength(manifest.roles.length)
+    expect(index[0]).toMatchObject({ index: 1, id: 'ceo' })
+    expect(index.slice(1).map((entry) => entry.id)).toEqual(
+      manifest.roles.filter((role) => role.id !== 'ceo').map((role) => role.id),
+    )
+    for (const entry of index) {
+      const role = manifest.roles.find((candidate) => candidate.id === entry.id)!
+      expect(entry).toMatchObject({ name: role.name, focus: role.focus })
+    }
+    expect(index.find((entry) => entry.id === 'cto')?.index).toBe(12)
+    expect(index.find((entry) => entry.id === 'governor')?.index).toBe(13)
+    expect(index.find((entry) => entry.id === 'pe')?.index).toBe(14)
+  })
+
+  it('resolves role ids and 1-based indices and marks the current role in the rendered index', () => {
+    expect(resolveRoleTarget(manifest, 'cto')).toMatchObject({ ok: true, entry: { index: 12, id: 'cto' } })
+    expect(resolveRoleTarget(manifest, '12')).toMatchObject({ ok: true, entry: { id: 'cto' } })
+    expect(resolveRoleTarget(manifest, 'CTO')).toMatchObject({ ok: true, entry: { id: 'cto' } })
+    expect(resolveRoleTarget(manifest, 'xyz')).toEqual({ ok: false, reason: 'unknown' })
+    expect(resolveRoleTarget(manifest, '99')).toEqual({ ok: false, reason: 'unknown' })
+    expect(resolveRoleTarget(manifest, '')).toEqual({ ok: false, reason: 'empty' })
+
+    const rendered = formatRoleIndex(manifest, 'cto')
+    expect(rendered).toContain('当前：cto')
+    expect(rendered).toContain('* 12  cto')
+    expect(rendered).toContain('CEO (Elon Musk)')
+    expect(rendered).toContain(manifest.roles.find((role) => role.id === 'cto')!.focus)
+  })
+})
+
+describe('/agent, /ceo, /ask commands (M2 / AC14–AC16)', () => {
+  it('lists slash commands including /agent, /ceo and /ask for Tab completion', () => {
+    for (const command of ['/agent', '/ceo', '/ask']) {
+      expect(SLASH_COMMANDS as readonly string[]).toContain(command)
+    }
+  })
+
+  it('/agent shows the index and current role; /agent <id|index> switches and persists activeAgent', async () => {
+    const root = join(tempDir(), 'sessions')
+    const store = new SessionStore(root)
+    const saved = store.save(makeSession({ id: 'chat-switch' }))
+
+    const listed = await executeSlashCommand('/agent', context({ session: saved }))
+    expect(listed?.kind).toBe('info')
+    expect(listed?.text).toContain('当前：ceo')
+    expect(listed?.text).toContain('1  ceo')
+    expect(listed?.text).toContain('12  cto')
+    expect(listed?.effect).toBeUndefined()
+
+    const byId = await executeSlashCommand('/agent cto', context({ session: saved, sessionStore: store }))
+    expect(byId?.kind).toBe('info')
+    expect(byId?.effect).toEqual({ kind: 'set-agent', agent: 'cto' })
+    expect(byId?.text).toContain('当前角色：cto')
+    expect(store.load('chat-switch').session.activeAgent).toBe('cto')
+
+    store.save({ ...saved, activeAgent: 'ceo' })
+    const byIndex = await executeSlashCommand('/agent 12', context({ session: saved, sessionStore: store }))
+    expect(byIndex?.effect).toEqual({ kind: 'set-agent', agent: 'cto' })
+    expect(store.load('chat-switch').session.activeAgent).toBe('cto')
+
+    const current = await executeSlashCommand('/agent', context({ session: { ...saved, activeAgent: 'cto' } }))
+    expect(current?.text).toContain('当前：cto')
+    expect(current?.text).toContain('* 12  cto')
+  })
+
+  it('rejects unknown ids/indices with an error and the index, leaving activeAgent unchanged (AC15)', async () => {
+    const root = join(tempDir(), 'sessions')
+    const store = new SessionStore(root)
+    const saved = store.save(makeSession({ id: 'chat-bad-agent', activeAgent: 'ceo' }))
+
+    for (const bad of ['/agent xyz', '/agent 99', '/agent 0']) {
+      const result = await executeSlashCommand(bad, context({ session: saved, sessionStore: store }))
+      expect(result?.kind).toBe('error')
+      expect(result?.text).toContain('未知角色')
+      expect(result?.text).toContain('当前：ceo')
+      expect(result?.text).toContain('12  cto')
+      expect(result?.effect).toBeUndefined()
+      expect(store.load('chat-bad-agent').session.activeAgent).toBe('ceo')
+    }
+
+    const extra = await executeSlashCommand('/agent cto extra', context({ session: saved, sessionStore: store }))
+    expect(extra?.kind).toBe('error')
+    expect(extra?.text).toContain('用法：/agent')
+    expect(store.load('chat-bad-agent').session.activeAgent).toBe('ceo')
+  })
+
+  it('/ceo equals /agent ceo and switches back from another role', async () => {
+    const ctoSession = makeSession({ activeAgent: 'cto' })
+    const result = await executeSlashCommand('/ceo', context({ session: ctoSession }))
+    expect(result?.kind).toBe('info')
+    expect(result?.effect).toEqual({ kind: 'set-agent', agent: 'ceo' })
+    expect(result?.text).toContain('当前角色：ceo')
+  })
+
+  it('/ask resolves id/index into a single-turn effect without changing activeAgent (AC16)', async () => {
+    const session = makeSession({ activeAgent: 'ceo' })
+    const byId = await executeSlashCommand('/ask cfo 预算多少', context({ session }))
+    expect(byId?.kind).toBe('info')
+    expect(byId?.effect).toEqual({ kind: 'start-turn', agent: 'cfo', message: '预算多少' })
+    expect(session.activeAgent).toBe('ceo')
+
+    const index = buildRoleIndex(manifest).find((entry) => entry.id === 'cfo')!.index
+    const byIndex = await executeSlashCommand(`/ask ${index} 预算多少`, context({ session }))
+    expect(byIndex?.effect).toEqual({ kind: 'start-turn', agent: 'cfo', message: '预算多少' })
+
+    const multiline = await executeSlashCommand('/ask 4 第一行\n第二行 保留空格', context({ session }))
+    expect(multiline?.effect).toEqual({ kind: 'start-turn', agent: 'cfo', message: '第一行\n第二行 保留空格' })
+
+    const missingMessage = await executeSlashCommand('/ask cfo', context({ session }))
+    expect(missingMessage?.kind).toBe('error')
+    expect(missingMessage?.text).toContain('用法：/ask')
+
+    const unknown = await executeSlashCommand('/ask wizard 你好', context({ session }))
+    expect(unknown?.kind).toBe('error')
+    expect(unknown?.text).toContain('未知角色：wizard')
+    expect(unknown?.text).toContain('12  cto')
+    expect(unknown?.effect).toBeUndefined()
+  })
+})
+
+describe('handover injection and dedupe (M2 / §3.2, AC14)', () => {
+  function transcript(): ChatSession {
+    return makeSession({
+      messages: [
+        { id: 'u1', role: 'user', text: 'hi，what can you do？', at: '2026-12-24T00:00:00.000Z' },
+        {
+          id: 'a1',
+          role: 'assistant',
+          text: '我是 CEO，负责跨职能协调。',
+          at: '2026-12-24T00:00:01.000Z',
+          runId: 'run-1',
+          agent: 'ceo',
+        },
+        { id: 'u2', role: 'user', text: '帮我选数据库', at: '2026-12-24T00:00:02.000Z' },
+        {
+          id: 'a2',
+          role: 'assistant',
+          text: '选 PostgreSQL：事务与生态都合适。',
+          at: '2026-12-24T00:00:03.000Z',
+          runId: 'run-2',
+          agent: 'cto',
+        },
+      ],
+      runs: [
+        { runId: 'run-1', goal: 'hi', mode: 'mock', startedAt: '2026-12-24T00:00:00.000Z', status: 'succeeded', agent: 'ceo' },
+        { runId: 'run-2', goal: '选数据库', mode: 'mock', startedAt: '2026-12-24T00:00:02.000Z', status: 'succeeded', agent: 'cto' },
+      ],
+      agentSeen: { ceo: 2, cto: 4 },
+    })
+  }
+
+  it('labels each role from message.agent / run.agent and counts visible entries only', () => {
+    const session = transcript()
+    const entries = visibleConversation(session)
+    expect(entries).toEqual([
+      { role: 'user', speaker: '用户', text: 'hi，what can you do？' },
+      { role: 'assistant', speaker: 'ceo', text: '我是 CEO，负责跨职能协调。' },
+      { role: 'user', speaker: '用户', text: '帮我选数据库' },
+      { role: 'assistant', speaker: 'cto', text: '选 PostgreSQL：事务与生态都合适。' },
+    ])
+    expect(countVisibleMessages(session.messages)).toBe(4)
+    const withSystem: ChatSession = {
+      ...session,
+      messages: [{ id: 's', role: 'system', text: 'note', at: '2026-12-24T00:00:00.000Z' }, ...session.messages],
+    }
+    expect(countVisibleMessages(withSystem.messages)).toBe(4)
+    expect(visibleConversation(withSystem)).toEqual(entries)
+  })
+
+  it('injects only unseen entries verbatim, in full, without re-injecting what the role already saw', () => {
+    const session = transcript()
+    // CEO last saw up to entry 2; CTO's turn (user question + CTO answer) is new.
+    const toCeo = buildHandoverBlock(session, 'ceo')
+    expect(toCeo.fromIndex).toBe(2)
+    expect(toCeo.entries.map((entry) => entry.text)).toEqual([
+      '帮我选数据库',
+      '选 PostgreSQL：事务与生态都合适。',
+    ])
+    expect(toCeo.text).toContain('用户：\n帮我选数据库')
+    expect(toCeo.text).toContain('cto：\n选 PostgreSQL：事务与生态都合适。')
+    expect(toCeo.text).not.toContain('hi，what can you do？')
+    expect(toCeo.text).not.toContain('我是 CEO，负责跨职能协调。')
+
+    // CTO already saw the whole transcript after its own turn.
+    expect(buildHandoverBlock(session, 'cto').text).toBe('')
+    // A fresh CFO sees everything from index 0.
+    const toCfo = buildHandoverBlock(session, 'cfo')
+    expect(toCfo.fromIndex).toBe(0)
+    expect(toCfo.entries).toHaveLength(4)
+  })
+
+  it('keeps very long messages intact (no summary, no truncation)', () => {
+    const long = `长消息-${'甲乙丙丁😀'.repeat(2000)}-结尾`
+    const session = makeSession({
+      messages: [
+        { id: 'u1', role: 'user', text: long, at: '2026-12-24T00:00:00.000Z' },
+        { id: 'a1', role: 'assistant', text: long, at: '2026-12-24T00:00:01.000Z', runId: 'r1', agent: 'ceo' },
+      ],
+      runs: [{ runId: 'r1', goal: 'x', mode: 'mock', startedAt: '2026-12-24T00:00:00.000Z', status: 'succeeded', agent: 'ceo' }],
+      agentSeen: {},
+    })
+    const block = buildHandoverBlock(session, 'cto')
+    expect(block.entries).toHaveLength(2)
+    expect(block.text).toContain(long)
+    expect(block.text).not.toContain('…')
+  })
+
+  it('advances each role cursor independently so the next turn does not repeat injected content', () => {
+    const session = transcript()
+    const before = buildHandoverBlock(session, 'cfo')
+    expect(before.entries).toHaveLength(4)
+    const seen = advanceAgentSeen(session, 'cfo', 4)
+    const after = buildHandoverBlock({ ...session, agentSeen: seen }, 'cfo')
+    expect(after.text).toBe('')
+    // Advancing cfo does not affect ceo's cursor.
+    expect(buildHandoverBlock({ ...session, agentSeen: seen }, 'ceo').entries).toHaveLength(2)
+  })
+
+  it('normalizes legacy resumed sessions: roles with persisted dsh sessions start caught up', () => {
+    const { agentSeen: _ignored, ...legacyBase } = makeSession({ id: 'chat-legacy', agentSessions: { cto: 'ast-cto-1' } })
+    const legacy: ChatSession = legacyBase
+    const normalized = normalizeSession(legacy, 'cto')
+    expect(normalized.agentSeen).toEqual({ cto: 0 })
+    const { agentSeen: _ignoredAgain, ...legacyWithMessagesBase } = makeSession({
+      id: 'chat-legacy-2',
+      agentSessions: { cto: 'ast-cto-1' },
+      messages: [
+        { id: 'u1', role: 'user', text: '之前的问题', at: '2026-12-24T00:00:00.000Z' },
+        { id: 'a1', role: 'assistant', text: '之前的回答', at: '2026-12-24T00:00:01.000Z', runId: 'r1' },
+      ],
+    })
+    const legacyWithMessages: ChatSession = legacyWithMessagesBase
+    const resumed = normalizeSession(legacyWithMessages, 'cto')
+    expect(resumed.agentSeen).toEqual({ cto: 2 })
+    expect(buildHandoverBlock(resumed, 'cto').text).toBe('')
+    // A role without a persisted session still receives the full handover.
+    expect(buildHandoverBlock(resumed, 'ceo').entries).toHaveLength(2)
+  })
+})

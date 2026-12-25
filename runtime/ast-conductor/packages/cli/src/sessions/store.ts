@@ -40,6 +40,25 @@ export interface ChatMessage {
   readonly text: string
   readonly at: string
   readonly runId?: string
+  /** Role that produced an assistant answer (used for handover labels). */
+  readonly agent?: string
+}
+
+export interface ChatDelegationGovernor {
+  readonly decision: string
+  readonly reviewer?: string | undefined
+  readonly rationale?: string | undefined
+}
+
+export interface ChatDelegationRecord {
+  readonly childRunId: string
+  readonly status: 'succeeded' | 'failed' | 'cancelled'
+  readonly receiptStatus: ReceiptStatus
+  readonly primary: string
+  readonly supporting: readonly string[]
+  readonly roles: readonly string[]
+  readonly governor: ChatDelegationGovernor | null
+  readonly error: { readonly code: string; readonly message: string } | null
 }
 
 export interface ChatPlanTask {
@@ -71,6 +90,12 @@ export interface ChatRunRecord {
   readonly routing?: RoutingDecision
   readonly tasks?: readonly ChatPlanTask[]
   readonly governorReview?: ChatGovernorReview
+  /** Role that answered this turn (defaults to activeAgent for pre-M2 runs). */
+  readonly agent?: string
+  /** Delegation child run ids from the chatTurn result. */
+  readonly children?: readonly string[]
+  /** Delegation outcomes from the chatTurn result (read by /team). */
+  readonly delegations?: readonly ChatDelegationRecord[]
   readonly assistantText?: string
   readonly error?: { readonly code: string; readonly message: string }
 }
@@ -96,6 +121,12 @@ export interface ChatSession {
   readonly runs: readonly ChatRunRecord[]
   readonly approvals: readonly ApprovalRecord[]
   readonly events: readonly ChatSessionEvent[]
+  /** Role the chat is currently talking to (defaults to ceo). */
+  readonly activeAgent?: string
+  /** Per-role persistent dsh session ids; absent in pre-M1c sessions. */
+  readonly agentSessions?: Readonly<Record<string, string>>
+  /** Per-role count of visible conversation entries already injected/seen. */
+  readonly agentSeen?: Readonly<Record<string, number>>
 }
 
 export interface ChatSessionSummary {
@@ -208,6 +239,56 @@ function validateTask(value: unknown, id: string): ChatPlanTask {
   return { task_id, role, wave, depth, node, skills: [...skills], artifacts: [...artifacts] }
 }
 
+function validateStringArray(value: unknown, id: string, field: string): string[] {
+  if (!Array.isArray(value) || value.some((entry) => !isString(entry))) {
+    throw corrupt(id, `${field} 必须是字符串数组`)
+  }
+  return [...(value as string[])]
+}
+
+function validateGovernor(value: unknown, id: string): ChatDelegationGovernor | null {
+  if (value === null) return null
+  if (!isRecord(value) || !isString(value['decision'])) {
+    throw corrupt(id, 'delegations.governor 无效')
+  }
+  return {
+    decision: value['decision'],
+    ...(isString(value['reviewer']) ? { reviewer: value['reviewer'] } : {}),
+    ...(isString(value['rationale']) ? { rationale: value['rationale'] } : {}),
+  }
+}
+
+function validateDelegation(value: unknown, id: string): ChatDelegationRecord {
+  if (!isRecord(value)) throw corrupt(id, 'delegations 条目必须是对象')
+  const { childRunId, status, receiptStatus, primary } = value
+  if (
+    !isString(childRunId) ||
+    (status !== 'succeeded' && status !== 'failed' && status !== 'cancelled') ||
+    (receiptStatus !== 'verified' && receiptStatus !== 'pending' && receiptStatus !== 'failed') ||
+    !isString(primary)
+  ) {
+    throw corrupt(id, 'delegations 条目字段无效')
+  }
+  const errorRaw = value['error']
+  let error: { readonly code: string; readonly message: string } | null = null
+  if (errorRaw !== null && errorRaw !== undefined) {
+    if (!isRecord(errorRaw) || !isString(errorRaw['code']) || !isString(errorRaw['message'])) {
+      throw corrupt(id, 'delegations.error 无效')
+    }
+    error = { code: errorRaw['code'], message: errorRaw['message'] }
+  }
+  return {
+    childRunId,
+    status,
+    receiptStatus,
+    primary,
+    supporting: validateStringArray(value['supporting'], id, 'delegations.supporting'),
+    roles: validateStringArray(value['roles'], id, 'delegations.roles'),
+    governor: validateGovernor(value['governor'], id),
+    error,
+  }
+}
+
 function validateRun(value: unknown, id: string): ChatRunRecord {
   if (!isRecord(value)) throw corrupt(id, 'run 必须是对象')
   const { runId, goal, mode, startedAt, status } = value
@@ -223,6 +304,13 @@ function validateRun(value: unknown, id: string): ChatRunRecord {
     mode,
     startedAt,
     status,
+    ...(isString(value['agent']) ? { agent: value['agent'] } : {}),
+    ...(Array.isArray(value['children'])
+      ? { children: validateStringArray(value['children'], id, 'run.children') }
+      : {}),
+    ...(Array.isArray(value['delegations'])
+      ? { delegations: value['delegations'].map((delegation) => validateDelegation(delegation, id)) }
+      : {}),
     ...(isString(value['finishedAt']) ? { finishedAt: value['finishedAt'] } : {}),
     ...(isString(value['receiptId']) ? { receiptId: value['receiptId'] } : {}),
     ...(value['receiptStatus'] === 'verified' ||
@@ -273,6 +361,7 @@ function validateMessage(value: unknown, id: string): ChatMessage {
     text,
     at,
     ...(isString(value['runId']) ? { runId: value['runId'] } : {}),
+    ...(isString(value['agent']) ? { agent: value['agent'] } : {}),
   }
 }
 
@@ -336,6 +425,34 @@ function validateEvent(value: unknown, id: string, index: number): ChatSessionEv
   }
 }
 
+function validateAgentSessions(value: unknown, id: string): Record<string, string> | undefined {
+  if (value === undefined) return undefined
+  if (!isRecord(value)) throw corrupt(id, 'agentSessions 必须是角色到会话 id 的对象')
+  const out: Record<string, string> = {}
+  for (const [role, sessionId] of Object.entries(value)) {
+    if (role.trim().length === 0) throw corrupt(id, 'agentSessions 的角色 id 不能为空')
+    if (!isString(sessionId) || sessionId.trim().length === 0) {
+      throw corrupt(id, `agentSessions[${role}] 必须是非空字符串`)
+    }
+    out[role] = sessionId
+  }
+  return out
+}
+
+function validateAgentSeen(value: unknown, id: string): Record<string, number> | undefined {
+  if (value === undefined) return undefined
+  if (!isRecord(value)) throw corrupt(id, 'agentSeen 必须是角色到进度的对象')
+  const out: Record<string, number> = {}
+  for (const [role, progress] of Object.entries(value)) {
+    if (role.trim().length === 0) throw corrupt(id, 'agentSeen 的角色 id 不能为空')
+    if (typeof progress !== 'number' || !Number.isInteger(progress) || progress < 0) {
+      throw corrupt(id, `agentSeen[${role}] 必须是非负整数`)
+    }
+    out[role] = progress
+  }
+  return out
+}
+
 export function validateChatSession(raw: unknown, expectedId?: string): ChatSession {
   if (!isRecord(raw)) throw corrupt(expectedId ?? '(unknown)', '根节点必须是 JSON 对象')
   const id = raw['id']
@@ -351,6 +468,12 @@ export function validateChatSession(raw: unknown, expectedId?: string): ChatSess
   for (const key of ['messages', 'runs', 'approvals', 'events']) {
     if (!Array.isArray(raw[key])) throw corrupt(id, `${key} 必须是数组`)
   }
+  const activeAgentRaw = raw['activeAgent']
+  if (activeAgentRaw !== undefined && (!isString(activeAgentRaw) || activeAgentRaw.trim().length === 0)) {
+    throw corrupt(id, 'activeAgent 必须是非空字符串')
+  }
+  const agentSessions = validateAgentSessions(raw['agentSessions'], id)
+  const agentSeen = validateAgentSeen(raw['agentSeen'], id)
   return {
     schemaVersion: CHAT_SESSION_SCHEMA_VERSION,
     id,
@@ -361,6 +484,9 @@ export function validateChatSession(raw: unknown, expectedId?: string): ChatSess
     runs: (raw['runs'] as unknown[]).map((run) => validateRun(run, id)),
     approvals: (raw['approvals'] as unknown[]).map((approval) => validateApproval(approval, id)),
     events: (raw['events'] as unknown[]).map((event, index) => validateEvent(event, id, index)),
+    ...(activeAgentRaw !== undefined ? { activeAgent: activeAgentRaw } : {}),
+    ...(agentSessions !== undefined ? { agentSessions } : {}),
+    ...(agentSeen !== undefined ? { agentSeen } : {}),
   }
 }
 
@@ -390,7 +516,7 @@ export class SessionStore {
     this.clock = options.clock ?? (() => new Date())
   }
 
-  create(options: { readonly mode: ChatMode }): ChatSession {
+  create(options: { readonly mode: ChatMode; readonly activeAgent?: string }): ChatSession {
     const now = this.clock().toISOString()
     return {
       schemaVersion: CHAT_SESSION_SCHEMA_VERSION,
@@ -402,6 +528,8 @@ export class SessionStore {
       runs: [],
       approvals: [],
       events: [],
+      activeAgent: options.activeAgent ?? 'ceo',
+      agentSessions: {},
     }
   }
 

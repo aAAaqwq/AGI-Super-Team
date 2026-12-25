@@ -8,6 +8,9 @@
 # and enforces skill/subagent/tool policy in tools/pre-execute. declaredTools
 # is the explicit tool allowlist for the undeclared-tools-denied floor; role
 # configs can extend it only through this config, never widen the floor.
+# The coordinator (CEO) additionally gets the ast_delegate MCP tools
+# (mcp__ast_delegate__ast_delegate + 3 resource tools); that allowlist is
+# derived in hooks/guard.mjs from delegate-mcp.mjs, not duplicated here.
 # Isolate the role-scoped skill catalog: dsh-sdk-app ships global bundled
 # skill providers; disable them so catalog equals the manifest whitelist.
 - id: skill-office

@@ -1,14 +1,14 @@
 # AST Conductor 架构
 
-> 状态：v1 已落地（contracts、conductor、runtime-dsh、executors、memory、CLI、测试，以及 mock 可运行的 canary 与 `verified` 回执推导）。
+> 状态：v1 已落地（contracts、conductor、runtime-dsh、executors、memory、CLI、测试，以及 mock 可运行的 canary 与 `verified` 回执推导）。`ast run` 已迁移为一次性 CEO `chatTurn` 会话；旧 `routeTask` / `routePreview` / `router/` / `api/synthesis.ts` 已在 M3 退役。
 > 本文描述**实际代码**，不描述未实现能力；未完成项集中在最后一节与各组件备注中。
-> 相关决策见 [`docs/adr/0001-dsh-api-spike.md`](./adr/0001-dsh-api-spike.md)、[`docs/adr/0002-openai-compatible-relay.md`](./adr/0002-openai-compatible-relay.md)。
+> 相关决策见 [`docs/adr/0001-dsh-api-spike.md`](./adr/0001-dsh-api-spike.md)、[`docs/adr/0002-openai-compatible-relay.md`](./adr/0002-openai-compatible-relay.md)、[`docs/chat-ceo-default-spec.md`](./chat-ceo-default-spec.md)。
 
 ## 1. 范围与定位
 
 AST Conductor 是 AGI-Super-Team 的 Agent-Team 编排运行时：**AST 主导控制面，dsh 作为子进程执行器**。
 
-- 路由、选人、组队、skill 白名单、策略下限、调度、记忆、回执与 CLI 展示全部由 AST Conductor 拥有。
+- 入口角色是 CEO（`manifest.hierarchy.coordinator`）。CEO 会话自行决定直接回答或调用 `ast_delegate`；团队组装、skill 白名单、策略下限、调度、记忆、回执与 CLI 展示全部由 AST Conductor 拥有。旧的模型分类路由已退役。
 - `@deepseek-ai/dsh@0.3.0-rc.4` 只是 `ExecutorAdapter` 的默认实现，通过 stdio JSON-RPC 在独立进程中被调用；conductor 不 import dsh 内部。
 - AGI-Super-Team 的 `config/*.json` 与 `skills/*/SKILL.md` 是**只读契约源**；运行时在 `packages/contracts/generated/runtime-manifest.json` 保存带 sha256 的编译快照。
 - 本目录是 AGI-Super-Team 仓内的独立 workspace 根与独立 CI job；不复制 canonical skills、不放 canonical `SKILL.md`。
@@ -24,9 +24,11 @@ AST Conductor 是 AGI-Super-Team 的 Agent-Team 编排运行时：**AST 主导�
                                 │ Client API (Conductor)
 ┌───────────────────────────────▼──────────────────────────────┐
 │ 控制面 (Control Plane) — packages/conductor                  │
-│   Router → TeamAssembler → SkillBinder → PolicyGuard?        │
-│   → Scheduler → RunStore / Receipt / Conductor API           │
-│   LLM 客户端（OpenAI 兼容中转，路由结构化输出）                │
+│   ChatController (chatTurn) + SessionPool                    │
+│   ↓                                                          │
+│   DelegateServer (ast_delegate, loopback MCP)                │
+│   → TeamAssembler → SkillBinder → PolicyGuard?               │
+│   → Scheduler (SessionPoolExecutor) → RunStore / Receipt     │
 └───────┬───────────────────────────────────┬──────────────────┘
         │ ExecutorAdapter                   │ MemoryStore / MemoryReview
 ┌───────▼───────────────────────┐   ┌───────▼──────────────────┐
@@ -97,16 +99,16 @@ runtime/ast-conductor/
 │  │  └─ errors.ts                  # AST_* 契约错误码
 │  ├─ contracts/generated/          # runtime-manifest.json（提交、带 GENERATED 头）
 │  ├─ conductor/src/
-│  │  ├─ router/{router,prompt}.ts  # 模型驱动路由 + 保守单角色回退
+│  │  ├─ chat/{session-pool,chat-controller,delegate-turn,session-pool-executor}.ts # 常驻会话池与回合控制面
+│  │  ├─ delegate/{schema,server,result,delegation-bridge}.ts # ast_delegate 校验、MCP server、结果与委派权限适配
 │  │  ├─ assembler/assembler.ts     # kit/hierarchy/wave/Governor 复核节点/SkillBinder 调用
 │  │  ├─ skills/binder.ts           # 角色 skill 白名单（core/standard/full）
 │  │  ├─ policy/{guard,approval}.ts # PolicyGuard（单调收紧）+ ApprovalGate
 │  │  ├─ scheduler/scheduler.ts     # wave 调度、并发、超时、取消、清理
 │  │  ├─ run/{state,store,receipt}.ts # 状态机、JSONL/回执落盘、回执构建
-│  │  ├─ llm/client.ts              # OpenAI 兼容客户端（结构化输出/重试/降级）
-│  │  ├─ api/{index,events,memory,memory-sqlite}.ts # 对外 Conductor API 与记忆复核接线
-│  │  ├─ api/{synthesis,receipt-verification}.ts   # 可选 CEO 综合节点 + 结构化 Governor 回执推导
-│  │  └─ index.ts                   # 根导出（含 conductor API）
+│  │  ├─ llm/client.ts              # OpenAI 兼容客户端（供委派决策 live 评测/测试；chat 模型调用经 dsh）
+│  │  ├─ api/{index,events,memory,memory-sqlite,receipt-verification}.ts # Conductor API、事件、记忆复核与 verified 回执推导
+│  │  └─ index.ts                   # 根导出（含 conductor API 与 delegate 契约）
 │  ├─ memory/src/
 │  │  ├─ store.ts / sqlite.ts       # MemoryStore 接口 + node:sqlite WAL+FTS5
 │  │  ├─ migrations.ts              # 版本化 DDL + schema_migrations
@@ -133,9 +135,9 @@ runtime/ast-conductor/
 │     ├─ sessions/store.ts          # 本地聊天会话
 │     ├─ ui/ + render/              # Ink 组件与纯文本/JSON 渲染
 │     └─ workspace.ts / config.ts   # manifest/overlay/模型配置加载
-├─ scripts/                         # sync-agi / validate-contracts / build-presets / build-schemas / demo / routing-eval
+├─ scripts/                         # sync-agi / validate-contracts / build-presets / build-schemas / demo / delegation-eval
 ├─ examples/                        # project-overlay / diy-plugin
-├─ tests/                           # contract / routing / integration / e2e / cli / memory 等
+├─ tests/                           # contract / routing(CEO 委派决策) / integration / e2e / cli / memory 等
 ├─ docs/                            # 本文件、diy-guide、memory、frontend、adr、demo
 └─ spikes/                          # T0.1/T0.2 探针（离线/mock）
 ```
@@ -147,19 +149,20 @@ runtime/ast-conductor/
 ```text
 ast CLI 进程
   ├─ contracts（加载 manifest + .ast 覆盖）
-  ├─ conductor（路由、组装、调度、状态机、回执）
+  ├─ conductor（chatTurn 会话池、ast_delegate、组装、调度、状态机、回执）
   ├─ memory（SQLite 本地库；仅 memory 命令/API 使用时打开）
   ├─ RunStore（<runsDir>/<runId>/{events.jsonl,receipt.json}）
-  └─ ExecutorAdapter
-       ├─ MockExecutor（--mock：进程内脚本化事件）
-       └─ DshExecutor
-            └─ 每个 TaskPacket（每个角色）启动一个独立 dsh 子进程：
-               dsh --profile ast-conductor --patch <tmp>/role-<role>.patch.yml
+  ├─ SessionPool（每个 (chatId, role) 一个常驻 dsh 会话）
+  ├─ DelegateServer（127.0.0.1 随机端口 MCP，只挂给 CEO preset）
+  └─ ExecutorAdapter（委派子 run 使用 SessionPoolExecutor；独立调用可用 DshExecutor/MockExecutor）
+       └─ 需要真实执行时，每个角色一个 dsh 子进程：
+          dsh --profile ast-conductor --patch <tmp>/role-<role>.patch.yml
 ```
 
-- **conductor 在 CLI 进程内**：v1 不引入 HTTP server；接口（`Conductor` / `ExecutorAdapter` / `MemoryStore`）按未来可拆分设计。
-- **每角色独立 dsh 进程**（ADR 0001 结论）：dsh SDK JSON-RPC 的 `initialize` / `session/*` 没有 per-session preset 或模型参数，`sdk-preset` 进程内所有新会话共享 registry default。因此每角色一个进程，通过临时 launch patch 设置 `agent-preset-registry.default = ast-<role>` 与 `llm-pi-ai` 模型路由 `ast-relay`。
-- **隔离环境**：`DshExecutor` 默认不传 `dshHome`，`spawnDshRoleProcess` 为每个 session 创建临时目录并设置 `DSH_HOME`（临时 `profiles/ast-conductor`）、`DSH_AGENTS_HOME`、`DSH_TELEMETRY_DISABLED=1`；首次真实启动时调用幂等的 `initProfile`。**不触碰 `~/.dsh` 与其他 profile（如 `web`）**。
+- **conductor 在 CLI 进程内**：v1 不引入外部 HTTP server；唯一本地 HTTP 只用于 DelegateServer（回环随机端口 + per-chat bearer token）。接口（`Conductor` / `ExecutorAdapter` / `MemoryStore`）按未来可拆分设计。
+- **每角色独立 dsh 进程**（ADR 0001 结论）：dsh SDK JSON-RPC 的 `initialize` / `session/*` 没有 per-session preset 或模型参数，`sdk-preset` 进程内所有新会话共享 registry default。因此每角色一个进程，通过临时 launch patch 设置 `agent-preset-registry.default = ast-<role>` 与 `llm-pi-ai` 模型路由 `ast-relay`。`SessionPool` 复用同一套 launch 参数，每个 `(chatId, role)` 保持常驻会话，退出后可按 `sessionId` resume。
+- **会话 home 隔离**：chat / `ast run` 使用 `<effective workspace>/.ast/dsh-home/<chat-id>/`（与 `~/.dsh` 隔离）；`ast chat` 持久保留以支持 `--resume`，`ast run` 在回合结束后删除本次一次性 `chatId` 目录（仅当父目录为空时一并清理）。`DshExecutor` 独立调用仍为每个 session 使用临时 `DSH_HOME`。不触碰 `~/.dsh` 与其他 profile（如 `web`）。
+- **委派通道**：`DelegateServer` 只挂在 CEO preset 的 `dsh-mcp-client` 行（工具 `ast_delegate`）；C-suite → 叶子专家走现有 dsh `tool-subagent` 与 `subagent-bridge`，层级深度保持现状。
 - **profile 组合**：bundles 顺序固定为 `@deepseek-ai/dsh-base` → `@deepseek-ai/dsh-sdk-app` → `@deepseek-ai/dsh-sdk-preset` → `@ast/runtime-dsh`；模板默认 `default: ast-ceo` 并关闭 `hmr`。角色由 launch patch 切换。
 - **协议**（`packages/runtime-dsh/src/session.ts`）：行分隔 JSON-RPC over stdio。
   - client → server：`initialize`（cwd / provider / model / approvalRequests / capabilities）、`session/prompt`、`session/wait`、`shutdown`。
@@ -176,9 +179,10 @@ ast CLI 进程
 2. `@ast/runtime-dsh/role-plugin`：在**该 preset 的 Cordis scope** 注册角色 skill provider。`ctx.skills.registerProvider` 的 `list()` 拿不到 agent/role，因此按角色/预设分 scope 注册是隔离手段（ADR 0001 Q4）。
 3. `skill-filesystem`：`includeDefaultRoots: false`、`customSkillDirs: []`、`watch: false`；bundle patch 同时禁用 dsh 自带的 `skill-office` / `plugin-recommendations` / `creation-recommendations`，保证 catalog 只含 manifest 白名单。
 4. `tool-skill`：按名称加载 skill；正文按需读取并校验 `sha256`（`hash(skill.path + "\0" + content)` 与 manifest 一致）。
-5. `tool-subagent`：仅在推导出可委派且有可用 preset 时挂载。当前只有 `ast-ceo`（协调者，可达其余 canonical 角色）与 `ast-cto`（`role_refs: [pe]`）挂载；其余 manager 的目标是 specialist id，当前没有 `ast-<specialist>` preset，所以不挂载。specialist 本身没有 preset。
+5. `tool-subagent`：仅在推导出可委派且有可用 preset 时挂载。协调者（ceo）**不挂载** `tool-subagent`，改为只通过 `ast_delegate`（DelegateServer MCP）委派 C-suite；manager 中当前只有 `ast-cto`（`role_refs: [pe]`）挂载。其余 manager 的目标是 specialist id，当前没有 `ast-<specialist>` preset，所以不挂载；specialist 本身没有 preset。
 6. Host 插件 `@ast/runtime-dsh/plugin`（`packages/runtime-dsh/src/plugin.mjs`）：
-   - `agent/created`：从绑定的 preset id 解析 canonical role，按 agent scope 注入稳定 `systemPrompt.section`（角色身份/边界/允许 skill 目录/只读记忆引用）与动态 `systemPrompt.context`（审批类别/委派白名单/已声明工具/深度上限）；未知角色记录证据并 fail loud。
+   - `agent/created`：从绑定的 preset id 解析 canonical role，按 agent scope 注入稳定 `systemPrompt.section`（角色身份/边界/团队认知段 A–D：全部角色、直属专家、其他角色下属专家、`[可调用]` 标记/允许 skill 目录/只读记忆引用）与动态 `systemPrompt.context`（审批类别/委派白名单/已声明工具/深度上限）；未知角色记录证据并 fail loud。团队段与 `delegation-policy.mjs` 单一来源，插件不再重复计算委派目标。
+   - CEO preset 额外注入协调职责与 `manifest.intent` 参考（非关键词表），并通过 per-preset `dsh-mcp-client` 挂载 `ast_delegate`（bearer token 由 SessionPool/DelegateServer 注入，不落盘）。
    - `agent/pre-step`：校验 payload 与角色解析，未知角色抛 `AST_UNKNOWN_ROLE`，畸形 payload 抛 `AST_POLICY_DENIED`。
    - `tools/pre-execute`：调用 `createPolicyEvaluator` 做 allow/deny/ask；角色白名单外的 skill → `AST_SKILL_NOT_ALLOWED`；缺失 skill → `AST_SKILL_MISSING`；越权委派 → `AST_DELEGATION_FORBIDDEN`；超深度 → `AST_DEPTH_EXCEEDED`；未声明工具 → `AST_POLICY_DENIED`；审批类别命中 → `ask`（`AST_APPROVAL_REQUIRED`）。评估异常 fail-closed 为 deny。
    - `tools/post-execute` / `agent/turn-stopping`：只记录证据，不修改工具结果、不阻断收尾（失败仅记日志）。
@@ -188,69 +192,80 @@ ast CLI 进程
 
 ## 6. 一次运行的数据流
 
-入口：`createConductor(deps)`（`packages/conductor/src/api/index.ts`）→ `routePreview` / `run` / `submit` / `startChat`。
+入口：`createConductor(deps)`（`packages/conductor/src/api/index.ts`）→ `chatTurn()`（CEO 会话）或 `executeDecision()`（`ast_delegate` 的显式决策执行）。旧 `routePreview` / `run` / `submit` / `startChat` API 已在 M3 退役。
 
 ```text
 createConductor(deps)
-  deps: manifest + (llm | router) + executor + (runStore | runRoot)
-        + policyGuard? + memory? + workspace? + model? + policyHash? + clock?
+  deps: manifest + executor + (runStore | runRoot)
+        + policyGuard? + memory? + workspace? + model? + policyHash? + clock? + chat?
 
-run/submit(goal, kitId?, workspace?, timeoutMs?, signal?)
-  1. RunRecorder: created  (`events.jsonl` 追加)
-  2. Route
-     - performRoute(): 调用注入 router，或 routeTask() 调 OpenAI 兼容 ChatClient
-     - 输出必须通过 RoutingDecision 契约校验：合法 roster id、team_size == 1 + supporting.length、
-       supporting 不重复且不含 primary、CEO 必须有 escalation_reason、不超过 recommended_max_threads
-     - 非法/越界：带校验错误反馈重试 1 次；仍失败仅在结构化输出错误时降级为保守单角色
-     - confidence < 阈值（默认 0.6，下限 0.5）：保守单角色 + 显式 assumption，不中断
-     - 路由不按垂直场景/关键词写死；policy_hash 由运行时写入并校验，禁止模型伪造
-     - 状态: routed
-  3. Assemble — assembleTeam()
+ast chat / ast run / canary:
+  chatTurn({ chatId, agent?, message, handover?, workspace?, signal?, timeoutMs?, agentSessions? })
+  1. ChatController 创建回合 RunRecorder + 事件流（chat.turn.started）
+  2. 若 agent === coordinator（ceo）：启动 per-chat DelegateServer（127.0.0.1 随机端口 + bearer token）
+  3. SessionPool.acquire(chatId, agent)：首次创建持久 dsh 会话
+     （<workspace>/.ast/dsh-home/<chatId>/）；进程退出后按 sessionId resume
+  4. session/prompt（可带角色切换交接内容）→ 流式事件转发给 CLI
+  5. CEO 可以：
+     a. 直接回答（简单问题 / 澄清 / 越界说明）→ 无子 run
+     b. 调用 MCP 工具 ast_delegate({ brief, primary, supporting?, intent?, assumption? })
+        - DelegateServer → validateAstDelegateArguments()：
+          roster 校验、supporting 去重且不含 primary/ceo、primary != coordinator、
+          team_size = 1 + supporting.length <= recommended_max_threads、
+          coordinator 对每个目标满足 evaluateDelegationAllowed()
+        - 校验失败 → 返回 MCP 工具错误与错误列表，不产生子 run
+        - 校验通过 → 发出 delegation.started，执行 child run：
+          executeDecision({ decision, goal: brief, parentRunId: 回合 runId })
+            ├─ assembleTeam()（组队、按安全信号自动加入 Governor 复核节点）
+            ├─ enforcePolicy()（PolicyGuard 可选）
+            ├─ Scheduler.runPlan()（SessionPoolExecutor 复用各角色常驻会话）
+            └─ deriveReceiptVerification() + 写子 run 回执（parent_run_id / agents / artifacts）
+          → 工具结果返回完整任务输出、Governor 结论、子 runId 与回执状态
+        → CEO 可多次调用 ast_delegate 或综合后作答
+  6. 回合回执：status pending/failed + agents_invoked（ceo + 子 run 角色）+ children[]
+     + evidence；记录 to <runsDir>/<runId>/receipt.json 与 events.jsonl
+  7. ast run 的 one-shot dsh home 在 shutdown 后清理；ast chat 的会话文件保留供 --resume
+
+executeDecision(input)（ast_delegate 复用；无路由头）
+  1. validateRoutingDecision(decision) + policy_hash 绑定校验；发 routing 事件（"Delegated to ..."）
+  2. Assemble — assembleTeam()
      - 校验 kit / roster / hierarchy / 深度 / 并发 / 叶子委派限制
-     - 生成 TaskPacket，调用 bindSkills(role, layer='standard') 生成 skill_allowlist 与 sha256
+     - 生成 TaskPacket，bindSkills(role, layer='standard') 生成 skill_allowlist 与 sha256
      - 按层级与依赖分 wave；按安全信号（发布、资金、法律、安全、重大结论、完成声明、
        manifest 审批类别）判断是否需要 Governor 独立复核；必要时追加 governor_review 任务
-     - 可选 `RunInput.synthesis: true`（canary）追加 primary 角色的最终综合任务，依赖所有
-       生产任务与 Governor 复核；默认不改变 plan 形状
-     - 状态: planned
-  4. EnforcePolicy（可选）— 若注入 PolicyGuard，逐个校验 skill_allowlist
+  3. EnforcePolicy（可选）— 若注入 PolicyGuard，逐个校验 skill_allowlist
      - deny -> AST_* 错误；ask -> AST_APPROVAL_REQUIRED（严格失败，不静默放行）
-  5. Dispatch — Scheduler.runPlan()
+  4. Dispatch — Scheduler.runPlan()
      - 同 wave 内并发（受并发上限约束），不同 wave 严格按依赖顺序
      - 每个任务通过 ExecutorAdapter.createSession/prompt/events/close 执行
      - 超时/外部取消会 cancel + close + drain，结果归一为 timed_out/cancelled/failed
      - 事件经 EventForwardingExecutor 转成 ConductorEvent 写入 RunStore 并推给订阅者
-     - 状态: running -> (全部成功) review
-  6. Receipt
-     - assembleTeam（或 canary 显式 synthesis）可能包含 Governor 复核任务
-     - deriveReceiptVerification() 仅在结构化证据齐全时推导 verified：
-       * plan 有可调度的 governor 复核任务（role=governor）
-       * Governor task 成功，且同时产出 tool 事件 governor.review(end, verdict)
-         与 artifact governor-review.json
-       * verdict.decision == 'approve'，checks 非空且全部 passed，
-         reviewedArtifacts 均对应其他任务真实产物
-       * 所有任务 succeeded；skill 白名单检查通过（allowlist ⊆ 角色 manifest 白名单，
-         且实际 skill tool start 调用 ⊆ 该任务 allowlist）
-       * human approval floor 未被放宽；plan 的 contract_hash / policy_hash 绑定一致
+  5. Receipt — deriveReceiptVerification() 仅在结构化证据齐全时推导 verified：
+     * plan 有可调度的 governor 复核任务（role=governor）
+     * Governor task 成功，且同时产出 tool 事件 governor.review(end, verdict)
+       与 artifact governor-review.json
+     * verdict.decision == 'approve'，checks 非空且全部 passed，
+       reviewedArtifacts 均对应其他任务真实产物
+     * 所有任务 succeeded；skill 白名单检查通过（allowlist ⊆ 角色 manifest 白名单，
+       且实际 skill tool start 调用 ⊆ 该任务 allowlist）
+     * human approval floor 未被放宽；plan 的 contract_hash / policy_hash 绑定一致
      - 满足全部条件 → status='verified' + governor{decision,reviewer,rationale}
        + verification{checks, verified_by:'governor'}；否则 status='pending'，
        并记录结构化 Governor 决定/检查（无 Governor 任务时保持原 pending 形状，不伪造字段）
-     - reject verdict 会记录为 governor.decision='reject'，但回执保持 pending（不 verified）
-     - 失败：status='failed' + error{code,message}
+     - reject verdict 记录为 governor.decision='reject' 但保持 pending；失败 task run 写 failed 回执
      - 回执含 contract_hash / policy_hash / skill_refs / agents_invoked / skills_invoked /
-       artifacts / evidence(task observation + Governor/契约证据) / approvals / extension_manifest
-     - 落盘 <runsDir>/<runId>/receipt.json；事件在 events.jsonl
-     - 状态: done 或 failed
-  7. Memory（独立接口，不在 run 内自动执行）
+       artifacts / evidence / approvals / extension_manifest（+ 子 run lineage）
+  6. Memory（独立接口，不在 run 内自动执行）
      - extractMemoryCandidates → 脱敏/风险分类 → promoteLowRisk / 待审
      - memoryReview / proposeDiff / approveDiff / rejectDiff 由 API 或 `ast memory review` 调用
 ```
 
 补充：
 
-- **conductor 事件流**：`submit()` 返回 `{runId, events, result, cancel}`；`events` 是异步迭代器，初始包含从 RunStore 重放的事件。`ast chat` 用它做流式展示；`ast run` 收集事件后渲染报告。
-- **CLI 依赖装配**：`ast run` 与 `ast chat` 在 mock/live 分支构造 `MockExecutor` 或 `DshExecutor` 后注入 `createConductor`。`ast run` live 未注入 `policyGuard`；`ast chat` live 额外传入 `ApprovalBroker.approvalHandler` 作为 `DshExecutor` 的审批桥。
-- **Governor 与 verified**：assembler 会在触发条件满足时把 governor_review 任务放入 plan，并让其依赖所有生产任务；`receipt-verification.ts` 从结构化 Governor 证据（`governor.review` tool end 事件 + `governor-review.json` 产物）与 verification checks 推导 `verified`，否则保持 `pending`。`RunInput.synthesis: true` 会通过 `synthesis.ts` 追加 primary 角色的最终综合任务（依赖所有生产任务与 Governor 复核）；canary 脚本使用该流程验证 `ast-ceo → manager-output → ast-governor → ast-ceo-synthesis`。`ast run --mock` 的两角色演示没有 Governor 任务，因此仍为 `pending`。
+- **conductor 事件流**：`chatTurn()` 返回 `{runId, events, result, cancel}`；`events` 是异步迭代器（`ChatTurnEvent`，额外包含 `chat.turn.started` / `delegation.started` / `delegation.finished`），初始包含从 RunStore 重放的事件。`ast chat` 用它做流式展示；`ast run` 收集事件后渲染回合/委派/过程事件报告。
+- **CLI 依赖装配**：`ast run` 与 `ast chat` 在 mock/live 分支构造 `MockExecutor` 或 `DshExecutor` 后注入 `createConductor`，并配置 `chat.dsh`（modelConfig / profile / sessionFactory）与 `chat.delegateServer`。`ast chat` live 额外传入 `ApprovalBroker.approvalHandler` 作为审批桥；`ast run` live 尚未注入 approvalHandler/PolicyGuard（边界仍由 manifest、SkillBinder、TaskPacket 校验与 dsh hooks 执行）。
+- **canary 流程**：`pnpm canary --mock` 通过脚本化 CEO/CTO/Governor dsh 会话驱动真实 `chatTurn` → `ast_delegate`（loopback MCP）→ 子 run（cto + 自动 Governor）→ CEO 综合，验证 `ast-ceo → manager-output → ast-governor → ast-ceo-synthesis` 与 `verified` 回执。旧 `synthesis.ts`（追加 primary 综合任务）已删除；综合由 CEO 会话本身完成。`ast run --mock` 的 mock 会话不调用 `ast_delegate`，因此其回合回执为 `pending`。
+- **Governor 与 verified**：assembler 会在触发条件满足时把 governor_review 任务放入 plan（或使用显式 governor 成员），并让其依赖生产任务；`receipt-verification.ts` 从结构化 Governor 证据（`governor.review` tool end 事件 + `governor-review.json` 产物）与 verification checks 推导 `verified`，否则保持 `pending`。
 - **回执验证**：`validateReceipt` 要求 `verified` 必须有至少一条 evidence、非空且全部 passed 的 verification checks、无 error、且 Governor 不是 reject；conductor 的推导只提供满足这些条件的结构化证据，不解析自由文本猜结论。
 
 ## 7. 错误码与 fail-loud 语义
@@ -261,8 +276,8 @@ run/submit(goal, kitId?, workspace?, timeoutMs?, signal?)
 
 | 错误码 | 触发场景 |
 |---|---|
-| `AST_ROUTE_AMBIGUOUS` | goal 为空；路由输出重复/自指/team_size 不一致/CEO 缺 escalation_reason/低置信多人/缺 assumption/超线程上限 |
-| `AST_KIT_INVALID` | 未知 kit、kit 未被路由角色覆盖、kit 引用了不存在的角色 |
+| `AST_ROUTE_AMBIGUOUS` | 任务 goal 为空（`ast run` / `executeDecision`）；保留自路由契约，旧 routeTask 已退役 |
+| `AST_KIT_INVALID` | 未知 kit、kit 未被委派角色覆盖、kit 引用了不存在的角色 |
 | `AST_DEPTH_EXCEEDED` | 任务深度超过 manifest/policy 上限 |
 | `AST_DELEGATION_FORBIDDEN` | 叶子角色带 supporting、非经理委派、超推荐线程数、依赖成环、wave 超过并发上限 |
 | `AST_SKILL_NOT_ALLOWED` | 角色使用白名单外 skill（契约校验 / PolicyGuard / dsh hook） |
@@ -309,7 +324,7 @@ run/submit(goal, kitId?, workspace?, timeoutMs?, signal?)
 - 审批通道缺失或 malformed → 拒绝（`ask` 不视为允许；`ApprovalGate` 只有显式 `granted: true`/`granted` 才通过）。
 - 记忆库损坏行、非法状态转换、过期/撤销条目晋升 → 抛错而非跳过。
 - 生成物缺失或过期 → `validate:contracts` / `build:presets --check` 非零退出，报告 `AST_CONTRACT_STALE` 等码。
-- 唯一明确的降级路径是路由：仅在结构化输出失败或低置信时退回“单角色 + 显式 assumption”，且不吞传输/鉴权/取消错误。
+- 不静默降级：委派参数、角色 roster、深度、并发、技能白名单与审批校验失败一律返回稳定 AST 码；CEO 直接回答或不委派是会话决策，不是运行时兜底改写。
 
 ## 8. 生成物与只读边界
 
@@ -331,7 +346,7 @@ run/submit(goal, kitId?, workspace?, timeoutMs?, signal?)
 - **AGI canonical 只读**：不修改 `config/*.json`、`skills/*/SKILL.md`、`agents/*/MEMORY.md`。
 - **不在 runtime 放 canonical `SKILL.md`**：仅 `examples/**/.ast/skills/*/SKILL.md` 作为示例夹具存在（AGI `validate_repository.py` 的 runtime 边界检查允许该路径）；不影响 canonical 880 skills 计数。
 - **不 fork dsh**：dsh 以锁版本子进程运行；运行时只通过 `runtime-dsh` 适配层接触其协议。
-- **不触碰宿主 dsh**：默认每 session 临时 `DSH_HOME` / `DSH_AGENTS_HOME`，不读写 `~/.dsh`。
+- **不触碰宿主 dsh**：chat / `ast run` 使用 `<effective workspace>/.ast/dsh-home/<chat-id>/`（含 `agents-home`）与临时/隔离 profile，不读写 `~/.dsh`；`ast run` 回合后清理本次一次性 `chatId` 目录，`ast chat` 持久保留以支持 resume。
 - **密钥不落盘**：模型配置只保存 `apiKeyEnv` 环境变量名；拒绝 `apiKey` 等明文字段（`AST_CONFIG_PLAINTEXT_SECRET`）；日志/错误只打印 `present (redacted)` / `missing`；配置里的 `baseURL` 展示时去除凭据/query/hash。
 - **项目运行时状态 gitignored**：`runtime/ast-conductor/.gitignore` 排除 `.ast/memory/`、`.ast/runs/`、SQLite 文件、`.env*`、`node_modules/` 等。
 
@@ -356,9 +371,9 @@ run/submit(goal, kitId?, workspace?, timeoutMs?, signal?)
    - live `ast chat`：`DshExecutor({approvalHandler})` 接收 dsh `approval/request` → 终端 `ApprovalPrompt` → `allowed-once`/`rejected`/`cancelled`；
    - `--mock --mock-approval`：`ApprovalScriptedExecutor` 在角色执行前触发同样的 gate。
    审批类别取 policy ∪ 当前 preset ∪ absoluteFloor，硬门（publish/deploy/payment/live-trade）不可被 overlay 删除；超时/取消/无交互通道一律按拒绝收敛；审批记录合并进回执 `approvals`。
-7. **回执 `verified` 推导**：已实现（`packages/conductor/src/api/receipt-verification.ts`）。只认结构化治理证据：Governor 任务成功 + `governor.review` tool end 裁决 + `governor-review.json` 产物 + approve + 全部 verification checks（任务成功、skill 白名单、审批下限、契约绑定）。不足/拒绝一律保持 `pending`（reject 会写入 governor 决定）；无 Governor 任务时保持原 `pending` 形状。canary（`pnpm canary --mock`，T7.4）覆盖 approve/reject/缺证据/失败/越权 skill 等路径；`ast run` 默认 plan 不强制 Governor，所以其 mock demo 为 `pending`。
-8. **路由模型驱动 + 保守回退**：只注入角色摘要/边界/kit，不写死关键词→角色表；校验失败重试一次后保守单角色；`policy_hash` 由运行时覆盖，不信任模型输出（ADR 0002）。
-9. **OpenAI 兼容中转**：router 与 dsh `llm-pi-ai` 使用同一份 `models` 配置（`~/.ast/config.json` / `<workspace>/.ast/config.json` / `AST_CONFIG`，后者优先）；baseURL 去尾斜杠并探测 `/v1/chat/completions` 回退；结构化输出按 `json_schema → json_object → text_json` 显式降级；仅 429/5xx/网络/超时重试。真实中转 live 尚未验证。
+7. **回执 `verified` 推导**：已实现（`packages/conductor/src/api/receipt-verification.ts`）。只认结构化治理证据：Governor 任务成功 + `governor.review` tool end 裁决 + `governor-review.json` 产物 + approve + 全部 verification checks（任务成功、skill 白名单、审批下限、契约绑定）。不足/拒绝一律保持 `pending`（reject 会写入 governor 决定）；无 Governor 任务时保持原 `pending` 形状。canary（`pnpm canary --mock`，T7.4）以 `chatTurn` + `ast_delegate` 覆盖 approve/reject/缺证据/缺产物/失败检查/子任务失败/越权 skill 等路径；`ast run --mock` 的脚本会话不委派，因此其回合回执为 `pending`。
+8. **CEO 会话决策 + `ast_delegate` 单一执行路径**：入口是 CEO 会话，简单问题直接回答，需要专业能力时调用 `ast_delegate`。`router/router.ts`、`router/prompt.ts` 与低置信保守兜底已退役；不写死关键词→角色表。`ast_delegate` 入参从 `RoutingDecisionSchema` 派生，由 `validateAstDelegateArguments` 在服务端校验 roster、去重、primary != ceo、团队上限与 `evaluateDelegationAllowed`，校验通过后再组装和执行子 run；`policy_hash` 由运行时写入。
+9. **OpenAI 兼容中转**：dsh `llm-pi-ai` 与 `conductor/llm/client.ts`（用于 `pnpm routing:eval --live` 的 CEO 委派决策评测）共用同一份 `models` 配置（`~/.ast/config.json` / `<workspace>/.ast/config.json` / `AST_CONFIG`，后者优先）；baseURL 去尾斜杠并探测 `/v1/chat/completions` 回退；结构化输出按 `json_schema → json_object → text_json` 显式降级；仅 429/5xx/网络/超时重试。新 CEO 会话路径的真实中转 live 验证仍待用户批准后执行。
 10. **记忆四层与安全**：L1 canonical 只读；L2 事件/回执 JSONL；L3 SQLite WAL+FTS5（`node:sqlite`）；L4 vault 只读定位。候选从事件/产物抽取，敏感内容拒绝入库，低风险才自动 `candidate → verified`（仅 L3），canonical/vault 只生成待审 diff 且决策仅写审计，永不落盘。
 11. **策略判定不漂移**：`config/policy/default-policy.json` → manifest → conductor 的 `PolicyGuard` / `ApprovalGate` 与 dsh 的 `guard.mjs` 共用同一 manifest policy 字段与错误码；overlay 只收紧逻辑只在 `contracts/overlay.ts` 一处。
 12. **CLI 技术栈**：Ink 8 + React 19 做 `ast chat` 流式交互；纯文本/JSON 渲染分离，`--json` 无 ANSI；`ast run` 可脚本化。
@@ -366,12 +381,12 @@ run/submit(goal, kitId?, workspace?, timeoutMs?, signal?)
 ## 11. 已知边界与未完成项
 
 - `pnpm build` / `pnpm lint` 仍是显式占位（exit 1），未实现构建/打包与 lint；CI 不把它们当作通过项。
-- 真实 OpenAI 兼容中转 live run（T0.2 / T2.5 live / T3.6 真模型）未验证；需用户批准模型与成本上限。当前证据均为 mock/本地探针。
+- 真实 OpenAI 兼容中转 live run（新 CEO `chatTurn` 会话 / canary live）未验证；需用户批准模型与成本上限。当前证据均为 mock/本地探针。
 - `ast run` live 路径未注入 `PolicyGuard` 且未构造 approvalHandler；策略下限仍由 manifest、SkillBinder、TaskPacket 校验与 dsh hooks 执行，但 conductor 层的提前校验与审批桥仅在 `ast chat` live / 测试路径具备。
-- 回执 `verified` 推导已实现（依赖结构化 Governor 证据与全部 verification checks）；但 canary 的真实中转 live 路径未验证，且 `ast run` CLI 未暴露 `--synthesis` 开关（canary 脚本通过 `RunInput.synthesis` / `withPrimarySynthesisTask` 使用）。
-- `ast doctor --init-profile` 为保留参数（未实现、不写文件）；真实 dsh session 会在临时隔离 `DSH_HOME` 内自动 `initProfile`。
+- 回执 `verified` 推导已实现（依赖结构化 Governor 证据与全部 verification checks）；但 canary 的真实中转 live 路径未验证；`ast run` / canary mock 路径已覆盖（CEO `chatTurn` → `ast_delegate` → Governor 复核 → 子 run `verified` 回执）。
+- `ast doctor --init-profile` 为保留参数（未实现、不写文件）；真实 dsh session 会在 per-chat / 临时隔离 `DSH_HOME` 内自动 `initProfile`。
 - `ast doctor` 只读检查；若 `~/.dsh` 不存在或 dsh 版本不符会给出警告/错误，不自动安装或改 profile。
 - 当前没有 `packages/ui`，没有 Web/Electron/桌面打包；见 `docs/frontend.md`。
 - `.ast/overrides/cordis.patch.yml`、`skills.extraRoots` 扫描、`memory.knowledgeRoots` / L4 检索器尚未实现。
-- specialist（92 个）未生成 dsh preset；当前只能作为 manifest/路由元数据与 `subagent-bridge` 的允许目标名，不能以独立 preset 进程运行。
+- specialist（92 个）未生成 dsh preset；当前只能作为 manifest/委派元数据与 `subagent-bridge` 的允许目标名，不能以独立 preset 进程运行。
 - dsh 0.3.0-rc.4 是 developer preview；升级需重跑契约/集成测试并更新 ADR 与 `DSH_EXPECTED_VERSION`。

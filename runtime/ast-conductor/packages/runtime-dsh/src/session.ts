@@ -18,7 +18,7 @@
 
 import { spawn as nodeSpawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import type { RuntimeManifest, TaskPacket } from '@ast/contracts'
@@ -31,7 +31,8 @@ import {
   type AstModelConfig,
   type AstModelConfigError,
 } from './provider-config.js'
-import { presetIdForRole } from './presets.js'
+import { presetIdForRole, renderCeoDelegateMcpPatch } from './presets.js'
+import { DELEGATE_TOKEN_ENV, type DelegateMcpLaunchOptions } from './delegate-mcp.js'
 import { RUNTIME_DHS_LAYOUT, defaultAgiRootForSnapshot } from './package-root.js'
 
 export const DSH_SESSION_ERROR_CODES = {
@@ -45,6 +46,8 @@ export const DSH_SESSION_ERROR_CODES = {
   AST_DSH_RPC_ERROR: 'AST_DSH_RPC_ERROR',
   AST_DSH_RPC_TIMEOUT: 'AST_DSH_RPC_TIMEOUT',
   AST_DSH_PROCESS_EXITED: 'AST_DSH_PROCESS_EXITED',
+  /** `session/resume` failed; never silently create a replacement session. */
+  AST_DSH_RESUME_FAILED: 'AST_DSH_RESUME_FAILED',
   AST_DSH_TURN_ERROR: 'AST_DSH_TURN_ERROR',
   AST_DSH_TIMEOUT: 'AST_DSH_TIMEOUT',
   AST_DSH_CANCELLED: 'AST_DSH_CANCELLED',
@@ -139,6 +142,24 @@ export interface DshSessionOptions {
   readonly spawnImpl?: DshSpawnImpl
   readonly env?: Readonly<Record<string, string | undefined>>
   readonly sessionId?: string
+  /**
+   * Restore an existing persisted session before any `session/prompt`:
+   * initialize -> session/resume {sessionId} -> prompt. Requires an explicit
+   * `sessionId` and persistent `dshHome`; failure is fail-loud.
+   */
+  readonly resume?: boolean
+  /** Extra `--patch` YAML files appended after the role patch. */
+  readonly extraPatchFiles?: readonly string[]
+  /** Extra `--patch` YAML texts appended after the role patch (written to temp files). */
+  readonly extraPatches?: readonly string[]
+  /** Override DSH_AGENTS_HOME; persistent sessions default under `dshHome`. */
+  readonly agentsHome?: string
+  /**
+   * Inject the coordinator-only ast_delegate MCP client row via a launch patch
+   * that restates the complete coordinator preset. Requires `AST_DELEGATE_TOKEN`
+   * in the child env (referenced, never written to disk).
+   */
+  readonly delegateMcp?: DelegateMcpLaunchOptions
   readonly requestTimeoutMs?: number
   readonly initializeTimeoutMs?: number
   readonly promptTimeoutMs?: number
@@ -403,6 +424,24 @@ export function spawnDshRoleProcess(options: DshSessionOptions): DshRoleProcessH
     )
   }
   const presetId = resolveRolePresetId(options.roleId)
+  const explicitSessionId = options.sessionId?.trim()
+  const explicitDshHome = options.dshHome?.trim()
+  if (options.resume === true) {
+    if (explicitSessionId === undefined || explicitSessionId.length === 0) {
+      throw new DshSessionError(
+        DSH_SESSION_ERROR_CODES.AST_DSH_CONFIG_INVALID,
+        'resume=true 需要显式传入持久 sessionId',
+        { details: { resume: true } },
+      )
+    }
+    if (explicitDshHome === undefined || explicitDshHome.length === 0) {
+      throw new DshSessionError(
+        DSH_SESSION_ERROR_CODES.AST_DSH_CONFIG_INVALID,
+        'resume=true 需要显式传入持久 dshHome',
+        { details: { resume: true, sessionId: explicitSessionId } },
+      )
+    }
+  }
   const routeName = options.routeName ?? DEFAULT_RELAY_ROUTE
   const explicitModel = options.model?.trim()
   const model =
@@ -432,6 +471,76 @@ export function spawnDshRoleProcess(options: DshSessionOptions): DshRoleProcessH
   const realSpawn = options.spawnImpl === undefined
   const verifyDsh = options.verifyDsh ?? realSpawn
   const baseEnv: NodeJS.ProcessEnv = { ...process.env, ...(options.env ?? {}) }
+
+  const extraPatchFiles: string[] = []
+  for (const rawFile of options.extraPatchFiles ?? []) {
+    const trimmed = rawFile.trim()
+    if (trimmed.length === 0) {
+      throw new DshSessionError(DSH_SESSION_ERROR_CODES.AST_DSH_CONFIG_INVALID, 'extraPatchFiles 不能为空路径')
+    }
+    const file = resolve(trimmed)
+    if (!existsSync(file)) {
+      throw new DshSessionError(
+        DSH_SESSION_ERROR_CODES.AST_DSH_CONFIG_INVALID,
+        `extraPatchFiles 不存在：${file}`,
+        { details: { extraPatchFile: file } },
+      )
+    }
+    extraPatchFiles.push(file)
+  }
+  for (const [index, patch] of (options.extraPatches ?? []).entries()) {
+    if (typeof patch !== 'string' || patch.trim().length === 0) {
+      throw new DshSessionError(
+        DSH_SESSION_ERROR_CODES.AST_DSH_CONFIG_INVALID,
+        `extraPatches[${index}] 不能为空`,
+        { details: { index } },
+      )
+    }
+  }
+
+  let delegateMcpPatchText: string | undefined
+  let delegateEnv: NodeJS.ProcessEnv | undefined
+  if (options.delegateMcp !== undefined) {
+    if (options.manifest.hierarchy.coordinator !== options.roleId) {
+      throw new DshSessionError(
+        DSH_SESSION_ERROR_CODES.AST_DSH_CONFIG_INVALID,
+        `delegateMcp 只挂给协调者角色 ${options.manifest.hierarchy.coordinator}，不能用于 ${options.roleId}`,
+        { details: { roleId: options.roleId, coordinator: options.manifest.hierarchy.coordinator } },
+      )
+    }
+    delegateEnv = { ...baseEnv, ...(options.delegateMcp.env ?? {}) }
+    const tokenValue = delegateEnv[DELEGATE_TOKEN_ENV]
+    if (typeof tokenValue !== 'string' || tokenValue.trim().length === 0) {
+      throw new DshSessionError(
+        DSH_SESSION_ERROR_CODES.AST_DSH_CONFIG_INVALID,
+        `delegateMcp 需要环境变量 ${DELEGATE_TOKEN_ENV}（token 只放在子进程环境，不落盘）`,
+        { details: { env: DELEGATE_TOKEN_ENV } },
+      )
+    }
+    try {
+      delegateMcpPatchText = renderCeoDelegateMcpPatch(options.manifest, {
+        ...(options.delegateMcp.url !== undefined ? { url: options.delegateMcp.url } : {}),
+        env: delegateEnv,
+        ...(options.delegateMcp.toolCallTimeoutMs !== undefined
+          ? { toolCallTimeoutMs: options.delegateMcp.toolCallTimeoutMs }
+          : {}),
+        ...(options.delegateMcp.childRunTimeoutMs !== undefined
+          ? { childRunTimeoutMs: options.delegateMcp.childRunTimeoutMs }
+          : {}),
+      })
+    } catch (error) {
+      const causeCode = typeof (error as { code?: unknown })?.code === 'string' ? (error as { code: string }).code : undefined
+      throw new DshSessionError(
+        DSH_SESSION_ERROR_CODES.AST_DSH_CONFIG_INVALID,
+        error instanceof Error ? error.message : 'ast_delegate MCP launch patch 无效',
+        {
+          cause: error,
+          ...(causeCode !== undefined ? { details: { causeCode } } : {}),
+        },
+      )
+    }
+  }
+
   if (verifyDsh) {
     const probed = probeDsh({ dshBin, env: baseEnv })
     if (!probed.found) {
@@ -456,8 +565,15 @@ export function spawnDshRoleProcess(options: DshSessionOptions): DshRoleProcessH
   }
 
   try {
-    const createdHome = options.dshHome === undefined
-    const dshHome = createdHome ? join(tempDir, 'dsh-home') : resolve(options.dshHome as string)
+    const createdHome = explicitDshHome === undefined || explicitDshHome.length === 0
+    const dshHome = createdHome ? join(tempDir, 'dsh-home') : resolve(explicitDshHome)
+    const explicitAgentsHome = options.agentsHome?.trim()
+    const agentsHome =
+      explicitAgentsHome !== undefined && explicitAgentsHome.length > 0
+        ? resolve(explicitAgentsHome)
+        : createdHome
+          ? join(tempDir, 'agents-home')
+          : join(dshHome, 'agents-home')
     if (realSpawn) {
       if (createdHome) {
         const initialized = initProfile({
@@ -481,14 +597,27 @@ export function spawnDshRoleProcess(options: DshSessionOptions): DshRoleProcessH
         )
       }
     }
+    mkdirSync(agentsHome, { recursive: true })
 
     const patchPath = join(tempDir, `role-${options.roleId}.patch.yml`)
     writeFileSync(patchPath, patchText, { encoding: 'utf8', mode: 0o600 })
+    const patchPaths: string[] = [patchPath]
+    if (delegateMcpPatchText !== undefined) {
+      const delegatePatchPath = join(tempDir, `delegate-mcp-${options.roleId}.patch.yml`)
+      writeFileSync(delegatePatchPath, delegateMcpPatchText, { encoding: 'utf8', mode: 0o600 })
+      patchPaths.push(delegatePatchPath)
+    }
+    patchPaths.push(...extraPatchFiles)
+    for (const [index, patch] of (options.extraPatches ?? []).entries()) {
+      const extraPath = join(tempDir, `extra-${index + 1}.patch.yml`)
+      writeFileSync(extraPath, patch, { encoding: 'utf8', mode: 0o600 })
+      patchPaths.push(extraPath)
+    }
 
     const env: NodeJS.ProcessEnv = {
-      ...baseEnv,
+      ...(delegateEnv ?? baseEnv),
       DSH_HOME: dshHome,
-      DSH_AGENTS_HOME: join(tempDir, 'agents-home'),
+      DSH_AGENTS_HOME: agentsHome,
       DSH_TELEMETRY_DISABLED: '1',
     }
     // dsh plugins resolve AGI skill/manifest files from env; in a packaged
@@ -506,7 +635,8 @@ export function spawnDshRoleProcess(options: DshSessionOptions): DshRoleProcessH
     if ((env.AST_MANIFEST_PATH === undefined || env.AST_MANIFEST_PATH.trim().length === 0) && existsSync(defaultManifestPath)) {
       env.AST_MANIFEST_PATH = defaultManifestPath
     }
-    const args = ['--profile', options.profile, '--patch', patchPath]
+    const args = ['--profile', options.profile]
+    for (const patch of patchPaths) args.push('--patch', patch)
     let child: DshChildLike
     try {
       child = realSpawn
@@ -735,12 +865,48 @@ export class DshSession implements DshSessionLike {
         )
       }
       this.initialized = true
+      if (this.options.resume === true) {
+        await this.resumeSession()
+      }
       this.state = 'ready'
       this.emitStatus('running')
     } catch (error) {
       const err = asDshError(error, DSH_SESSION_ERROR_CODES.AST_DSH_SPAWN_FAILED, 'dsh initialize failed')
       this.recordFailure(err)
       throw err
+    }
+  }
+
+  /**
+   * Restore a persisted session. dsh requires an explicit `session/resume`
+   * before `session/prompt` on a new process; any failure is fail-loud and
+   * never falls back to creating a replacement session.
+   */
+  private async resumeSession(): Promise<void> {
+    try {
+      await this.request('session/resume', { sessionId: this.sessionId }, this.requestTimeoutMs)
+    } catch (error) {
+      const cause = error instanceof DshSessionError ? error : undefined
+      const causeCode = cause?.code
+      const rpcCode =
+        cause?.details !== undefined && typeof cause.details.rpcCode === 'number'
+          ? cause.details.rpcCode
+          : undefined
+      const upstreamMessage =
+        cause?.message ?? (error instanceof Error ? error.message : String(error))
+      throw new DshSessionError(
+        DSH_SESSION_ERROR_CODES.AST_DSH_RESUME_FAILED,
+        `会话无法恢复（session=${this.sessionId}）：${upstreamMessage}；请使用 /new 新建会话`,
+        {
+          cause: error,
+          details: {
+            sessionId: this.sessionId,
+            resume: true,
+            ...(causeCode !== undefined ? { causeCode } : {}),
+            ...(rpcCode !== undefined ? { rpcCode } : {}),
+          },
+        },
+      )
     }
   }
 

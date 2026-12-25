@@ -2,9 +2,9 @@
  * Reproducible offline demo for `ast run` (T4.2 / CP4).
  *
  * Copies examples/project-overlay into a fresh temp workspace, runs a mock
- * end-to-end run (fixed valid routing decision + MockExecutor), prints the
- * routing hypothesis / plan / skills / events / receipt, then removes the temp
- * workspace. No network, no dsh, no paid model calls.
+ * end-to-end run (one-shot CEO chatTurn with a scripted mock session), prints
+ * the turn / delegations / events / receipt, then removes the temp workspace.
+ * No network, no dsh, no paid model calls.
  *
  * Usage: pnpm demo:ast-run [--keep]
  */
@@ -13,7 +13,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, 
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { validateReceipt } from '@ast/contracts'
+import { validateReceipt } from '../packages/conductor/src/run/receipt.js'
 import { runRun } from '../packages/cli/src/commands/run.js'
 
 const scriptDir = dirname(fileURLToPath(import.meta.url))

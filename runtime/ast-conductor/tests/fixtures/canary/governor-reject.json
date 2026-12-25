@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "decision": "reject",
   "rationale": "Manager 交付物缺少可复核的执行证据，拒绝放行并升级风险",
-  "reviewedArtifacts": ["ceo-decision.json", "manager-output.json"],
+  "reviewedArtifacts": ["manager-output.json"],
   "checks": [
     {
       "name": "evidence_complete",

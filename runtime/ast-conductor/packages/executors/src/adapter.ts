@@ -1,4 +1,5 @@
 import type { TaskPacket } from '@ast/contracts'
+import type { DelegateMcpLaunchOptions } from '@ast/runtime-dsh/delegate-mcp'
 
 /**
  * Platform-neutral executor boundary. The conductor schedules TaskPackets
@@ -18,6 +19,7 @@ export const EXECUTOR_ERROR_CODES = {
   CANCELLED: 'AST_EXECUTOR_CANCELLED',
   TIMEOUT: 'AST_EXECUTOR_TIMEOUT',
   SESSION_FAILED: 'AST_EXECUTOR_SESSION_FAILED',
+  RESUME_FAILED: 'AST_EXECUTOR_RESUME_FAILED',
   SESSION_CLOSED: 'AST_EXECUTOR_SESSION_CLOSED',
   INVALID_SESSION: 'AST_EXECUTOR_INVALID_SESSION',
   INVALID_STATE: 'AST_EXECUTOR_INVALID_STATE',
@@ -114,6 +116,20 @@ export interface ExecutorSessionInput {
   readonly model?: string
   readonly signal?: AbortSignal
   readonly metadata?: Readonly<Record<string, unknown>>
+  /** Persistent DSH_HOME for resumable sessions; overrides the executor default. */
+  readonly dshHome?: string
+  /** Explicit session id persisted by the caller; required when `resume` is true. */
+  readonly sessionId?: string
+  /** Restore an existing persisted session before the first prompt (fail-loud). */
+  readonly resume?: boolean
+  /** Extra `--patch` YAML texts appended for this session. */
+  readonly extraPatches?: readonly string[]
+  /** Extra `--patch` YAML files appended for this session. */
+  readonly extraPatchFiles?: readonly string[]
+  /** Override DSH_AGENTS_HOME; persistent sessions default under `dshHome`. */
+  readonly agentsHome?: string
+  /** Coordinator-only ast_delegate MCP launch patch options. */
+  readonly delegateMcp?: DelegateMcpLaunchOptions
 }
 
 export interface ExecutorSession {

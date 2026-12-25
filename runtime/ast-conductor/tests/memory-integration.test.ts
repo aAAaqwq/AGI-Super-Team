@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
-import { validateMemoryEntry, validateRuntimeManifest, type MemoryEntry, type RoutingDecision, type RuntimeManifest } from '@ast/contracts'
+import { validateMemoryEntry, validateRuntimeManifest, type MemoryEntry, type RuntimeManifest } from '@ast/contracts'
 import {
   MEMORY_ERROR_CODES,
   SqliteMemoryStore,
@@ -56,20 +56,6 @@ function tempFixture(): { root: string; workspace: string; home: string; runRoot
   }
 }
 
-function stubDecision(): RoutingDecision {
-  return {
-    schemaVersion: 1,
-    intent: 'memory-review',
-    primary: manifest.hierarchy.coordinator,
-    supporting: [],
-    team_size: 1,
-    escalation_reason: null,
-    confidence: 1,
-    assumption: null,
-    policy_hash: manifest.sources.policy_hash,
-  }
-}
-
 function makeConductor(
   runRoot: string,
   memory?: Parameters<typeof createConductor>[0]['memory'],
@@ -78,7 +64,6 @@ function makeConductor(
     manifest,
     executor: new MockExecutor(),
     runRoot,
-    router: { route: async () => stubDecision() },
     ...(memory !== undefined ? { memory } : {}),
   })
 }

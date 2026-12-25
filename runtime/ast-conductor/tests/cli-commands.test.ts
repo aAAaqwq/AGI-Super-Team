@@ -106,7 +106,7 @@ describe('ast receipts show', () => {
     expect(plain.stdout()).not.toMatch(ANSI_RE)
     expect(plain.stdout()).toContain(`运行回执：${runId}`)
     expect(plain.stdout()).toContain('status: pending')
-    expect(plain.stdout()).toContain('agents_invoked: ceo, cto')
+    expect(plain.stdout()).toContain('agents_invoked: ceo')
     expect(plain.stdout()).toContain('approvals: (none)')
 
     const jsonCapture = captureIo()
@@ -129,7 +129,7 @@ describe('ast receipts show', () => {
     expect(parsed.eventsCount).toBeGreaterThan(0)
     expect(parsed.receipt.status).toBe('pending')
     expect(parsed.receipt.run_id).toBe(runId)
-    expect(parsed.receipt.agents_invoked).toEqual(['ceo', 'cto'])
+    expect(parsed.receipt.agents_invoked).toEqual(['ceo'])
   })
 
   it('returns human text + AST code for missing runs and machine JSON on --json', async () => {

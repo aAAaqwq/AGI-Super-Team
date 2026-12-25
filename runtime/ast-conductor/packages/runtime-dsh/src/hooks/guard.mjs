@@ -9,6 +9,12 @@
  * only add approvals/narrow declared tools, never relax the manifest policy.
  */
 
+import {
+  DELEGATE_MCP_TOOLS,
+  delegateMcpToolsForRole,
+  isDelegateMcpToolForRole,
+} from '../delegate-mcp.mjs'
+
 const POLICY_ACTIONS = new Set(['tool', 'skill', 'subagent', 'model', 'file'])
 const DEFAULT_SKILL_TOOLS = ['skill']
 const DEFAULT_SUBAGENT_TOOLS = ['subagent']
@@ -185,6 +191,12 @@ export function createPolicyEvaluator(manifest, options = {}) {
 
   function isDeclaredTool(role, toolName) {
     if (allowUndeclaredTools) return true
+    // ast_delegate MCP tools are intrinsic to the coordinator preset and derive
+    // from one shared module. Non-coordinators stay denied even if a config
+    // accidentally declares the names globally.
+    if (DELEGATE_MCP_TOOLS.includes(toolName)) {
+      return isDelegateMcpToolForRole(manifest, role, toolName)
+    }
     return scopedContains(declaredTools, role, toolName)
   }
 
@@ -358,7 +370,7 @@ export function createPolicyEvaluator(manifest, options = {}) {
 
   function declaredToolsFor(role) {
     const roleTools = declaredTools.byRole.get(role)
-    return [...new Set([...declaredTools.global, ...(roleTools ?? [])])]
+    return [...new Set([...declaredTools.global, ...(roleTools ?? []), ...delegateMcpToolsForRole(manifest, role)])]
   }
 
   return {

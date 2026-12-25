@@ -3,12 +3,12 @@ import {
   AST_ERROR_CODES,
   AstError,
   PolicyConfigSchema,
-  validateReceipt,
   type PolicyConfig,
   type Receipt,
   type ReceiptApproval,
   type RuntimeManifest,
 } from '@ast/contracts'
+import { validateReceipt } from '../run/receipt.js'
 
 /**
  * Human approval gate for irreversible actions (SPEC §0.6, §5.2 step 7; T5.3).
