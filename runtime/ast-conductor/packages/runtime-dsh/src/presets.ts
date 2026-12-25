@@ -1,8 +1,10 @@
 /**
  * Role agent preset generator for @ast/runtime-dsh.
  *
- * One `ast-<role>` dsh agent-preset declaration per canonical AGI role, derived
- * only from the generated runtime-manifest. Generated files live under
+ * One `ast-<role>` dsh agent-preset declaration per canonical AGI role plus one
+ * leaf preset per manifest specialist, derived only from the generated
+ * runtime-manifest. Specialists stay outside `manifest.roles` / `roster`; their
+ * presets are leaf-shaped (no tool-subagent). Generated files live under
  * packages/runtime-dsh/presets/ and are applied by the bundle's
  * `dsh.bundle.patch` list (see package.json). Regeneration is deterministic and
  * idempotent; nothing here writes SKILL.md or the AGI source tree.
@@ -10,7 +12,12 @@
 
 import { existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
-import { validateRuntimeManifest, type Role, type RuntimeManifest } from '@ast/contracts'
+import {
+  validateRuntimeManifest,
+  type Role,
+  type RuntimeManifest,
+  type SpecialistEntry,
+} from '@ast/contracts'
 import {
   AST_PRESET_PREFIX,
   SUBAGENT_PROVIDER,
@@ -398,6 +405,159 @@ export function buildRolePresetConfig(manifest: RuntimeManifest, role: Role, ind
   }
 }
 
+export interface SpecialistPresetEntry {
+  readonly parentId: string
+  readonly specialist: SpecialistEntry
+}
+
+function bulletLines(items: readonly string[]): string {
+  return items.length === 0 ? '- (无)' : items.map((item) => `- ${item}`).join('\n')
+}
+
+export function buildSpecialistPersona(
+  manifest: RuntimeManifest,
+  specialist: SpecialistEntry,
+  parentId: string,
+  presetId: string = presetIdForRole(specialist.id),
+): string {
+  const parentRole = manifest.roles.find((role) => role.id === parentId)
+  const parentLabel =
+    parentRole === undefined
+      ? `manager ${parentId}`
+      : `${parentRole.name}（manager: ${parentId}）`
+  const lines = [
+    `你是 AGI-Super-Team 的 ${specialist.name}（specialist ID: ${specialist.id}），由 AST Conductor 的 ${presetId} preset 启动，由 ${parentLabel}调用。`,
+    `身份: ${specialist.name} (role: ${specialist.id})`,
+    `focus: ${specialist.trigger}`,
+    `outputs（交付型任务才产出以下 outputs 交付物；是否属于交付型任务由你判断）:\n${bulletLines(specialist.outputs)}`,
+    `boundary: ${specialist.boundary}`,
+    `do_not_use_when: ${specialist.do_not_use_when}`,
+    `required_inputs:\n${bulletLines(specialist.required_inputs)}`,
+    `acceptance:\n${bulletLines(specialist.acceptance)}`,
+    `partners: ${specialist.partners.length > 0 ? specialist.partners.join(', ') : '(无)'}`,
+    `职责边界: 你是被 ${parentLabel}调用的叶子专家，不能再委派其他角色或专家；只完成本专业范围内的交付物，遇到越界任务如实说明，交由所属 manager 或 CEO 协调。`,
+    '只使用当前角色 scope 内由 AST skill provider 提供的 skill；不要加载或声称使用白名单之外的 skill，也不要越权代替其他角色作决定。',
+  ]
+  return lines.join('\n')
+}
+
+function orderedSpecialists(manifest: RuntimeManifest): SpecialistPresetEntry[] {
+  const entries: SpecialistPresetEntry[] = []
+  const seen = new Set<string>()
+  for (const [parentId, group] of Object.entries(manifest.specialists)) {
+    for (const specialist of group.specialists) {
+      if (seen.has(specialist.id)) {
+        throw new Error(`duplicate specialist id in manifest: ${specialist.id}`)
+      }
+      seen.add(specialist.id)
+      entries.push({ parentId, specialist })
+    }
+  }
+  return entries.sort((left, right) => left.specialist.id.localeCompare(right.specialist.id))
+}
+
+function buildSpecialistPresetConfig(
+  manifest: RuntimeManifest,
+  entry: SpecialistPresetEntry,
+  order: number,
+): RolePresetConfig {
+  const { parentId, specialist } = entry
+  const presetId = presetIdForRole(specialist.id)
+  const persona = buildSpecialistPersona(manifest, specialist, parentId, presetId)
+  const plugins: YamlValue[] = [
+    {
+      id: 'persona',
+      name: '@deepseek-ai/dsh-persona',
+      config: { prefix: persona },
+    },
+    {
+      id: 'ast-role',
+      name: ROLE_PLUGIN_PACKAGE,
+      config: {
+        role: specialist.id,
+        preset: presetId,
+        skills: {
+          required: [],
+          optional: [],
+          harnessSpecific: [],
+          recommendedExternal: [],
+        },
+      },
+    },
+    {
+      id: 'skill-filesystem',
+      name: '@deepseek-ai/dsh-skill-filesystem',
+      config: {
+        includeDefaultRoots: false,
+        customSkillDirs: [],
+        watch: false,
+      },
+    },
+    {
+      id: 'tool-skill',
+      name: '@deepseek-ai/dsh-tool-skill',
+    },
+    buildCompactionGroup(),
+  ]
+  return {
+    id: presetId,
+    name: specialist.name,
+    description: specialist.trigger,
+    order,
+    plugins,
+  }
+}
+
+function buildSpecialistPreset(
+  manifest: RuntimeManifest,
+  entry: SpecialistPresetEntry,
+  index: number,
+): RolePreset {
+  const { specialist } = entry
+  const presetId = presetIdForRole(specialist.id)
+  const order = presetOrder(index)
+  const persona = buildSpecialistPersona(manifest, specialist, entry.parentId, presetId)
+  const delegation = buildRoleDelegationPolicy(manifest, specialist.id)
+  const skills: RolePresetSkills = {
+    required: [],
+    optional: [],
+    harnessSpecific: [],
+    recommendedExternal: [],
+  }
+  const config = buildSpecialistPresetConfig(manifest, entry, order)
+  const declaration: YamlValue = [
+    {
+      insert: [
+        {
+          id: `preset-${presetId}`,
+          name: AGENT_PRESET_PACKAGE,
+          config,
+        },
+      ],
+    },
+  ]
+  const sourceCommit = manifest.source.commit.slice(0, 12)
+  const content = [
+    `# ${PRESET_GENERATED_HEADER}`,
+    `# Source: packages/contracts/generated/runtime-manifest.json (${manifest.source.repo}@${sourceCommit}, contract_hash=${manifest.contract_hash})`,
+    `# Specialist preset ${presetId}: ${specialist.name} (specialist=${specialist.id}, parent=${entry.parentId})`,
+    toYaml(declaration).trimEnd(),
+    '',
+  ].join('\n')
+  return {
+    roleId: specialist.id,
+    presetId,
+    order,
+    name: specialist.name,
+    description: specialist.trigger,
+    persona,
+    skills,
+    delegation,
+    relativePath: `presets/${presetFilenameForRole(specialist.id)}`,
+    content,
+  }
+}
+
 function buildPreset(manifest: RuntimeManifest, role: Role, index: number): RolePreset {
   const presetId = presetIdForRole(role.id)
   const order = presetOrder(index)
@@ -440,7 +600,19 @@ function buildPreset(manifest: RuntimeManifest, role: Role, index: number): Role
 
 export function buildRolePresets(manifest: RuntimeManifest): RolePreset[] {
   const roles = orderedCanonicalRoles(manifest)
-  return roles.map((role, index) => buildPreset(manifest, role, index))
+  const canonicalPresets = roles.map((role, index) => buildPreset(manifest, role, index))
+  const canonicalIds = new Set(roles.map((role) => role.id))
+  const specialists = orderedSpecialists(manifest)
+  for (const entry of specialists) {
+    if (canonicalIds.has(entry.specialist.id)) {
+      throw new Error(`specialist id collides with canonical role id: ${entry.specialist.id}`)
+    }
+    assertRoleId(entry.specialist.id)
+  }
+  const specialistPresets = specialists.map((entry, index) =>
+    buildSpecialistPreset(manifest, entry, roles.length + index),
+  )
+  return [...canonicalPresets, ...specialistPresets]
 }
 
 /** Per-role process launch patch: `dsh --profile ast-conductor --patch <this file>`. */

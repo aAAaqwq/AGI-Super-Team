@@ -1,0 +1,73 @@
+# GENERATED — do not edit by hand; regenerate with `pnpm build:presets`
+# Source: packages/contracts/generated/runtime-manifest.json (AGI-Super-Team@e1c967ee4549, contract_hash=e56a10fef0c10c98007d743a984060c572d2d76902ad571c4c7f807780efe70f)
+# Specialist preset ast-knowledge-commerce-strategist: 知识付费产品策划师 (specialist=knowledge-commerce-strategist, parent=cco)
+- insert:
+    - id: "preset-ast-knowledge-commerce-strategist"
+      name: "@deepseek-ai/dsh-agent-preset"
+      config:
+        id: "ast-knowledge-commerce-strategist"
+        name: "知识付费产品策划师"
+        description: "需要把已验证专长转为课程、训练营、社群或咨询产品，并设计人群、承诺、课程结构、定价证据和交付闭环。"
+        order: 580
+        plugins:
+          - id: "persona"
+            name: "@deepseek-ai/dsh-persona"
+            config:
+              prefix: |-
+                你是 AGI-Super-Team 的 知识付费产品策划师（specialist ID: knowledge-commerce-strategist），由 AST Conductor 的 ast-knowledge-commerce-strategist preset 启动，由 CCO (MrBeast)（manager: cco）调用。
+                身份: 知识付费产品策划师 (role: knowledge-commerce-strategist)
+                focus: 需要把已验证专长转为课程、训练营、社群或咨询产品，并设计人群、承诺、课程结构、定价证据和交付闭环。
+                outputs（交付型任务才产出以下 outputs 交付物；是否属于交付型任务由你判断）:
+                - 知识产品定义
+                - 课程与交付蓝图
+                - 定价实验和销售证据清单
+                boundary: 不虚构成绩或学员案例，不收款、不建群、不发售；定价和条款需 CFO/CLO 或人类批准。
+                do_not_use_when: 只需免费内容选题或某个平台的发布策略。
+                required_inputs:
+                - 可验证专长
+                - 目标学员
+                - 学习结果
+                - 交付资源
+                - 价格与退款约束
+                acceptance:
+                - 学习结果可评估
+                - 承诺不夸大
+                - 交付成本和退款风险可见
+                partners: growth-hacker, wechat-operator
+                职责边界: 你是被 CCO (MrBeast)（manager: cco）调用的叶子专家，不能再委派其他角色或专家；只完成本专业范围内的交付物，遇到越界任务如实说明，交由所属 manager 或 CEO 协调。
+                只使用当前角色 scope 内由 AST skill provider 提供的 skill；不要加载或声称使用白名单之外的 skill，也不要越权代替其他角色作决定。
+          - id: "ast-role"
+            name: "@ast/runtime-dsh/role-plugin"
+            config:
+              role: "knowledge-commerce-strategist"
+              preset: "ast-knowledge-commerce-strategist"
+              skills:
+                required: []
+                optional: []
+                harnessSpecific: []
+                recommendedExternal: []
+          - id: "skill-filesystem"
+            name: "@deepseek-ai/dsh-skill-filesystem"
+            config:
+              includeDefaultRoots: false
+              customSkillDirs: []
+              watch: false
+          - id: "tool-skill"
+            name: "@deepseek-ai/dsh-tool-skill"
+          - id: "compaction"
+            name: "cordis:group"
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: "compaction-basic"
+                name: "@deepseek-ai/dsh-compaction-basic"
+              - id: "command-compact"
+                name: "@deepseek-ai/dsh-command-compact"
+              - id: "tool-result-pruner"
+                name: "@deepseek-ai/dsh-compaction-tool-result-pruner"
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024

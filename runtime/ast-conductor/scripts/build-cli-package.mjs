@@ -289,7 +289,7 @@ ast chat
 - \`dist/ast.mjs\`：单文件 CLI（\`ink\` / \`react\` / \`zod\` 作为外部精确版本依赖安装）
 - \`packages/contracts/generated/runtime-manifest.json\`：AGI 快照 manifest（contract_hash=\`${manifest.contract_hash.slice(0, 12)}…\`，${manifest.inventory.roles} roles / ${manifest.inventory.skills} skills）
 - \`config/policy/default-policy.json\`、\`config/schemas/*.schema.json\`
-- \`packages/runtime-dsh/\`：dsh profile 模板、14 个角色 preset、Cordis host plugin、hooks 与 skill provider
+- \`packages/runtime-dsh/\`：dsh profile 模板、106 个 preset（14 canonical + 92 specialist）、Cordis host plugin、hooks 与 skill provider
 - \`skills/\`、\`agents/\`：来自 git 干净树的 AGI 快照（与 manifest sha256 一致）
 - \`README.md\`、\`LICENSE\`（MIT）
 

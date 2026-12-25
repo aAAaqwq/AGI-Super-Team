@@ -8,12 +8,18 @@
  * `[可调用]` markers in role system prompts all derive from this module.
  *
  * Rules (derived only from the canonical runtime manifest):
- *   - who may delegate (coordinator + managers; leaves and Governor never),
+ *   - who may delegate (coordinator + managers; leaves, specialists and
+ *     Governor never),
  *   - which manifest targets each caller may reach (coordinator: any other
  *     canonical roster role; manager: `role_refs` + direct `subagents`),
- *   - which of those targets have an `ast-<role>` dsh preset available,
+ *   - which of those targets have an `ast-<role>` dsh preset available
+ *     (canonical roles + all manifest specialists),
  *   - the absolute `maxDepth` cap (hierarchy + policy + specialist group),
  *   - per-role/tree concurrency limits.
+ *
+ * Specialists stay out of `manifest.roles` / `manifest.roster` (roster semantics
+ * and team-section counts are canonical-only), but are resolvable leaf roles:
+ * each gets an `ast-<id>` preset and is accepted as a leaf caller/target.
  */
 
 /** Prefix shared by every generated dsh role preset id (`ast-<role>`). */
@@ -42,6 +48,26 @@ export function presetIdForRoleId(roleId) {
   return `${AST_PRESET_PREFIX}${roleId}`
 }
 
+/** Specialist ids derived from `manifest.specialists[*].specialists[*].id`. */
+export function specialistIds(manifest) {
+  const groups = isRecord(manifest?.specialists) ? manifest.specialists : {}
+  const ids = []
+  for (const group of Object.values(groups)) {
+    if (!isRecord(group) || !Array.isArray(group.specialists)) continue
+    for (const specialist of group.specialists) {
+      if (isRecord(specialist) && typeof specialist.id === 'string' && specialist.id.length > 0) {
+        ids.push(specialist.id)
+      }
+    }
+  }
+  return ids
+}
+
+/** True when `roleId` is one of the manifest's leaf specialists (not a roster role). */
+export function isSpecialist(manifest, roleId) {
+  return typeof roleId === 'string' && roleId.length > 0 && specialistIds(manifest).includes(roleId)
+}
+
 function manifestMaxDepth(manifest) {
   const preset = manifest?.policy?.presets?.[manifest?.policy?.preset]
   return Math.min(
@@ -54,19 +80,21 @@ function manifestMaxDepth(manifest) {
 
 function availablePresetSet(manifest, options) {
   if (options?.availablePresetIds !== undefined) return new Set(options.availablePresetIds)
-  return new Set(
-    manifest.roles
+  return new Set([
+    ...manifest.roles
       // A role without an explicit origin is a local/synthetic manifest role and
       // gets an ast-<id> preset just like canonical roles.
       .filter((role) => role.origin === undefined || role.origin === 'canonical')
       .map((role) => presetIdForRoleId(role.id)),
-  )
+    ...specialistIds(manifest).map((id) => presetIdForRoleId(id)),
+  ])
 }
 
 function roleKindOf(manifest, roleId) {
   if (roleId === manifest.hierarchy.coordinator) return 'coordinator'
   if (roleId === GOVERNOR_ROLE_ID) return 'governor'
   if (Object.prototype.hasOwnProperty.call(manifest.hierarchy.managers ?? {}, roleId)) return 'manager'
+  if (isSpecialist(manifest, roleId)) return 'specialist'
   return 'leaf'
 }
 
@@ -87,7 +115,7 @@ function manifestTargetsFor(manifest, roleId, kind) {
 }
 
 function maxDepthFor(manifest, roleId, kind) {
-  if (kind === 'leaf' || kind === 'governor') return 0
+  if (kind === 'leaf' || kind === 'governor' || kind === 'specialist') return 0
   const manifestDepth = manifestMaxDepth(manifest)
   if (kind === 'coordinator') return manifestDepth
   const group = manifest.specialists?.[roleId]
@@ -107,7 +135,8 @@ function maxConcurrentChildrenFor(manifest, roleId, kind) {
 }
 
 export function buildRoleDelegationPolicy(manifest, roleId, options = {}) {
-  if (!Array.isArray(manifest?.roster?.ids) || !manifest.roster.ids.includes(roleId)) {
+  const isRosterRole = Array.isArray(manifest?.roster?.ids) && manifest.roster.ids.includes(roleId)
+  if (!isRosterRole && !isSpecialist(manifest, roleId)) {
     const error = new Error(`Unknown role for delegation policy: ${roleId}`)
     error.code = 'AST_UNKNOWN_ROLE'
     throw error
@@ -121,7 +150,7 @@ export function buildRoleDelegationPolicy(manifest, roleId, options = {}) {
       .filter((presetId) => presetsAvailable.has(presetId)),
   )].sort()
   const maxDepth = maxDepthFor(manifest, roleId, kind)
-  const canDelegate = kind !== 'leaf' && kind !== 'governor' && maxDepth > 0 && allowedTargets.length > 0
+  const canDelegate = (kind === 'coordinator' || kind === 'manager') && maxDepth > 0 && allowedTargets.length > 0
   // The coordinator delegates through conductor's ast_delegate MCP tool, not
   // dsh's native tool-subagent; managers keep the native subagent row.
   // allowedAgentPresets still lists the coordinator's legal targets: it drives
@@ -147,7 +176,8 @@ export function buildRoleDelegationPolicy(manifest, roleId, options = {}) {
 
 export function buildRoleDelegationPolicies(manifest, options = {}) {
   const policies = {}
-  for (const roleId of [...manifest.roster.ids].sort()) {
+  const ids = [...new Set([...manifest.roster.ids, ...specialistIds(manifest)])].sort()
+  for (const roleId of ids) {
     policies[roleId] = buildRoleDelegationPolicy(manifest, roleId, options)
   }
   return policies
@@ -158,10 +188,11 @@ export function buildRoleDelegationPolicies(manifest, options = {}) {
  * (`ast-cto`) and return the underlying role id when known.
  */
 export function normalizeTargetRole(manifest, targetRole) {
-  if (manifest.roster.ids.includes(targetRole)) return targetRole
+  const isKnown = (roleId) => manifest.roster.ids.includes(roleId) || isSpecialist(manifest, roleId)
+  if (isKnown(targetRole)) return targetRole
   if (targetRole.startsWith(AST_PRESET_PREFIX)) {
     const stripped = targetRole.slice(AST_PRESET_PREFIX.length)
-    if (manifest.roster.ids.includes(stripped)) return stripped
+    if (isKnown(stripped)) return stripped
   }
   return targetRole
 }
@@ -182,7 +213,7 @@ export function evaluateDelegationAllowed(manifest, request, options = {}) {
   if (typeof targetRole !== 'string' || targetRole.length === 0) {
     return decisionDeny('AST_DELEGATION_FORBIDDEN', 'Delegation request requires targetRole')
   }
-  if (!manifest.roster.ids.includes(callerRole)) {
+  if (!manifest.roster.ids.includes(callerRole) && !isSpecialist(manifest, callerRole)) {
     return decisionDeny('AST_UNKNOWN_ROLE', `Unknown caller role: ${callerRole}`)
   }
   if (!isNonNegativeInteger(currentDepth)) {
@@ -203,6 +234,12 @@ export function evaluateDelegationAllowed(manifest, request, options = {}) {
     return decisionDeny(
       'AST_DELEGATION_FORBIDDEN',
       `Role ${callerRole} (governor) may not delegate`,
+    )
+  }
+  if (policy.kind === 'specialist') {
+    return decisionDeny(
+      'AST_DELEGATION_FORBIDDEN',
+      `Specialist role ${callerRole} may not delegate`,
     )
   }
   if (policy.kind === 'leaf' || !policy.canDelegate) {

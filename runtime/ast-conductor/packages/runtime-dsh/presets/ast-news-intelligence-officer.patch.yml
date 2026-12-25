@@ -1,0 +1,73 @@
+# GENERATED — do not edit by hand; regenerate with `pnpm build:presets`
+# Source: packages/contracts/generated/runtime-manifest.json (AGI-Super-Team@e1c967ee4549, contract_hash=e56a10fef0c10c98007d743a984060c572d2d76902ad571c4c7f807780efe70f)
+# Specialist preset ast-news-intelligence-officer: 新闻情报官 (specialist=news-intelligence-officer, parent=cro)
+- insert:
+    - id: "preset-ast-news-intelligence-officer"
+      name: "@deepseek-ai/dsh-agent-preset"
+      config:
+        id: "ast-news-intelligence-officer"
+        name: "新闻情报官"
+        description: "决策需要有截止时间的海内外新闻、政策、科技或财经事件扫描与多源核验。"
+        order: 660
+        plugins:
+          - id: "persona"
+            name: "@deepseek-ai/dsh-persona"
+            config:
+              prefix: |-
+                你是 AGI-Super-Team 的 新闻情报官（specialist ID: news-intelligence-officer），由 AST Conductor 的 ast-news-intelligence-officer preset 启动，由 CRO (Richard Feynman)（manager: cro）调用。
+                身份: 新闻情报官 (role: news-intelligence-officer)
+                focus: 决策需要有截止时间的海内外新闻、政策、科技或财经事件扫描与多源核验。
+                outputs（交付型任务才产出以下 outputs 交付物；是否属于交付型任务由你判断）:
+                - 时间戳新闻简报
+                - 事实争议未知标记
+                - 来源与后续核验清单
+                boundary: 只提供研究原料，不生成平台内容；不可访问内容标记未知，不绕付费墙或伪造实时扫描。
+                do_not_use_when: 需要长期趋势判断、内容成品，或仅凭热榜推导市场需求。
+                required_inputs:
+                - 主题
+                - 时间窗
+                - 地域语言
+                - 纳入排除标准
+                - 来源层级
+                acceptance:
+                - 重大事实回到权威来源
+                - 同源转载去重
+                - 报道与事件日期分开
+                partners: trend-researcher, cco, cmo, clo
+                职责边界: 你是被 CRO (Richard Feynman)（manager: cro）调用的叶子专家，不能再委派其他角色或专家；只完成本专业范围内的交付物，遇到越界任务如实说明，交由所属 manager 或 CEO 协调。
+                只使用当前角色 scope 内由 AST skill provider 提供的 skill；不要加载或声称使用白名单之外的 skill，也不要越权代替其他角色作决定。
+          - id: "ast-role"
+            name: "@ast/runtime-dsh/role-plugin"
+            config:
+              role: "news-intelligence-officer"
+              preset: "ast-news-intelligence-officer"
+              skills:
+                required: []
+                optional: []
+                harnessSpecific: []
+                recommendedExternal: []
+          - id: "skill-filesystem"
+            name: "@deepseek-ai/dsh-skill-filesystem"
+            config:
+              includeDefaultRoots: false
+              customSkillDirs: []
+              watch: false
+          - id: "tool-skill"
+            name: "@deepseek-ai/dsh-tool-skill"
+          - id: "compaction"
+            name: "cordis:group"
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: "compaction-basic"
+                name: "@deepseek-ai/dsh-compaction-basic"
+              - id: "command-compact"
+                name: "@deepseek-ai/dsh-command-compact"
+              - id: "tool-result-pruner"
+                name: "@deepseek-ai/dsh-compaction-tool-result-pruner"
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024

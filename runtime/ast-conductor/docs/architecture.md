@@ -117,7 +117,7 @@ runtime/ast-conductor/
 │  │  └─ diff.ts                    # canonical/vault 待审 unified diff（不落盘）
 │  ├─ runtime-dsh/
 │  │  ├─ profiles/ast-conductor/    # profile 模板
-│  │  ├─ presets/ast-*.patch.yml    # 14 个生成式角色 preset
+│  │  ├─ presets/ast-*.patch.yml    # 106 个生成式 preset（14 canonical + 92 specialist）
 │  │  ├─ src/profile.ts             # initProfile/checkProfile/probeDsh
 │  │  ├─ src/presets.ts             # preset 生成 + renderRoleDefaultPatch
 │  │  ├─ src/provider-config.ts     # models 配置合并/校验 + pi-ai provider patch
@@ -334,7 +334,7 @@ executeDecision(input)（ast_delegate 复用；无路由头）
 |---|---|---|
 | `packages/contracts/generated/runtime-manifest.json` | `pnpm sync:agi --ref <git-sha>` | `pnpm validate:contracts`（schema、contract_hash、与 AGI 快照 freshness） |
 | `config/schemas/*.schema.json`（7 个） | `pnpm build:schemas` | `pnpm validate:contracts`（与 Zod 生成结果逐字节比较） |
-| `packages/runtime-dsh/presets/ast-*.patch.yml`（14 个） | `pnpm build:presets` | `pnpm build:presets --check`（缺失/过期/多余文件） |
+| `packages/runtime-dsh/presets/ast-*.patch.yml`（106 个：14 canonical + 92 specialist） | `pnpm build:presets` | `pnpm build:presets --check`（缺失/过期/多余文件） |
 
 - 生成物带 `GENERATED — do not edit by hand` 头；`packages/contracts/generated/` 故意不加入 `.gitignore`。
 - `contract_hash = sha256(canonical_json(manifest 去掉 _generated / contract_hash / overlay))`；canonical JSON 键排序、无空白、数组保序。
@@ -366,7 +366,7 @@ executeDecision(input)（ast_delegate 复用；无路由头）
 2. **每角色独立 dsh 进程 + `sdk-preset` 模板**：绕开 SDK 无 per-session preset/model 的限制；launch patch 设置 default preset 与 `ast-relay` 模型路由。
 3. **角色级隔离靠 harness，不靠 persona**：scoped skill provider（`includeDefaultRoots: false` + 全局 provider 关闭）、`tools/pre-execute` guard、per-agent systemPrompt section/context、subagent allowlist/depth，形成纵深防御。
 4. **Cordis hooks 语义**：五个 hook 已按 ADR 0001 验证；`pre-execute` 的 `ask` 依赖 dsh approval channel，缺失 fail-closed；`post-execute` / `turn-stopping` 仅采证。
-5. **Subagent 桥**：`subagent-bridge.ts` 从 manifest 推导 coordinator/manager/leaf/governor 的委派目标、可用 preset、最大深度与并发；preset 生成与运行时 `assertDelegationAllowed` 共用同一规则。specialist 暂无 preset，故仅 CEO/CTO 挂载 `tool-subagent`。
+5. **Subagent 桥**：`subagent-bridge.ts` / `delegation-policy.mjs` 从 manifest 推导 coordinator/manager/leaf/governor/specialist 的委派目标、可用 preset、最大深度与并发；preset 生成与运行时 `assertDelegationAllowed` 共用同一规则。specialist 现有叶子 preset，所有 manager 均挂载 `tool-subagent`（allowed 列表含 `role_refs` 与直属 specialist）；CEO 仍走 `ast_delegate`。
 6. **审批桥**：`ApprovalGate`（conductor）与 CLI `ApprovalBroker` 适配两种来源：
    - live `ast chat`：`DshExecutor({approvalHandler})` 接收 dsh `approval/request` → 终端 `ApprovalPrompt` → `allowed-once`/`rejected`/`cancelled`；
    - `--mock --mock-approval`：`ApprovalScriptedExecutor` 在角色执行前触发同样的 gate。
@@ -388,5 +388,5 @@ executeDecision(input)（ast_delegate 复用；无路由头）
 - `ast doctor` 只读检查；若 `~/.dsh` 不存在或 dsh 版本不符会给出警告/错误，不自动安装或改 profile。
 - 当前没有 `packages/ui`，没有 Web/Electron/桌面打包；见 `docs/frontend.md`。
 - `.ast/overrides/cordis.patch.yml`、`skills.extraRoots` 扫描、`memory.knowledgeRoots` / L4 检索器尚未实现。
-- specialist（92 个）未生成 dsh preset；当前只能作为 manifest/委派元数据与 `subagent-bridge` 的允许目标名，不能以独立 preset 进程运行。
+- specialist（92 个）已生成 `ast-<id>` 叶子 preset，可由所属 manager 通过 `tool-subagent` 调用，并在 `buildRolePrompt` 中看到团队段；其 skill 白名单为空，persona 仅来自 manifest 字段（不含 AGI 源文件全文），且仍不进入 `manifest.roles` / `roster`。
 - dsh 0.3.0-rc.4 是 developer preview；升级需重跑契约/集成测试并更新 ADR 与 `DSH_EXPECTED_VERSION`。

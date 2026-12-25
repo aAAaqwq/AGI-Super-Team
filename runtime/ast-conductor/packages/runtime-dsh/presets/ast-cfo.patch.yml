@@ -58,6 +58,22 @@
               watch: false
           - id: "tool-skill"
             name: "@deepseek-ai/dsh-tool-skill"
+          - id: "tool-subagent"
+            name: "@deepseek-ai/dsh-tool-subagent"
+            config:
+              provider: "spawn"
+              toolName: "subagent"
+              agentPreset: "ast-bookkeeper-controller"
+              allowedAgentPresets:
+                - "ast-bookkeeper-controller"
+                - "ast-financial-analyst"
+                - "ast-financial-forecaster"
+                - "ast-fpa-analyst"
+                - "ast-fraud-detector"
+                - "ast-invoice-manager"
+                - "ast-pricing-analyst"
+                - "ast-tax-strategist"
+              maxDepth: 2
           - id: "compaction"
             name: "cordis:group"
             group: true

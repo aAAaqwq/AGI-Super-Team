@@ -59,6 +59,22 @@
               watch: false
           - id: "tool-skill"
             name: "@deepseek-ai/dsh-tool-skill"
+          - id: "tool-subagent"
+            name: "@deepseek-ai/dsh-tool-subagent"
+            config:
+              provider: "spawn"
+              toolName: "subagent"
+              agentPreset: "ast-account-strategist"
+              allowedAgentPresets:
+                - "ast-account-strategist"
+                - "ast-customer-success-manager"
+                - "ast-deal-strategist"
+                - "ast-discovery-coach"
+                - "ast-outbound-strategist"
+                - "ast-pipeline-analyst"
+                - "ast-proposal-strategist"
+                - "ast-sales-engineer"
+              maxDepth: 2
           - id: "compaction"
             name: "cordis:group"
             group: true

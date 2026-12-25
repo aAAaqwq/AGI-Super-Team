@@ -14,6 +14,7 @@ import {
   delegateMcpToolsForRole,
   isDelegateMcpToolForRole,
 } from '../delegate-mcp.mjs'
+import { specialistIds } from '../delegation-policy.mjs'
 
 const POLICY_ACTIONS = new Set(['tool', 'skill', 'subagent', 'model', 'file'])
 const DEFAULT_SKILL_TOOLS = ['skill']
@@ -159,6 +160,7 @@ export function createPolicyEvaluator(manifest, options = {}) {
   }))
 
   const roster = new Set(manifest.roster.ids)
+  const knownRoles = new Set([...roster, ...specialistIds(manifest)])
   const roleSkills = new Map()
   for (const role of manifest.roles) {
     if (!isRecord(role) || typeof role.id !== 'string') continue
@@ -244,7 +246,7 @@ export function createPolicyEvaluator(manifest, options = {}) {
     if (!isRecord(request)) return deny('AST_POLICY_DENIED', 'Malformed policy request')
     const role = nonEmptyString(request, 'role')
     if (role === undefined) return deny('AST_POLICY_DENIED', 'Policy request requires a role')
-    if (!roster.has(role)) return deny('AST_UNKNOWN_ROLE', `Unknown role: ${role}`)
+    if (!knownRoles.has(role)) return deny('AST_UNKNOWN_ROLE', `Unknown role: ${role}`)
     const action = nonEmptyString(request, 'action')
     if (action === undefined || !POLICY_ACTIONS.has(action)) {
       return deny('AST_POLICY_DENIED', `Unknown policy action: ${String(request.action)}`)
@@ -309,7 +311,7 @@ export function createPolicyEvaluator(manifest, options = {}) {
     if (!isRecord(call)) return deny('AST_POLICY_DENIED', 'Malformed tool call')
     const role = nonEmptyString(call, 'role')
     if (role === undefined) return deny('AST_POLICY_DENIED', 'Tool call requires a resolved role')
-    if (!roster.has(role)) return deny('AST_UNKNOWN_ROLE', `Unknown role: ${role}`)
+    if (!knownRoles.has(role)) return deny('AST_UNKNOWN_ROLE', `Unknown role: ${role}`)
     const toolName = nonEmptyString(call, 'toolName')
     if (toolName === undefined) return deny('AST_POLICY_DENIED', 'Tool call requires toolName')
     const args = call.args === undefined ? {} : call.args

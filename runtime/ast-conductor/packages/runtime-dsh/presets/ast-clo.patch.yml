@@ -57,6 +57,20 @@
               watch: false
           - id: "tool-skill"
             name: "@deepseek-ai/dsh-tool-skill"
+          - id: "tool-subagent"
+            name: "@deepseek-ai/dsh-tool-subagent"
+            config:
+              provider: "spawn"
+              toolName: "subagent"
+              agentPreset: "ast-ai-governance-policy-specialist"
+              allowedAgentPresets:
+                - "ast-ai-governance-policy-specialist"
+                - "ast-contract-reviewer"
+                - "ast-data-privacy-officer"
+                - "ast-healthcare-marketing-compliance"
+                - "ast-legal-document-reviewer"
+                - "ast-legal-policy-writer"
+              maxDepth: 2
           - id: "compaction"
             name: "cordis:group"
             group: true

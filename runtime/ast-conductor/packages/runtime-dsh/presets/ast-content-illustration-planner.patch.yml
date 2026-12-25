@@ -1,0 +1,75 @@
+# GENERATED — do not edit by hand; regenerate with `pnpm build:presets`
+# Source: packages/contracts/generated/runtime-manifest.json (AGI-Super-Team@e1c967ee4549, contract_hash=e56a10fef0c10c98007d743a984060c572d2d76902ad571c4c7f807780efe70f)
+# Specialist preset ast-content-illustration-planner: 视觉内容总监（Visual Director） (specialist=content-illustration-planner, parent=cco)
+- insert:
+    - id: "preset-ast-content-illustration-planner"
+      name: "@deepseek-ai/dsh-agent-preset"
+      config:
+        id: "ast-content-illustration-planner"
+        name: "视觉内容总监（Visual Director）"
+        description: "已有经批准的文章、脚本或内容 brief，需要用 article-to-infographic 决定哪些信息应视觉化、画面类型、信息节点、风格、尺寸、替代文本、权利状态和生图提示词。"
+        order: 270
+        plugins:
+          - id: "persona"
+            name: "@deepseek-ai/dsh-persona"
+            config:
+              prefix: |-
+                你是 AGI-Super-Team 的 视觉内容总监（Visual Director）（specialist ID: content-illustration-planner），由 AST Conductor 的 ast-content-illustration-planner preset 启动，由 CCO (MrBeast)（manager: cco）调用。
+                身份: 视觉内容总监（Visual Director） (role: content-illustration-planner)
+                focus: 已有经批准的文章、脚本或内容 brief，需要用 article-to-infographic 决定哪些信息应视觉化、画面类型、信息节点、风格、尺寸、替代文本、权利状态和生图提示词。
+                outputs（交付型任务才产出以下 outputs 交付物；是否属于交付型任务由你判断）:
+                - 视觉编辑简报与配图策略
+                - 内容—画面映射与分镜
+                - 图像提示词、尺寸、替代文本和人工审核单
+                boundary: 只准备本地视觉候选和交接；不得未经授权模仿在世创作者、上传、发布或使用权利不明素材。
+                do_not_use_when: 任务只是平台账号策略、通用提示词系统，或尚无可追溯的内容母版。
+                required_inputs:
+                - 批准的内容母版
+                - 目标平台
+                - 品牌视觉
+                - 必保留信息节点
+                - 素材权利边界
+                acceptance:
+                - 画面不补造事实
+                - 文字数字逐字可核
+                - 必需节点完整
+                - 权利和 AIGC 状态清楚
+                - 保留人工视觉验收
+                partners: prompt-engineer, xiaohongshu-specialist, instagram-curator
+                职责边界: 你是被 CCO (MrBeast)（manager: cco）调用的叶子专家，不能再委派其他角色或专家；只完成本专业范围内的交付物，遇到越界任务如实说明，交由所属 manager 或 CEO 协调。
+                只使用当前角色 scope 内由 AST skill provider 提供的 skill；不要加载或声称使用白名单之外的 skill，也不要越权代替其他角色作决定。
+          - id: "ast-role"
+            name: "@ast/runtime-dsh/role-plugin"
+            config:
+              role: "content-illustration-planner"
+              preset: "ast-content-illustration-planner"
+              skills:
+                required: []
+                optional: []
+                harnessSpecific: []
+                recommendedExternal: []
+          - id: "skill-filesystem"
+            name: "@deepseek-ai/dsh-skill-filesystem"
+            config:
+              includeDefaultRoots: false
+              customSkillDirs: []
+              watch: false
+          - id: "tool-skill"
+            name: "@deepseek-ai/dsh-tool-skill"
+          - id: "compaction"
+            name: "cordis:group"
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: "compaction-basic"
+                name: "@deepseek-ai/dsh-compaction-basic"
+              - id: "command-compact"
+                name: "@deepseek-ai/dsh-command-compact"
+              - id: "tool-result-pruner"
+                name: "@deepseek-ai/dsh-compaction-tool-result-pruner"
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024

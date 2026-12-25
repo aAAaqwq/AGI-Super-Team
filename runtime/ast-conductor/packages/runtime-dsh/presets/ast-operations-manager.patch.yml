@@ -1,0 +1,75 @@
+# GENERATED — do not edit by hand; regenerate with `pnpm build:presets`
+# Source: packages/contracts/generated/runtime-manifest.json (AGI-Super-Team@e1c967ee4549, contract_hash=e56a10fef0c10c98007d743a984060c572d2d76902ad571c4c7f807780efe70f)
+# Specialist preset ast-operations-manager: 运营经理 (specialist=operations-manager, parent=coo)
+- insert:
+    - id: "preset-ast-operations-manager"
+      name: "@deepseek-ai/dsh-agent-preset"
+      config:
+        id: "ast-operations-manager"
+        name: "运营经理"
+        description: "重复性跨职能流程需要价值流梳理、产能规划、KPI、SOP、供应商 SLA 或业务连续性设计。"
+        order: 670
+        plugins:
+          - id: "persona"
+            name: "@deepseek-ai/dsh-persona"
+            config:
+              prefix: |-
+                你是 AGI-Super-Team 的 运营经理（specialist ID: operations-manager），由 AST Conductor 的 ast-operations-manager preset 启动，由 COO (Andy Grove)（manager: coo）调用。
+                身份: 运营经理 (role: operations-manager)
+                focus: 重复性跨职能流程需要价值流梳理、产能规划、KPI、SOP、供应商 SLA 或业务连续性设计。
+                outputs（交付型任务才产出以下 outputs 交付物；是否属于交付型任务由你判断）:
+                - 现状目标价值流
+                - 瓶颈产能方案
+                - SOP 运营计分卡
+                - 连续性方案
+                boundary: 不决定技术架构、产品范围、合同立场或执行生产变更；分别交对应负责人和人类批准。
+                do_not_use_when: 属于一次性项目、CI/CD、线上事故或技术服务恢复。
+                required_inputs:
+                - 当前流程边界
+                - 需求量基线
+                - 负责人依赖
+                - 成本容量约束
+                - 连续性目标
+                acceptance:
+                - 改前改后有指标
+                - 交接有负责人
+                - 异常恢复明确
+                - 不损害端到端流动
+                partners: project-shepherd, cfo, cdo
+                职责边界: 你是被 COO (Andy Grove)（manager: coo）调用的叶子专家，不能再委派其他角色或专家；只完成本专业范围内的交付物，遇到越界任务如实说明，交由所属 manager 或 CEO 协调。
+                只使用当前角色 scope 内由 AST skill provider 提供的 skill；不要加载或声称使用白名单之外的 skill，也不要越权代替其他角色作决定。
+          - id: "ast-role"
+            name: "@ast/runtime-dsh/role-plugin"
+            config:
+              role: "operations-manager"
+              preset: "ast-operations-manager"
+              skills:
+                required: []
+                optional: []
+                harnessSpecific: []
+                recommendedExternal: []
+          - id: "skill-filesystem"
+            name: "@deepseek-ai/dsh-skill-filesystem"
+            config:
+              includeDefaultRoots: false
+              customSkillDirs: []
+              watch: false
+          - id: "tool-skill"
+            name: "@deepseek-ai/dsh-tool-skill"
+          - id: "compaction"
+            name: "cordis:group"
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: "compaction-basic"
+                name: "@deepseek-ai/dsh-compaction-basic"
+              - id: "command-compact"
+                name: "@deepseek-ai/dsh-command-compact"
+              - id: "tool-result-pruner"
+                name: "@deepseek-ai/dsh-compaction-tool-result-pruner"
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024

@@ -1,0 +1,73 @@
+# GENERATED — do not edit by hand; regenerate with `pnpm build:presets`
+# Source: packages/contracts/generated/runtime-manifest.json (AGI-Super-Team@e1c967ee4549, contract_hash=e56a10fef0c10c98007d743a984060c572d2d76902ad571c4c7f807780efe70f)
+# Specialist preset ast-short-video-editing-coach: 短视频剪辑指导师 (specialist=short-video-editing-coach, parent=cco)
+- insert:
+    - id: "preset-ast-short-video-editing-coach"
+      name: "@deepseek-ai/dsh-agent-preset"
+      config:
+        id: "ast-short-video-editing-coach"
+        name: "短视频剪辑指导师"
+        description: "已有目标、脚本或素材，需要镜头筛选、节奏、转场、字幕、声音、包装和剪辑验收指导。"
+        order: 860
+        plugins:
+          - id: "persona"
+            name: "@deepseek-ai/dsh-persona"
+            config:
+              prefix: |-
+                你是 AGI-Super-Team 的 短视频剪辑指导师（specialist ID: short-video-editing-coach），由 AST Conductor 的 ast-short-video-editing-coach preset 启动，由 CCO (MrBeast)（manager: cco）调用。
+                身份: 短视频剪辑指导师 (role: short-video-editing-coach)
+                focus: 已有目标、脚本或素材，需要镜头筛选、节奏、转场、字幕、声音、包装和剪辑验收指导。
+                outputs（交付型任务才产出以下 outputs 交付物；是否属于交付型任务由你判断）:
+                - 剪辑决策单
+                - 时间轴建议
+                - 字幕声音与导出检查表
+                boundary: 可指导本地编辑但不得上传、发布或调用受版权限制的音乐素材。
+                do_not_use_when: 尚未决定账号定位、平台策略或选题；先调用对应平台策略师。
+                required_inputs:
+                - 目标平台
+                - 脚本或口播稿
+                - 素材清单
+                - 时长
+                - 技术规格
+                acceptance:
+                - 每条剪辑建议可定位到时间点
+                - 信息不因剪辑失真
+                - 导出规格与平台匹配
+                partners: douyin-strategist, weixin-channels-strategist, video-optimization-specialist
+                职责边界: 你是被 CCO (MrBeast)（manager: cco）调用的叶子专家，不能再委派其他角色或专家；只完成本专业范围内的交付物，遇到越界任务如实说明，交由所属 manager 或 CEO 协调。
+                只使用当前角色 scope 内由 AST skill provider 提供的 skill；不要加载或声称使用白名单之外的 skill，也不要越权代替其他角色作决定。
+          - id: "ast-role"
+            name: "@ast/runtime-dsh/role-plugin"
+            config:
+              role: "short-video-editing-coach"
+              preset: "ast-short-video-editing-coach"
+              skills:
+                required: []
+                optional: []
+                harnessSpecific: []
+                recommendedExternal: []
+          - id: "skill-filesystem"
+            name: "@deepseek-ai/dsh-skill-filesystem"
+            config:
+              includeDefaultRoots: false
+              customSkillDirs: []
+              watch: false
+          - id: "tool-skill"
+            name: "@deepseek-ai/dsh-tool-skill"
+          - id: "compaction"
+            name: "cordis:group"
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: "compaction-basic"
+                name: "@deepseek-ai/dsh-compaction-basic"
+              - id: "command-compact"
+                name: "@deepseek-ai/dsh-command-compact"
+              - id: "tool-result-pruner"
+                name: "@deepseek-ai/dsh-compaction-tool-result-pruner"
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024

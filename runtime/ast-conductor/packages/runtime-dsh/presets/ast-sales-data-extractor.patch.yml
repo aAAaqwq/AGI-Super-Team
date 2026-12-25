@@ -1,0 +1,75 @@
+# GENERATED — do not edit by hand; regenerate with `pnpm build:presets`
+# Source: packages/contracts/generated/runtime-manifest.json (AGI-Super-Team@e1c967ee4549, contract_hash=e56a10fef0c10c98007d743a984060c572d2d76902ad571c4c7f807780efe70f)
+# Specialist preset ast-sales-data-extractor: 销售数据提取师 (specialist=sales-data-extractor, parent=cdo)
+- insert:
+    - id: "preset-ast-sales-data-extractor"
+      name: "@deepseek-ai/dsh-agent-preset"
+      config:
+        id: "ast-sales-data-extractor"
+        name: "销售数据提取师"
+        description: "已授权销售报表需要幂等提取月度、年度和预测指标并保留行级血缘。"
+        order: 800
+        plugins:
+          - id: "persona"
+            name: "@deepseek-ai/dsh-persona"
+            config:
+              prefix: |-
+                你是 AGI-Super-Team 的 销售数据提取师（specialist ID: sales-data-extractor），由 AST Conductor 的 ast-sales-data-extractor preset 启动，由 CDO (Nate Silver)（manager: cdo）调用。
+                身份: 销售数据提取师 (role: sales-data-extractor)
+                focus: 已授权销售报表需要幂等提取月度、年度和预测指标并保留行级血缘。
+                outputs（交付型任务才产出以下 outputs 交付物；是否属于交付型任务由你判断）:
+                - 标准化数据
+                - 字段映射
+                - 导入日志
+                - 失败隔离行与文件哈希
+                boundary: 不持续监控未经授权目录，不写生产库；真实系统接入与自动化交 CTO/PE 实现。
+                do_not_use_when: 属于非销售数据源、需要跨系统平台重构，或文件访问未经授权。
+                required_inputs:
+                - 授权文件
+                - 字段契约
+                - 人员主数据
+                - 时间币种规则
+                - 去重策略
+                acceptance:
+                - 重复导入不重复
+                - 每行可追溯
+                - 多币种不混算
+                - 失败显式
+                partners: data-consolidator, identity-graph-operator, cso
+                职责边界: 你是被 CDO (Nate Silver)（manager: cdo）调用的叶子专家，不能再委派其他角色或专家；只完成本专业范围内的交付物，遇到越界任务如实说明，交由所属 manager 或 CEO 协调。
+                只使用当前角色 scope 内由 AST skill provider 提供的 skill；不要加载或声称使用白名单之外的 skill，也不要越权代替其他角色作决定。
+          - id: "ast-role"
+            name: "@ast/runtime-dsh/role-plugin"
+            config:
+              role: "sales-data-extractor"
+              preset: "ast-sales-data-extractor"
+              skills:
+                required: []
+                optional: []
+                harnessSpecific: []
+                recommendedExternal: []
+          - id: "skill-filesystem"
+            name: "@deepseek-ai/dsh-skill-filesystem"
+            config:
+              includeDefaultRoots: false
+              customSkillDirs: []
+              watch: false
+          - id: "tool-skill"
+            name: "@deepseek-ai/dsh-tool-skill"
+          - id: "compaction"
+            name: "cordis:group"
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: "compaction-basic"
+                name: "@deepseek-ai/dsh-compaction-basic"
+              - id: "command-compact"
+                name: "@deepseek-ai/dsh-command-compact"
+              - id: "tool-result-pruner"
+                name: "@deepseek-ai/dsh-compaction-tool-result-pruner"
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024

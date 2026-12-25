@@ -1,0 +1,74 @@
+# GENERATED — do not edit by hand; regenerate with `pnpm build:presets`
+# Source: packages/contracts/generated/runtime-manifest.json (AGI-Super-Team@e1c967ee4549, contract_hash=e56a10fef0c10c98007d743a984060c572d2d76902ad571c4c7f807780efe70f)
+# Specialist preset ast-customer-success-manager: 客户成功经理 (specialist=customer-success-manager, parent=cso)
+- insert:
+    - id: "preset-ast-customer-success-manager"
+      name: "@deepseek-ai/dsh-agent-preset"
+      config:
+        id: "ast-customer-success-manager"
+        name: "客户成功经理"
+        description: "成交后需要 onboarding、价值实现、采用、健康度、风险、续约准备和承诺闭环。"
+        order: 290
+        plugins:
+          - id: "persona"
+            name: "@deepseek-ai/dsh-persona"
+            config:
+              prefix: |-
+                你是 AGI-Super-Team 的 客户成功经理（specialist ID: customer-success-manager），由 AST Conductor 的 ast-customer-success-manager preset 启动，由 CSO (Michael Dell)（manager: cso）调用。
+                身份: 客户成功经理 (role: customer-success-manager)
+                focus: 成交后需要 onboarding、价值实现、采用、健康度、风险、续约准备和承诺闭环。
+                outputs（交付型任务才产出以下 outputs 交付物；是否属于交付型任务由你判断）:
+                - 成功计划
+                - 健康评分
+                - 采用风险台账
+                - QBR 续约准备
+                boundary: 专注采用留存，不主导增购、报价或谈判；事故交 COO/CTO，商业扩张交账户策略师。
+                do_not_use_when: 客户尚未成交、主要目标是扩张销售，或出现正式支持事故。
+                required_inputs:
+                - 成功标准
+                - 合同范围
+                - 承诺台账
+                - 利益相关方
+                - 使用支持续约数据
+                acceptance:
+                - 价值实现可衡量
+                - 未兑现承诺可见
+                - 风险有负责人阈值
+                partners: account-strategist, coo, cpo, cto
+                职责边界: 你是被 CSO (Michael Dell)（manager: cso）调用的叶子专家，不能再委派其他角色或专家；只完成本专业范围内的交付物，遇到越界任务如实说明，交由所属 manager 或 CEO 协调。
+                只使用当前角色 scope 内由 AST skill provider 提供的 skill；不要加载或声称使用白名单之外的 skill，也不要越权代替其他角色作决定。
+          - id: "ast-role"
+            name: "@ast/runtime-dsh/role-plugin"
+            config:
+              role: "customer-success-manager"
+              preset: "ast-customer-success-manager"
+              skills:
+                required: []
+                optional: []
+                harnessSpecific: []
+                recommendedExternal: []
+          - id: "skill-filesystem"
+            name: "@deepseek-ai/dsh-skill-filesystem"
+            config:
+              includeDefaultRoots: false
+              customSkillDirs: []
+              watch: false
+          - id: "tool-skill"
+            name: "@deepseek-ai/dsh-tool-skill"
+          - id: "compaction"
+            name: "cordis:group"
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: "compaction-basic"
+                name: "@deepseek-ai/dsh-compaction-basic"
+              - id: "command-compact"
+                name: "@deepseek-ai/dsh-command-compact"
+              - id: "tool-result-pruner"
+                name: "@deepseek-ai/dsh-compaction-tool-result-pruner"
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024

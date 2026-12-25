@@ -58,6 +58,17 @@
               watch: false
           - id: "tool-skill"
             name: "@deepseek-ai/dsh-tool-skill"
+          - id: "tool-subagent"
+            name: "@deepseek-ai/dsh-tool-subagent"
+            config:
+              provider: "spawn"
+              toolName: "subagent"
+              agentPreset: "ast-ui-designer"
+              allowedAgentPresets:
+                - "ast-ui-designer"
+                - "ast-ux-architect"
+                - "ast-ux-researcher"
+              maxDepth: 2
           - id: "compaction"
             name: "cordis:group"
             group: true

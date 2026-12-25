@@ -560,7 +560,7 @@ describe('ast-role-plugin Cordis adapter (T3.3)', () => {
 
     const presetDir = join(packageRoot, 'presets')
     const presetFiles = readdirSync(presetDir).filter((name) => name.endsWith('.patch.yml'))
-    expect(presetFiles).toHaveLength(14)
+    expect(presetFiles).toHaveLength(106)
     for (const file of presetFiles) {
       const content = readFileSync(join(presetDir, file), 'utf8')
       expect(content).toContain('name: "@ast/runtime-dsh/role-plugin"')

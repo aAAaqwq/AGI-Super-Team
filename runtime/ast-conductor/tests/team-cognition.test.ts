@@ -189,7 +189,7 @@ describe('team cognition in role prompts (AC-T4)', () => {
     }
   })
 
-  it('marks CEO targets as ast_delegate and CTO pe callable; specialists without a preset are not marked callable', () => {
+  it('marks CEO targets as ast_delegate and every manager target (pe + specialists) callable', () => {
     const ceo = sectionFor('ceo')
     const ceoPolicy = buildRoleDelegationPolicy(manifest, 'ceo')
     expect(ceoPolicy.kind).toBe('coordinator')
@@ -207,14 +207,37 @@ describe('team cognition in role prompts (AC-T4)', () => {
     const ctoPolicy = buildRoleDelegationPolicy(manifest, 'cto')
     expect(ctoPolicy.allowedTargets).toContain('frontend-developer')
     expect(ctoPolicy.allowedTargets).toContain('pe')
-    // Specialists have no generated dsh preset yet: the policy names them but
-    // allowedAgentPresets (the set tool-subagent can spawn) does not.
-    expect(ctoPolicy.allowedAgentPresets).not.toContain('ast-frontend-developer')
-    expect(frontend?.marker).toBeNull()
+    // Specialists now have generated leaf presets, so tool-subagent can spawn them.
+    expect(ctoPolicy.allowedAgentPresets).toContain('ast-frontend-developer')
+    expect(frontend?.marker).toBe(CALLABLE_MARKER)
     const ctoA = parseRosterSection(cto.sections.a)
     expect(ctoA.find((entry) => entry.id === 'pe')?.marker).toBe(CALLABLE_MARKER)
-    expect(cto.sections.d).toContain('可直接调用（1）: pe')
-    expect(cto.sections.d).toContain('尚未接入运行时 preset')
+    const expectedCtoCallable = ctoPolicy.allowedAgentPresets
+      .map((presetId: string) => presetId.replace(/^ast-/, ''))
+      .sort()
+    expect(expectedCtoCallable).toHaveLength(23)
+    expect(expectedCtoCallable).toContain('pe')
+    expect(expectedCtoCallable).toContain('frontend-developer')
+    expect(cto.sections.d).toContain(`可直接调用（23）: ${expectedCtoCallable.join(', ')}`)
+    expect(cto.sections.d).not.toContain('尚未接入运行时 preset')
+    for (const entry of ctoB) expect(entry.marker).toBe(CALLABLE_MARKER)
+  })
+
+  it('gives managers without canonical leaf role_refs callable specialists too (e.g. CCO)', () => {
+    const cco = sectionFor('cco')
+    const ccoPolicy = buildRoleDelegationPolicy(manifest, 'cco')
+    expect(ccoPolicy.kind).toBe('manager')
+    expect(ccoPolicy.allowedAgentPresets).toHaveLength(19)
+    expect(ccoPolicy.mountsSubagentTool).toBe(true)
+    expect(ccoPolicy.defaultAgentPreset).toBe(ccoPolicy.allowedAgentPresets[0])
+    const ccoB = parseRosterSection(cco.sections.b ?? '')
+    expect(ccoB).toHaveLength(19)
+    for (const entry of ccoB) expect(entry.marker).toBe(CALLABLE_MARKER)
+    const callable = ccoPolicy.allowedAgentPresets
+      .map((presetId: string) => presetId.replace(/^ast-/, ''))
+      .sort()
+    expect(cco.sections.d).toContain(`可直接调用（19）: ${callable.join(', ')}`)
+    expect(cco.sections.d).not.toContain('尚未接入运行时 preset')
   })
 
   it('gives leaf roles and Governor no delegation rights and states the hand-off rule', () => {
@@ -226,6 +249,47 @@ describe('team cognition in role prompts (AC-T4)', () => {
       expect(sections.d).toContain('可直接调用（0）: (无)')
       expect(sections.d).toContain('归谁负责')
     }
+  })
+
+  it('builds a resolvable leaf prompt for a specialist with team block and no delegation rights', () => {
+    const prompt = buildRolePrompt(manifest, 'frontend-developer', evaluator)
+    const sections = extractTeamSections(prompt.stable)
+    const specialist = manifest.specialists.cto?.specialists.find((entry) => entry.id === 'frontend-developer')
+    expect(specialist).toBeDefined()
+    expect(prompt.stable).toContain('# AST 角色边界（frontend-developer）')
+    expect(prompt.stable).toContain(`身份: 前端开发者（role: frontend-developer）`)
+    expect(prompt.stable).toContain(`focus: ${specialist?.trigger}`)
+    expect(prompt.stable).toContain(`boundary: ${specialist?.boundary}`)
+    expect(prompt.stable).toContain(`do_not_use_when: ${specialist?.do_not_use_when}`)
+    expect(prompt.stable).toContain('允许 skill 目录（仅这些可加载）: (无)')
+    expect(prompt.stable).toContain('记忆引用（只读）: 无（specialist 无 canonical MEMORY.md')
+    expect(prompt.allowedSkills).toEqual([])
+    expect(prompt.dynamic).toContain('AST scope: role=frontend-developer')
+    expect(prompt.dynamic).toContain('委派深度上限: 0')
+
+    expect(sections.a).toContain(`### A. 核心团队（${roles.length} 个角色）`)
+    expect(sections.b).toBeNull()
+    expect(sections.c).toContain(`### C. 其他角色的下属专家（共 ${totalSpecialists} 位`)
+    expect(sections.a).not.toContain('[可调用')
+    expect(sections.b ?? '').not.toContain('[可调用')
+    expect(sections.d).toContain('本角色没有委派调用权：不能直接调用其他角色或专家。')
+    expect(sections.d).toContain('可直接调用（0）: (无)')
+    expect(sections.d).toContain('越界规则')
+    expect(sections.d).toContain('归谁负责')
+
+    const policy = buildRoleDelegationPolicy(manifest, 'frontend-developer')
+    expect(policy).toMatchObject({
+      roleId: 'frontend-developer',
+      presetId: 'ast-frontend-developer',
+      kind: 'specialist',
+      canDelegate: false,
+      maxDepth: 0,
+      maxConcurrentChildren: 0,
+      allowedTargets: [],
+      allowedAgentPresets: [],
+      defaultAgentPreset: null,
+      mountsSubagentTool: false,
+    })
   })
 
   it('loads the same manifest through the plugin loader', () => {

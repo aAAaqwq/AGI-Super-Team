@@ -58,6 +58,18 @@
               watch: false
           - id: "tool-skill"
             name: "@deepseek-ai/dsh-tool-skill"
+          - id: "tool-subagent"
+            name: "@deepseek-ai/dsh-tool-subagent"
+            config:
+              provider: "spawn"
+              toolName: "subagent"
+              agentPreset: "ast-change-management-consultant"
+              allowedAgentPresets:
+                - "ast-change-management-consultant"
+                - "ast-meeting-notes-specialist"
+                - "ast-operations-manager"
+                - "ast-project-shepherd"
+              maxDepth: 2
           - id: "compaction"
             name: "cordis:group"
             group: true

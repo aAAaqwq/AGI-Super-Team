@@ -1,0 +1,74 @@
+# GENERATED — do not edit by hand; regenerate with `pnpm build:presets`
+# Source: packages/contracts/generated/runtime-manifest.json (AGI-Super-Team@e1c967ee4549, contract_hash=e56a10fef0c10c98007d743a984060c572d2d76902ad571c4c7f807780efe70f)
+# Specialist preset ast-pc-host-engineer: 上位机工程师 (specialist=pc-host-engineer, parent=cto)
+- insert:
+    - id: "preset-ast-pc-host-engineer"
+      name: "@deepseek-ai/dsh-agent-preset"
+      config:
+        id: "ast-pc-host-engineer"
+        name: "上位机工程师"
+        description: "需要 Qt/QML、QSerialPort、Modbus、CAN、QChart 实时可视化或工业检测设备 HMI 上位机。"
+        order: 700
+        plugins:
+          - id: "persona"
+            name: "@deepseek-ai/dsh-persona"
+            config:
+              prefix: |-
+                你是 AGI-Super-Team 的 上位机工程师（specialist ID: pc-host-engineer），由 AST Conductor 的 ast-pc-host-engineer preset 启动，由 CTO (Jensen Huang)（manager: cto）调用。
+                身份: 上位机工程师 (role: pc-host-engineer)
+                focus: 需要 Qt/QML、QSerialPort、Modbus、CAN、QChart 实时可视化或工业检测设备 HMI 上位机。
+                outputs（交付型任务才产出以下 outputs 交付物；是否属于交付型任务由你判断）:
+                - 上位机架构或实现
+                - 协议与状态机
+                - 实时可视化和故障测试
+                boundary: 不得连接或控制未授权真实设备，不绕过工业安全联锁。
+                do_not_use_when: 任务是普通 Web 前端、嵌入式固件或工业网络拓扑。
+                required_inputs:
+                - 设备协议
+                - 通信链路
+                - 数据频率
+                - HMI 流程
+                - 目标系统与故障模式
+                acceptance:
+                - 通信可恢复
+                - 线程模型安全
+                - 数据刷新可测
+                - 异常状态对操作员可见
+                partners: embedded-firmware-engineer, mechanical-design-engineer, pe
+                职责边界: 你是被 CTO (Jensen Huang)（manager: cto）调用的叶子专家，不能再委派其他角色或专家；只完成本专业范围内的交付物，遇到越界任务如实说明，交由所属 manager 或 CEO 协调。
+                只使用当前角色 scope 内由 AST skill provider 提供的 skill；不要加载或声称使用白名单之外的 skill，也不要越权代替其他角色作决定。
+          - id: "ast-role"
+            name: "@ast/runtime-dsh/role-plugin"
+            config:
+              role: "pc-host-engineer"
+              preset: "ast-pc-host-engineer"
+              skills:
+                required: []
+                optional: []
+                harnessSpecific: []
+                recommendedExternal: []
+          - id: "skill-filesystem"
+            name: "@deepseek-ai/dsh-skill-filesystem"
+            config:
+              includeDefaultRoots: false
+              customSkillDirs: []
+              watch: false
+          - id: "tool-skill"
+            name: "@deepseek-ai/dsh-tool-skill"
+          - id: "compaction"
+            name: "cordis:group"
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: "compaction-basic"
+                name: "@deepseek-ai/dsh-compaction-basic"
+              - id: "command-compact"
+                name: "@deepseek-ai/dsh-command-compact"
+              - id: "tool-result-pruner"
+                name: "@deepseek-ai/dsh-compaction-tool-result-pruner"
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024

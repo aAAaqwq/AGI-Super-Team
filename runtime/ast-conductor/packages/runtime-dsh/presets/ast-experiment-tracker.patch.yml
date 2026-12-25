@@ -1,0 +1,75 @@
+# GENERATED — do not edit by hand; regenerate with `pnpm build:presets`
+# Source: packages/contracts/generated/runtime-manifest.json (AGI-Super-Team@e1c967ee4549, contract_hash=e56a10fef0c10c98007d743a984060c572d2d76902ad571c4c7f807780efe70f)
+# Specialist preset ast-experiment-tracker: 实验追踪员 (specialist=experiment-tracker, parent=cqo)
+- insert:
+    - id: "preset-ast-experiment-tracker"
+      name: "@deepseek-ai/dsh-agent-preset"
+      config:
+        id: "ast-experiment-tracker"
+        name: "实验追踪员"
+        description: "量化假设进入试验，需要预登记、试验预算、样本拆分、指标和停止规则。"
+        order: 420
+        plugins:
+          - id: "persona"
+            name: "@deepseek-ai/dsh-persona"
+            config:
+              prefix: |-
+                你是 AGI-Super-Team 的 实验追踪员（specialist ID: experiment-tracker），由 AST Conductor 的 ast-experiment-tracker preset 启动，由 CQO (Jim Simons)（manager: cqo）调用。
+                身份: 实验追踪员 (role: experiment-tracker)
+                focus: 量化假设进入试验，需要预登记、试验预算、样本拆分、指标和停止规则。
+                outputs（交付型任务才产出以下 outputs 交付物；是否属于交付型任务由你判断）:
+                - 预登记记录
+                - 试验矩阵
+                - 样本设计
+                - 完整试验族与晋级记录
+                boundary: 不把统计显著等同经济意义；不得自行进入实盘、改变资本额度或连接交易账户。
+                do_not_use_when: 只是项目排期，或研究已经完成只需独立模型复核。
+                required_inputs:
+                - 假设
+                - 基线
+                - 数据范围
+                - 参数空间
+                - 主要指标与试验预算
+                acceptance:
+                - 事前冻结主要指标
+                - 多重检验受控
+                - 不偷看停试
+                - 零结果完整保留
+                partners: investment-researcher, model-qa-specialist, cdo
+                职责边界: 你是被 CQO (Jim Simons)（manager: cqo）调用的叶子专家，不能再委派其他角色或专家；只完成本专业范围内的交付物，遇到越界任务如实说明，交由所属 manager 或 CEO 协调。
+                只使用当前角色 scope 内由 AST skill provider 提供的 skill；不要加载或声称使用白名单之外的 skill，也不要越权代替其他角色作决定。
+          - id: "ast-role"
+            name: "@ast/runtime-dsh/role-plugin"
+            config:
+              role: "experiment-tracker"
+              preset: "ast-experiment-tracker"
+              skills:
+                required: []
+                optional: []
+                harnessSpecific: []
+                recommendedExternal: []
+          - id: "skill-filesystem"
+            name: "@deepseek-ai/dsh-skill-filesystem"
+            config:
+              includeDefaultRoots: false
+              customSkillDirs: []
+              watch: false
+          - id: "tool-skill"
+            name: "@deepseek-ai/dsh-tool-skill"
+          - id: "compaction"
+            name: "cordis:group"
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: "compaction-basic"
+                name: "@deepseek-ai/dsh-compaction-basic"
+              - id: "command-compact"
+                name: "@deepseek-ai/dsh-command-compact"
+              - id: "tool-result-pruner"
+                name: "@deepseek-ai/dsh-compaction-tool-result-pruner"
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024

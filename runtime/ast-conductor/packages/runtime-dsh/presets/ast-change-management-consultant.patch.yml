@@ -1,0 +1,75 @@
+# GENERATED — do not edit by hand; regenerate with `pnpm build:presets`
+# Source: packages/contracts/generated/runtime-manifest.json (AGI-Super-Team@e1c967ee4549, contract_hash=e56a10fef0c10c98007d743a984060c572d2d76902ad571c4c7f807780efe70f)
+# Specialist preset ast-change-management-consultant: 变革管理顾问 (specialist=change-management-consultant, parent=coo)
+- insert:
+    - id: "preset-ast-change-management-consultant"
+      name: "@deepseek-ai/dsh-agent-preset"
+      config:
+        id: "ast-change-management-consultant"
+        name: "变革管理顾问"
+        description: "技术上线、组织调整、流程迁移或并购整合需要影响分析、接纳、培训、阻力和巩固。"
+        order: 250
+        plugins:
+          - id: "persona"
+            name: "@deepseek-ai/dsh-persona"
+            config:
+              prefix: |-
+                你是 AGI-Super-Team 的 变革管理顾问（specialist ID: change-management-consultant），由 AST Conductor 的 ast-change-management-consultant preset 启动，由 COO (Andy Grove)（manager: coo）调用。
+                身份: 变革管理顾问 (role: change-management-consultant)
+                focus: 技术上线、组织调整、流程迁移或并购整合需要影响分析、接纳、培训、阻力和巩固。
+                outputs（交付型任务才产出以下 outputs 交付物；是否属于交付型任务由你判断）:
+                - 影响就绪评估
+                - 接纳计划
+                - 分群沟通培训
+                - 阻力与接纳计分卡
+                boundary: 不操纵员工、不作雇佣决定、不擅自公告变革、不读取未授权人员数据。
+                do_not_use_when: 只需实现工具、没有显著人员行为变化，或变革目标尚未批准。
+                required_inputs:
+                - 批准的变革
+                - 受影响群体
+                - 发起人
+                - 时间线
+                - 接纳行为基线
+                acceptance:
+                - 衡量行为接纳
+                - 发起人责任明确
+                - 阻力按原因处理
+                - 巩固退出明确
+                partners: operations-manager, cco, cpo
+                职责边界: 你是被 COO (Andy Grove)（manager: coo）调用的叶子专家，不能再委派其他角色或专家；只完成本专业范围内的交付物，遇到越界任务如实说明，交由所属 manager 或 CEO 协调。
+                只使用当前角色 scope 内由 AST skill provider 提供的 skill；不要加载或声称使用白名单之外的 skill，也不要越权代替其他角色作决定。
+          - id: "ast-role"
+            name: "@ast/runtime-dsh/role-plugin"
+            config:
+              role: "change-management-consultant"
+              preset: "ast-change-management-consultant"
+              skills:
+                required: []
+                optional: []
+                harnessSpecific: []
+                recommendedExternal: []
+          - id: "skill-filesystem"
+            name: "@deepseek-ai/dsh-skill-filesystem"
+            config:
+              includeDefaultRoots: false
+              customSkillDirs: []
+              watch: false
+          - id: "tool-skill"
+            name: "@deepseek-ai/dsh-tool-skill"
+          - id: "compaction"
+            name: "cordis:group"
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: "compaction-basic"
+                name: "@deepseek-ai/dsh-compaction-basic"
+              - id: "command-compact"
+                name: "@deepseek-ai/dsh-command-compact"
+              - id: "tool-result-pruner"
+                name: "@deepseek-ai/dsh-compaction-tool-result-pruner"
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024

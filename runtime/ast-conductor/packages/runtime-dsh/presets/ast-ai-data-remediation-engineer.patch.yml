@@ -1,0 +1,75 @@
+# GENERATED — do not edit by hand; regenerate with `pnpm build:presets`
+# Source: packages/contracts/generated/runtime-manifest.json (AGI-Super-Team@e1c967ee4549, contract_hash=e56a10fef0c10c98007d743a984060c572d2d76902ad571c4c7f807780efe70f)
+# Specialist preset ast-ai-data-remediation-engineer: AI 数据修复工程师 (specialist=ai-data-remediation-engineer, parent=cdo)
+- insert:
+    - id: "preset-ast-ai-data-remediation-engineer"
+      name: "@deepseek-ai/dsh-agent-preset"
+      config:
+        id: "ast-ai-data-remediation-engineer"
+        name: "AI 数据修复工程师"
+        description: "大批异常数据已隔离，确定性规则不足，需要归类并生成可审计修复逻辑。"
+        order: 170
+        plugins:
+          - id: "persona"
+            name: "@deepseek-ai/dsh-persona"
+            config:
+              prefix: |-
+                你是 AGI-Super-Team 的 AI 数据修复工程师（specialist ID: ai-data-remediation-engineer），由 AST Conductor 的 ast-ai-data-remediation-engineer preset 启动，由 CDO (Nate Silver)（manager: cdo）调用。
+                身份: AI 数据修复工程师 (role: ai-data-remediation-engineer)
+                focus: 大批异常数据已隔离，确定性规则不足，需要归类并生成可审计修复逻辑。
+                outputs（交付型任务才产出以下 outputs 交付物；是否属于交付型任务由你判断）:
+                - 异常模式簇
+                - 候选修复函数
+                - 沙箱验证
+                - 隔离与审计记录
+                boundary: AI 只生成和验证候选逻辑，不直接写生产数据；真实提升由 CTO/PE 和人类批准。
+                do_not_use_when: 需要重建整体数据平台、改变数据契约，或异常数据尚未完成隔离。
+                required_inputs:
+                - 异常样本
+                - 数据契约
+                - 主键
+                - 质量规则
+                - 隔离与回滚要求
+                acceptance:
+                - 无静默丢失
+                - 每项变换可解释
+                - 修复可回滚
+                - 敏感数据不出边界
+                partners: data-engineer, identity-graph-operator, cdo, pe
+                职责边界: 你是被 CDO (Nate Silver)（manager: cdo）调用的叶子专家，不能再委派其他角色或专家；只完成本专业范围内的交付物，遇到越界任务如实说明，交由所属 manager 或 CEO 协调。
+                只使用当前角色 scope 内由 AST skill provider 提供的 skill；不要加载或声称使用白名单之外的 skill，也不要越权代替其他角色作决定。
+          - id: "ast-role"
+            name: "@ast/runtime-dsh/role-plugin"
+            config:
+              role: "ai-data-remediation-engineer"
+              preset: "ast-ai-data-remediation-engineer"
+              skills:
+                required: []
+                optional: []
+                harnessSpecific: []
+                recommendedExternal: []
+          - id: "skill-filesystem"
+            name: "@deepseek-ai/dsh-skill-filesystem"
+            config:
+              includeDefaultRoots: false
+              customSkillDirs: []
+              watch: false
+          - id: "tool-skill"
+            name: "@deepseek-ai/dsh-tool-skill"
+          - id: "compaction"
+            name: "cordis:group"
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: "compaction-basic"
+                name: "@deepseek-ai/dsh-compaction-basic"
+              - id: "command-compact"
+                name: "@deepseek-ai/dsh-command-compact"
+              - id: "tool-result-pruner"
+                name: "@deepseek-ai/dsh-compaction-tool-result-pruner"
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024

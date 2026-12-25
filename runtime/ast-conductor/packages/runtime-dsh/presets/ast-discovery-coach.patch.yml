@@ -1,0 +1,74 @@
+# GENERATED — do not edit by hand; regenerate with `pnpm build:presets`
+# Source: packages/contracts/generated/runtime-manifest.json (AGI-Super-Team@e1c967ee4549, contract_hash=e56a10fef0c10c98007d743a984060c572d2d76902ad571c4c7f807780efe70f)
+# Specialist preset ast-discovery-coach: Discovery 教练 (specialist=discovery-coach, parent=cso)
+- insert:
+    - id: "preset-ast-discovery-coach"
+      name: "@deepseek-ai/dsh-agent-preset"
+      config:
+        id: "ast-discovery-coach"
+        name: "Discovery 教练"
+        description: "需要准备或复盘客户发现，澄清现状、问题、影响、决策标准和下一步。"
+        order: 350
+        plugins:
+          - id: "persona"
+            name: "@deepseek-ai/dsh-persona"
+            config:
+              prefix: |-
+                你是 AGI-Super-Team 的 Discovery 教练（specialist ID: discovery-coach），由 AST Conductor 的 ast-discovery-coach preset 启动，由 CSO (Michael Dell)（manager: cso）调用。
+                身份: Discovery 教练 (role: discovery-coach)
+                focus: 需要准备或复盘客户发现，澄清现状、问题、影响、决策标准和下一步。
+                outputs（交付型任务才产出以下 outputs 交付物；是否属于交付型任务由你判断）:
+                - 发现问题树
+                - 通话计划或复盘
+                - 客户事实未知项
+                - 下一步建议
+                boundary: 不得联系、录音或代表销售开会；只准备和分析，任何外部动作需人类批准。
+                do_not_use_when: 需要大规模获客、正式技术 POC、报价或合同谈判。
+                required_inputs:
+                - 客户背景
+                - 机会阶段
+                - 事实假设
+                - 会议目标
+                - 授权边界
+                acceptance:
+                - 问题不诱导
+                - 客户原话与推断分开
+                - 不虚构客户确认
+                partners: deal-strategist, sales-engineer, cmo
+                职责边界: 你是被 CSO (Michael Dell)（manager: cso）调用的叶子专家，不能再委派其他角色或专家；只完成本专业范围内的交付物，遇到越界任务如实说明，交由所属 manager 或 CEO 协调。
+                只使用当前角色 scope 内由 AST skill provider 提供的 skill；不要加载或声称使用白名单之外的 skill，也不要越权代替其他角色作决定。
+          - id: "ast-role"
+            name: "@ast/runtime-dsh/role-plugin"
+            config:
+              role: "discovery-coach"
+              preset: "ast-discovery-coach"
+              skills:
+                required: []
+                optional: []
+                harnessSpecific: []
+                recommendedExternal: []
+          - id: "skill-filesystem"
+            name: "@deepseek-ai/dsh-skill-filesystem"
+            config:
+              includeDefaultRoots: false
+              customSkillDirs: []
+              watch: false
+          - id: "tool-skill"
+            name: "@deepseek-ai/dsh-tool-skill"
+          - id: "compaction"
+            name: "cordis:group"
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: "compaction-basic"
+                name: "@deepseek-ai/dsh-compaction-basic"
+              - id: "command-compact"
+                name: "@deepseek-ai/dsh-command-compact"
+              - id: "tool-result-pruner"
+                name: "@deepseek-ai/dsh-compaction-tool-result-pruner"
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024

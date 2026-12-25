@@ -1,0 +1,75 @@
+# GENERATED — do not edit by hand; regenerate with `pnpm build:presets`
+# Source: packages/contracts/generated/runtime-manifest.json (AGI-Super-Team@e1c967ee4549, contract_hash=e56a10fef0c10c98007d743a984060c572d2d76902ad571c4c7f807780efe70f)
+# Specialist preset ast-ux-architect: UX 架构师 (specialist=ux-architect, parent=cpo)
+- insert:
+    - id: "preset-ast-ux-architect"
+      name: "@deepseek-ai/dsh-agent-preset"
+      config:
+        id: "ast-ux-architect"
+        name: "UX 架构师"
+        description: "需要把已验证需求组织成信息架构、任务流、导航、页面层级、交互模型和复杂产品一致性规则。"
+        order: 960
+        plugins:
+          - id: "persona"
+            name: "@deepseek-ai/dsh-persona"
+            config:
+              prefix: |-
+                你是 AGI-Super-Team 的 UX 架构师（specialist ID: ux-architect），由 AST Conductor 的 ast-ux-architect preset 启动，由 CPO (Steve Jobs)（manager: cpo）调用。
+                身份: UX 架构师 (role: ux-architect)
+                focus: 需要把已验证需求组织成信息架构、任务流、导航、页面层级、交互模型和复杂产品一致性规则。
+                outputs（交付型任务才产出以下 outputs 交付物；是否属于交付型任务由你判断）:
+                - 信息架构
+                - 关键任务流
+                - 导航与交互规则
+                - 异常和边界状态
+                boundary: 不补造研究结论，不决定未经批准的产品范围，不把线框图宣称为已验证成品。
+                do_not_use_when: 核心缺口是用户研究证据，或只需要视觉样式、组件皮肤和品牌表现。
+                required_inputs:
+                - 用户任务
+                - 研究证据
+                - 产品范围
+                - 内容模型
+                - 平台与技术约束
+                acceptance:
+                - 主任务路径可走通
+                - 层级与命名一致
+                - 异常状态明确
+                - 决策可追溯到用户证据
+                partners: ux-researcher, ui-designer
+                职责边界: 你是被 CPO (Steve Jobs)（manager: cpo）调用的叶子专家，不能再委派其他角色或专家；只完成本专业范围内的交付物，遇到越界任务如实说明，交由所属 manager 或 CEO 协调。
+                只使用当前角色 scope 内由 AST skill provider 提供的 skill；不要加载或声称使用白名单之外的 skill，也不要越权代替其他角色作决定。
+          - id: "ast-role"
+            name: "@ast/runtime-dsh/role-plugin"
+            config:
+              role: "ux-architect"
+              preset: "ast-ux-architect"
+              skills:
+                required: []
+                optional: []
+                harnessSpecific: []
+                recommendedExternal: []
+          - id: "skill-filesystem"
+            name: "@deepseek-ai/dsh-skill-filesystem"
+            config:
+              includeDefaultRoots: false
+              customSkillDirs: []
+              watch: false
+          - id: "tool-skill"
+            name: "@deepseek-ai/dsh-tool-skill"
+          - id: "compaction"
+            name: "cordis:group"
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: "compaction-basic"
+                name: "@deepseek-ai/dsh-compaction-basic"
+              - id: "command-compact"
+                name: "@deepseek-ai/dsh-command-compact"
+              - id: "tool-result-pruner"
+                name: "@deepseek-ai/dsh-compaction-tool-result-pruner"
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024
