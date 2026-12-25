@@ -14,7 +14,12 @@ import {
 } from '@ast/contracts'
 import type { Conductor } from '../packages/conductor/src/index.js'
 import { CLI_ERROR_CODES } from '../packages/cli/src/codes.js'
-import { executeSlashCommand, parseSlashCommand } from '../packages/cli/src/commands/chat-commands.js'
+import {
+  SLASH_COMMANDS,
+  executeSlashCommand,
+  formatHelp,
+  parseSlashCommand,
+} from '../packages/cli/src/commands/chat-commands.js'
 import { chatItemsFromSession, formatSessionMarkdown } from '../packages/cli/src/render/chat.js'
 import { displayWidth } from '../packages/cli/src/render/width.js'
 import {
@@ -191,22 +196,32 @@ describe('slash commands', () => {
     expect(result?.text).toContain('assumption: mock 假设')
   })
 
-  it('/team shows latest delegation details from chatTurn results and ignores legacy routing/tasks', async () => {
+  it('/team shows latest delegation details as readable label/value blocks', async () => {
     const result = await executeSlashCommand('/team', context())
     expect(result?.kind).toBe('info')
-    expect(result?.text).toContain('最近一轮委派（run-1）')
-    expect(result?.text).toContain('子 run child-run-1')
-    expect(result?.text).toContain('角色 cto、cfo、governor')
-    expect(result?.text).toContain('状态 succeeded')
-    expect(result?.text).not.toContain('回执 pending')
-    expect(result?.text).toContain('Governor：未通过复核 · 复核人 governor；证据不足')
-    expect(result?.text).toContain('子 run child-run-2')
-    expect(result?.text).toContain('状态 failed · 回执 failed')
-    expect(result?.text).toContain('Governor：无需复核')
-    expect(result?.text).toContain('失败：cmo model failed [AST_EXECUTOR_FAILED]')
-    expect(result?.text).toContain('children：child-run-1, child-run-2')
-    expect(result?.text).not.toContain('task-1-ceo')
-    expect(result?.text).not.toContain('competitive-analysis')
+    const text = result?.text ?? ''
+    expect(text).toContain('最近一轮委派（run-1）：')
+    const blocks = text.split('\n\n')
+    expect(blocks).toHaveLength(3)
+    const first = blocks[1] ?? ''
+    expect(first).toMatch(/子任务\s+child-run-1/)
+    expect(first).toMatch(/执行状态\s+已完成/)
+    expect(first).toMatch(/角色\s+cto、cfo、governor/)
+    expect(first).toMatch(/复核\s+未通过 — 证据不足/)
+    expect(first).not.toContain('未通过复核')
+    expect(first).not.toContain('回执 pending')
+    expect(text).not.toContain('primary=')
+    expect(text).not.toContain('supporting=')
+    expect(text).not.toContain('(none)')
+    expect(text).not.toContain('children：')
+    const second = blocks[2] ?? ''
+    expect(second).toMatch(/子任务\s+child-run-2/)
+    expect(second).toMatch(/执行状态\s+失败 · 回执 failed/)
+    expect(second).toMatch(/角色\s+cmo/)
+    expect(second).toMatch(/复核\s+无需复核/)
+    expect(second).toMatch(/失败\s+cmo model failed \[AST_EXECUTOR_FAILED\]/)
+    expect(text).not.toContain('task-1-ceo')
+    expect(text).not.toContain('competitive-analysis')
   })
 
   it('/team shows a verified receipt but hides an incomplete pending one', async () => {
@@ -225,9 +240,15 @@ describe('slash commands', () => {
       ],
     }
     const result = await executeSlashCommand('/team', context({ session }))
-    expect(result?.text).toContain('子 run child-pending · 角色 cto、cfo、governor · 状态 succeeded\n')
-    expect(result?.text).not.toContain('回执 pending')
-    expect(result?.text).toContain('子 run child-verified · 角色 cmo · 状态 succeeded · 回执 verified')
+    const blocks = (result?.text ?? '').split('\n\n')
+    const pendingBlock = blocks.find((block) => block.includes('child-pending')) ?? ''
+    expect(pendingBlock).toMatch(/子任务\s+child-pending/)
+    expect(pendingBlock).toMatch(/执行状态\s+已完成/)
+    expect(pendingBlock).not.toContain('回执')
+    const verifiedBlock = blocks.find((block) => block.includes('child-verified')) ?? ''
+    expect(verifiedBlock).toMatch(/子任务\s+child-verified/)
+    expect(verifiedBlock).toMatch(/执行状态\s+已完成 · 回执 verified/)
+    expect(verifiedBlock).toMatch(/角色\s+cmo/)
   })
 
   it('/team finds the last run that actually delegated after follow-ups and /ask turns', async () => {
@@ -245,7 +266,7 @@ describe('slash commands', () => {
     const session: ChatSession = { ...base, runs: [delegated, followUp] }
     const result = await executeSlashCommand('/team', context({ session }))
     expect(result?.text).toContain('最近一轮委派（run-1）')
-    expect(result?.text).toContain('子 run child-run-1')
+    expect(result?.text).toContain('child-run-1')
     expect(result?.text).not.toContain('最近一轮没有委派')
 
     const running: ChatSession = {
@@ -274,7 +295,7 @@ describe('slash commands', () => {
     }
     const inProgress = await executeSlashCommand('/team', context({ session: running }))
     expect(inProgress?.text).toContain('进行中委派（run-running）')
-    expect(inProgress?.text).toContain('子 run child-running')
+    expect(inProgress?.text).toContain('child-running')
 
     const runningWithoutDelegation: ChatSession = {
       ...base,
@@ -288,7 +309,49 @@ describe('slash commands', () => {
       runs: [{ ...delegated, delegations: [], children: ['child-only'] }],
     }
     const childrenResult = await executeSlashCommand('/team', context({ session: childrenOnly }))
-    expect(childrenResult?.text).toContain('子 run：child-only（无委派明细）')
+    expect(childrenResult?.text).toContain('子任务：child-only（无委派明细）')
+  })
+
+  it('/team translates statuses to Chinese and shortens UUID run ids', async () => {
+    const base = sessionWithRun()
+    const template = base.runs[0]!.delegations![0]!
+    const runningDelegation = {
+      ...template,
+      childRunId: 'run-c52f880e-e514-4470-8177-18fe7fd9227c',
+      status: 'running',
+      receiptStatus: 'pending',
+      governor: null,
+      error: null,
+    } as unknown as typeof template
+    const cancelledDelegation = {
+      ...template,
+      childRunId: 'run-b1000001-e514-4470-8177-18fe7fd9227c',
+      status: 'cancelled',
+      receiptStatus: 'failed',
+      roles: ['cto'],
+      primary: 'cto',
+      supporting: [],
+      governor: null,
+      error: null,
+    } as const
+    const session: ChatSession = {
+      ...base,
+      runs: [
+        {
+          ...base.runs[0]!,
+          runId: 'run-d17cb831-ea59-403f-b649-38a258a55460',
+          children: [],
+          delegations: [runningDelegation, cancelledDelegation],
+        },
+      ],
+    }
+    const text = (await executeSlashCommand('/team', context({ session })))?.text ?? ''
+    expect(text).toContain('最近一轮委派（run-d17cb831）：\n\n  子任务    run-c52f880e')
+    expect(text).toMatch(/执行状态\s+进行中/)
+    expect(text).toMatch(/子任务\s+run-b1000001/)
+    expect(text).toMatch(/执行状态\s+已取消 · 回执 failed/)
+    expect(text).not.toContain('d17cb831-ea59')
+    expect(text).not.toContain('c52f880e-e514')
   })
 
   it('/team says 尚未发生委派 when no run delegated, and translates pending governor reasons', async () => {
@@ -327,7 +390,9 @@ describe('slash commands', () => {
       '/team',
       context({ session: { ...pendingGovernor, runs: [governorRun] } }),
     )
-    expect(pending?.text).toContain('Governor：待定（未通过复核） · 复核人 governor；未收到结构化的复核结论')
+    expect(pending?.text).toMatch(/复核\s+待定 — 尚未收到复核结论/)
+    expect(pending?.text).not.toContain('未通过复核')
+    expect(pending?.text).not.toContain('结构化')
     expect(pending?.text).not.toContain('Missing structured governor.review tool event')
   })
 
@@ -416,9 +481,16 @@ describe('slash commands', () => {
     expect(unknown?.text).toContain(CLI_ERROR_CODES.AST_UNKNOWN_COMMAND)
   })
 
-  it('/help aligns description columns within 100 columns', async () => {
-    const help = await executeSlashCommand('/help', context())
+  it('/help fits in ~14 lines at 100 columns with aligned descriptions and a separated hint', async () => {
+    const help = await executeSlashCommand('/help', context({ columns: 100 }))
     const lines = help?.text.split('\n') ?? []
+    expect(lines[0]).toBe('可用命令：')
+    expect(lines.length).toBeLessThanOrEqual(15)
+    const hintIndex = lines.findIndex((line) => line.startsWith('提示：'))
+    expect(hintIndex).toBeGreaterThan(0)
+    expect(lines[hintIndex - 1]).toBe('')
+    expect(lines[hintIndex]).toContain('直接输入任务开始运行')
+    expect(lines[hintIndex]).toContain('Ctrl-C')
     const rows = lines.filter((line) => line.startsWith('  /'))
     expect(rows.length).toBeGreaterThan(10)
     const descriptionColumns = rows.map((line) => {
@@ -429,6 +501,48 @@ describe('slash commands', () => {
     })
     expect(new Set(descriptionColumns).size).toBe(1)
     for (const line of lines) expect(displayWidth(line)).toBeLessThanOrEqual(100)
+    expect(help?.text).not.toContain('defaultModel')
+    expect(help?.text).toContain('用量与费用（未实现）')
+    expect(help?.text).not.toContain('当前未记录')
+    for (const command of SLASH_COMMANDS) expect(help?.text).toContain(command)
+  })
+
+  it('/help packs commands inline on narrow terminals so 46 columns fit without continuations', async () => {
+    const narrow = await executeSlashCommand('/help', context({ columns: 46 }))
+    expect(narrow?.text).toBe(formatHelp(46))
+    const lines = narrow?.text.split('\n') ?? []
+    expect(lines[0]).toBe('可用命令：')
+    expect(lines.length).toBeLessThanOrEqual(15)
+    for (const line of lines) expect(displayWidth(line)).toBeLessThanOrEqual(46)
+    const hintIndex = lines.findIndex((line) => line.startsWith('提示：'))
+    expect(hintIndex).toBeGreaterThan(0)
+    expect(lines[hintIndex - 1]).toBe('')
+    for (const command of SLASH_COMMANDS) expect(narrow?.text).toContain(command)
+    // Merged rows keep the full table inside a 46×20 viewport.
+    expect(lines.some((line) => line.includes('/clear') && line.includes('/new'))).toBe(true)
+    expect(lines.some((line) => line.includes('/doctor') && line.includes('/cost') && line.includes('未实现'))).toBe(true)
+    expect(lines.some((line) => line.startsWith('    '))).toBe(false)
+    for (const line of lines.slice(1)) {
+      if (line.length === 0 || line.startsWith('提示：')) continue
+      expect(line.startsWith('  ')).toBe(true)
+      expect(line.trim().length).toBeGreaterThan(0)
+    }
+  })
+
+  it('/help keeps wrapped continuations attached to their command row on very narrow terminals', () => {
+    const lines = formatHelp(32).split('\n')
+    expect(lines[0]).toBe('可用命令：')
+    for (const line of lines) expect(displayWidth(line)).toBeLessThanOrEqual(32)
+    const hintIndex = lines.findIndex((line) => line.startsWith('提示：'))
+    expect(hintIndex).toBeGreaterThan(0)
+    for (const [index, line] of lines.entries()) {
+      if (!line.startsWith('    ')) continue
+      const previous = lines[index - 1] ?? ''
+      expect(previous.length).toBeGreaterThan(0)
+      if (index < hintIndex) expect(previous.startsWith('  ')).toBe(true)
+    }
+    const text = lines.join('\n')
+    for (const command of SLASH_COMMANDS) expect(text).toContain(command)
   })
 
   it('/history and /export attribute assistant turns to the role that answered', async () => {

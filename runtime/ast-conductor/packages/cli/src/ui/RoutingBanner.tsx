@@ -2,6 +2,7 @@ import type { ReactElement } from 'react'
 import { Box, Text } from 'ink'
 import type { RoutingDecision } from '@ast/contracts'
 import { formatRoutingLines, routingBannerSummary } from '../render/chat.js'
+import { UI_COLORS } from './theme.js'
 
 /**
  * Route hypothesis banner shown at the start of every reply (SPEC §0.6):
@@ -10,13 +11,13 @@ import { formatRoutingLines, routingBannerSummary } from '../render/chat.js'
 export function RoutingBanner({ decision }: { readonly decision: RoutingDecision }): ReactElement {
   const lines = formatRoutingLines(decision)
   return (
-    <Box flexDirection="column" marginTop={1}>
-      <Text color="cyan" bold>
+    <Box flexDirection="column">
+      <Text color={UI_COLORS.accent} bold>
         路由假设
       </Text>
-      <Text color="cyan">{routingBannerSummary(decision)}</Text>
+      <Text color={UI_COLORS.accent}>{routingBannerSummary(decision)}</Text>
       {lines.slice(4).map((line) => (
-        <Text key={line} color="gray">
+        <Text key={line} color={UI_COLORS.secondary}>
           {line}
         </Text>
       ))}

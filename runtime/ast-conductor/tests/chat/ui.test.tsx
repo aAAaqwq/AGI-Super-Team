@@ -181,15 +181,18 @@ describe('Conductor event transcript reducer', () => {
     const toolItems = items.filter((item) => item.kind === 'process' && item.toolPhase !== undefined)
     // start + end collapsed into one indented line that keeps the skill id
     expect(toolItems).toHaveLength(1)
-    expect(toolItems[0]).toMatchObject({ kind: 'process', role: 'ceo', toolPhase: 'end', tone: 'info' })
+    expect(toolItems[0]).toMatchObject({ kind: 'process', role: 'ceo', toolPhase: 'end', tone: 'success' })
     expect(toolItems[0]?.kind === 'process' ? toolItems[0].text : '').toContain('skill')
     expect(toolItems[0]?.kind === 'process' ? toolItems[0].text : '').toContain('competitive-analysis')
     expect(toolItems[0]?.kind === 'process' ? toolItems[0].text : '').toContain('完成')
+    expect(toolItems[0]?.kind === 'process' ? toolItems[0].text : '').toMatch(/^ {2}✓/)
 
     const processTexts = items
       .filter((item): item is Extract<ChatItem, { kind: 'process' }> => item.kind === 'process')
       .map((item) => item.text)
-    expect(processTexts.some((line) => line.startsWith('  ') && line.includes('委派 ceo → cto'))).toBe(true)
+    expect(processTexts).toContain('⇢ 委派 ceo → cto：按任务包分派')
+    const delegationRow = items.find((item) => item.kind === 'process' && item.text.startsWith('⇢ 委派'))
+    expect(delegationRow?.kind === 'process' ? delegationRow.tone : '').toBe('accent')
     expect(processTexts.some((line) => line.includes('决策备忘录'))).toBe(false)
 
     const assistant = items.filter((item): item is Extract<ChatItem, { kind: 'assistant' }> => item.kind === 'assistant')

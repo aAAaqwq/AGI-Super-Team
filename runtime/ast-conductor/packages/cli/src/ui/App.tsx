@@ -32,12 +32,14 @@ import {
   formatStartupBanner,
   normalizeSession,
   resolveSessionAgent,
+  shortSessionId,
   shutdownConductorSafe,
   type TerminalClearStream,
 } from './chat-session.js'
 import { Mascot, shouldShowMascot, type MascotState } from './Mascot.js'
 import { PromptInput } from './PromptInput.js'
 import { layoutInput } from './input-layout.js'
+import { UI_COLORS } from './theme.js'
 import {
   createInputState,
   reduceInput,
@@ -91,7 +93,9 @@ export interface ActiveRowsBudgetInput {
  * below it (mascot, spinner, prompt/approval) and a small safety margin.
  */
 export function computeActiveRowsBudget(input: ActiveRowsBudgetInput): number {
-  const mascotRows = shouldShowMascot(input.columns) ? 6 : 0
+  // Narrow terminals hide the art but keep the one-line `mode · role` status
+  // plus its leading margin.
+  const mascotRows = shouldShowMascot(input.columns) ? 6 : 2
   const spinnerRows = input.busy ? 2 : 0
   const inputBlockRows = input.hasApproval
     ? APPROVAL_BLOCK_ROWS
@@ -105,7 +109,7 @@ function Spinner({ label }: { readonly label: string }): ReactElement {
     const timer = setInterval(() => setFrame((value) => (value + 1) % SPINNER_FRAMES.length), 80)
     return () => clearInterval(timer)
   }, [])
-  return <Text color="cyan">{`${SPINNER_FRAMES[frame] ?? '⠋'} ${label}`}</Text>
+  return <Text color={UI_COLORS.accent}>{`${SPINNER_FRAMES[frame] ?? '⠋'} ${label}`}</Text>
 }
 
 function nextSeq(session: ChatSession): number {
@@ -126,7 +130,15 @@ function withRunPatch(session: ChatSession, runId: string, patch: Partial<ChatRu
 
 function restoreItemsFor(session: ChatSession, resumed: boolean, mode: 'mock' | 'live', columns: number): ChatItem[] {
   const restored = chatItemsFromSession(session, { resumed })
-  if (resumed) return restored
+  if (resumed) {
+    // The resume banner comes from the shared session rebuild with the full
+    // UUID; shorten it on screen like the startup banner. Non-UUID fixture ids
+    // are left untouched.
+    const short = shortSessionId(session.id)
+    const first = restored[0]
+    if (short === session.id || first === undefined || first.kind !== 'system') return restored
+    return [{ ...first, text: first.text.replace(session.id, short) }, ...restored.slice(1)]
+  }
   return [
     {
       kind: 'system',
@@ -147,6 +159,8 @@ interface PendingApprovalState {
 interface ActiveRun {
   readonly runId: string
   readonly handle: ChatTurnHandle
+  /** Role owning this turn (`/ask` may differ from the active prompt role). */
+  readonly agent: string
 }
 
 export function App(props: ChatAppProps): ReactElement {
@@ -230,6 +244,9 @@ export function App(props: ChatAppProps): ReactElement {
 
   const appendItem = useCallback(
     (item: ChatItem) => {
+      // Any surfaced error flips the mascot off a stale success face until the
+      // next submission or a successful turn.
+      if (item.kind === 'error') setRunOutcome('failed')
       setItemsSafe([...itemsRef.current, item])
     },
     [setItemsSafe],
@@ -237,6 +254,7 @@ export function App(props: ChatAppProps): ReactElement {
 
   const appendSystem = useCallback(
     (text: string, tone: ChatTone = 'info') => {
+      if (tone === 'error') setRunOutcome('failed')
       appendItem({
         kind: 'system',
         id: `sys-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
@@ -301,7 +319,12 @@ export function App(props: ChatAppProps): ReactElement {
           signal.removeEventListener('abort', onAbort)
           if (pendingRef.current?.view.id === view.id) {
             pendingRef.current = undefined
-            if (mountedRef.current) setPendingApproval(undefined)
+            if (mountedRef.current) {
+              setPendingApproval(undefined)
+              // Resume the thinking phase only while the turn still runs; a
+              // rejection/cancel clears activity via its own events.
+              setActivity(`思考中 · ${activeRef.current?.agent ?? activeAgentRef.current}`)
+            }
           }
           resolve(result)
         }
@@ -315,7 +338,10 @@ export function App(props: ChatAppProps): ReactElement {
         signal.addEventListener('abort', onAbort, { once: true })
         const state: PendingApprovalState = { view, settle }
         pendingRef.current = state
-        if (mountedRef.current) setPendingApproval(state)
+        if (mountedRef.current) {
+          setPendingApproval(state)
+          setActivity(`等待批准 · ${view.role ?? activeRef.current?.agent ?? activeAgentRef.current}`)
+        }
       })
     })
     broker.setDecisionListener((record) => {
@@ -394,7 +420,7 @@ export function App(props: ChatAppProps): ReactElement {
   }, [gracefulShutdown, shutdownSignal])
 
   const startRun = useCallback(
-    async (message: string, turnOptions?: { readonly agent?: string }) => {
+    async (message: string, turnOptions?: { readonly agent?: string; readonly userDisplay?: string }) => {
       const chatId = sessionRef.current.id
       const activeAgentAtStart = activeAgentRef.current
       // /ask overrides the role for this turn only; activeAgentRef stays put.
@@ -404,8 +430,8 @@ export function App(props: ChatAppProps): ReactElement {
       const userAt = new Date().toISOString()
       appendItem({
         kind: 'user',
-        id: `user-${Date.now()}`,
-        text: message,
+        id: `user-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        text: turnOptions?.userDisplay ?? message,
         at: userAt,
       })
 
@@ -437,7 +463,7 @@ export function App(props: ChatAppProps): ReactElement {
       // The turn rejects independently of event consumption; mark it handled
       // now so an event-stream error cannot surface an unhandled rejection.
       void handle.result.catch(() => {})
-      activeRef.current = { runId, handle }
+      activeRef.current = { runId, handle, agent }
       broker.beginRun(runId)
       setActiveRunId(runId)
       setBusy(true)
@@ -736,10 +762,24 @@ export function App(props: ChatAppProps): ReactElement {
     async (raw: string) => {
       const line = raw.trim()
       if (line.length === 0) return
-      if (line.startsWith('/')) {
+      const isSlash = line.startsWith('/')
+      // A fresh user message leaves any prior error/success face behind; slash
+      // commands keep it (errors flip to failed, /clear and session switches
+      // reset to idle on their own branches).
+      if (!isSlash) setRunOutcome('idle')
+      const echoCommand = (): void => {
+        appendItem({
+          kind: 'user',
+          id: `user-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          text: line,
+          at: new Date().toISOString(),
+        })
+      }
+      if (isSlash) {
         const parsed = parseSlashCommand(line)
         if (activeRef.current !== undefined && parsed !== null && ['clear', 'new', 'resume'].includes(parsed.name)) {
-          appendSystem('当前任务仍在执行；完成后或按 Ctrl-C 取消。')
+          echoCommand()
+          appendSystem('当前任务仍在执行；完成后或按 Ctrl-C 取消。', 'warn')
           return
         }
         const result = await executeSlashCommand(line, {
@@ -750,6 +790,7 @@ export function App(props: ChatAppProps): ReactElement {
           workspace,
           ...(props.configWorkspace !== undefined ? { configWorkspace: props.configWorkspace } : {}),
           mode,
+          columns,
           ...(props.home !== undefined ? { home: props.home } : {}),
           ...(props.model !== undefined ? { model: props.model } : {}),
         })
@@ -794,15 +835,23 @@ export function App(props: ChatAppProps): ReactElement {
               at,
             ),
           )
+          echoCommand()
           if (result.text.length > 0) appendSystem(result.text, 'info')
           return
         }
         if (result.effect?.kind === 'start-turn') {
           if (activeRef.current !== undefined) {
-            appendSystem('当前任务仍在执行；完成后或按 Ctrl-C 取消。')
+            echoCommand()
+            appendSystem('当前任务仍在执行；完成后或按 Ctrl-C 取消。', 'warn')
             return
           }
-          const promise = startRun(result.effect.message, { agent: result.effect.agent })
+          // The slash invocation is the user-visible row for `/ask`, while the
+          // conductor still receives only the message text.
+          setRunOutcome('idle')
+          const promise = startRun(result.effect.message, {
+            agent: result.effect.agent,
+            userDisplay: line,
+          })
           runPromiseRef.current = promise
           try {
             await promise
@@ -812,10 +861,14 @@ export function App(props: ChatAppProps): ReactElement {
           return
         }
         if (result.effect?.kind === 'clear') {
+          // Nothing to echo: the clear wipes the viewport before output appears.
           clearTerminal()
           setItemsSafe([])
           setViewEpoch((value) => value + 1)
           setRunOutcome('idle')
+        } else {
+          // Inline commands appear above their output so each block has an owner.
+          echoCommand()
         }
         if (result.text.length > 0) {
           appendSystem(result.text, result.kind === 'error' ? 'error' : 'info')
@@ -836,7 +889,7 @@ export function App(props: ChatAppProps): ReactElement {
         return
       }
       if (activeRef.current !== undefined) {
-        appendSystem('当前任务仍在执行；完成后或按 Ctrl-C 取消。')
+        appendSystem('当前任务仍在执行；完成后或按 Ctrl-C 取消。', 'warn')
         return
       }
       const promise = startRun(line)
@@ -848,6 +901,7 @@ export function App(props: ChatAppProps): ReactElement {
       }
     },
     [
+      appendItem,
       appendSystem,
       clearTerminal,
       columns,
@@ -896,19 +950,21 @@ export function App(props: ChatAppProps): ReactElement {
   })
 
   const mascotState: MascotState =
-    busy
-      ? 'thinking'
-      : runOutcome === 'succeeded'
-        ? 'done'
-        : runOutcome === 'failed'
-          ? 'error'
-          : 'waiting'
+    pendingApproval !== undefined
+      ? 'approval'
+      : busy
+        ? 'thinking'
+        : runOutcome === 'succeeded'
+          ? 'done'
+          : runOutcome === 'failed'
+            ? 'error'
+            : 'waiting'
   const modelLabel = props.model ?? (mode === 'mock' ? 'mock' : '未知模型')
   const agentLabel = activeAgent
   const promptLabel = `${activeAgent} › `
   const inputWrapWidth = Math.max(1, columns - displayWidth(promptLabel))
   const inputRows = layoutInput(inputState.value, inputState.cursor, inputWrapWidth, { maxRows: inputMaxRows }).rows.length
-  const showHint = inputState.value.length === 0 && !busy && inputState.completion === undefined
+  const showHint = busy || (inputState.value.length === 0 && inputState.completion === undefined)
   const activeRows = computeActiveRowsBudget({
     windowRows,
     columns,
@@ -918,6 +974,10 @@ export function App(props: ChatAppProps): ReactElement {
     hasApproval: pendingApproval !== undefined,
     showHint,
   })
+  // Match the prompt hint to the spinner phase so waiting/streaming never
+  // contradict each other; the draft stays editable but Enter cannot submit.
+  const activityPhase = (activity ?? '处理中').split(' · ')[0] ?? '处理中'
+  const busyHint = busy ? `${activityPhase} · 回车暂不可提交 · Ctrl-C 取消` : undefined
 
   return (
     <Box flexDirection="column">
@@ -933,6 +993,7 @@ export function App(props: ChatAppProps): ReactElement {
       <Mascot
         state={mascotState}
         version={props.version ?? '0.0.0'}
+        mode={mode}
         model={modelLabel}
         workspace={workspace}
         agent={agentLabel}
@@ -945,7 +1006,7 @@ export function App(props: ChatAppProps): ReactElement {
         </Box>
       ) : null}
       {pendingApproval !== undefined ? (
-        <ApprovalPrompt view={pendingApproval.view} onDecision={pendingApproval.settle} />
+        <ApprovalPrompt view={pendingApproval.view} onDecision={pendingApproval.settle} width={columns} />
       ) : (
         <Box flexDirection="column" marginTop={1}>
           <PromptInput
@@ -955,6 +1016,7 @@ export function App(props: ChatAppProps): ReactElement {
             completion={completionConfig}
             active
             busy={busy}
+            {...(busyHint !== undefined ? { busyHint } : {})}
             maxRows={inputMaxRows}
             prompt={promptLabel}
           />

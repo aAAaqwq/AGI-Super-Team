@@ -1,16 +1,16 @@
-import { useMemo, type ReactElement } from 'react'
+import { useMemo, type ReactElement, type ReactNode } from 'react'
 import { Box, Static, Text } from 'ink'
+import type { ApprovalRecord } from '@ast/conductor/approval'
 import {
-  formatApprovalRecordLine,
   formatReceiptSummary,
   routingBannerSummary,
   type ChatItem,
-  type ChatTone,
 } from '../render/chat.js'
 import { renderMarkdown } from '../render/markdown.js'
 import { displayWidth, segmentGraphemes } from '../render/width.js'
 import { RoutingBanner } from './RoutingBanner.js'
 import { Markdown } from './Markdown.js'
+import { PROCESS_COLORS, SYSTEM_COLORS, UI_COLORS } from './theme.js'
 
 /**
  * A transcript item is "unstable" while later events can still mutate it in
@@ -79,21 +79,45 @@ export function settleUnfinishedItems(items: ChatItem[]): ChatItem[] {
   return changed ? next : items
 }
 
-const PROCESS_COLORS: Record<ChatTone, string> = {
-  info: 'gray',
-  error: 'red',
-  warn: 'yellow',
-  success: 'green',
+export type SystemInfoLineKind = 'command' | 'hint' | 'normal'
+
+const SYSTEM_COMMAND_LINE_RE = /^ {2}\//
+const SYSTEM_HINT_LINE_RE = /^\s*提示：/
+
+/**
+ * Light hierarchy for multi-line system output such as `/help`: command rows
+ * are indented two spaces and start with `/`, hint rows start with `提示：`.
+ * Other command output (`/agent` index rows, `/team` fields) matches neither
+ * and keeps the terminal's normal foreground.
+ */
+export function systemInfoLineKind(line: string): SystemInfoLineKind {
+  if (SYSTEM_COMMAND_LINE_RE.test(line)) return 'command'
+  if (SYSTEM_HINT_LINE_RE.test(line)) return 'hint'
+  return 'normal'
 }
 
-function systemColor(tone: ChatTone): string {
-  if (tone === 'error') return 'red'
-  if (tone === 'success') return 'green'
-  return 'yellow'
+export interface SystemInfoLineStyle {
+  readonly color?: string
+  readonly bold?: boolean
+}
+
+export function systemInfoLineStyle(line: string): SystemInfoLineStyle {
+  const kind = systemInfoLineKind(line)
+  if (kind === 'command') return { color: UI_COLORS.accent, bold: true }
+  if (kind === 'hint') return { color: UI_COLORS.secondary }
+  return {}
 }
 
 function oneLine(text: string): string {
   return text.replace(/[\r\n]+/g, ' ')
+}
+
+/** Operator-facing approval record: no gate/tool internals or fail-closed jargon. */
+export function approvalRecordSummary(record: ApprovalRecord): string {
+  const verdict = record.outcome === 'granted' ? '已批准' : record.outcome === 'rejected' ? '已拒绝' : '已取消'
+  const note = record.note?.replace(/（fail-closed）/g, '').trim()
+  const suffix = note !== undefined && note.length > 0 ? ` · ${note}` : ''
+  return `  审批结果：${record.action} → ${verdict}${suffix}`
 }
 
 function truncateDisplay(text: string, maxWidth: number): string {
@@ -110,15 +134,33 @@ function truncateDisplay(text: string, maxWidth: number): string {
   return `${kept}…`
 }
 
-function activeItemBaseHeight(item: ChatItem, width: number): number {
+/**
+ * Output blocks get a blank row before them; run-internal rows (process,
+ * artifact) stay attached to the block above so a delegation trail reads as
+ * one group. Assistants carry their own marginTop since they always start a block.
+ */
+function needsSpacingBefore(item: ChatItem): boolean {
+  return item.kind !== 'process' && item.kind !== 'artifact'
+}
+
+export function itemSpacingBefore(items: readonly ChatItem[], index: number): boolean {
+  if (index <= 0) return false
+  const item = items[index]
+  return item !== undefined && needsSpacingBefore(item)
+}
+
+function activeItemBaseHeight(item: ChatItem, width: number, spaced: boolean): number {
   switch (item.kind) {
     case 'assistant':
       // marginTop + role header + rendered markdown rows
       return 2 + renderMarkdown(item.text, { width }).length
     case 'plan':
-      return Math.max(1, item.lines.length)
-    default:
+      return item.lines.length + (spaced ? 1 : 0)
+    case 'process':
+    case 'artifact':
       return 1
+    default:
+      return 1 + (spaced ? 1 : 0)
   }
 }
 
@@ -137,9 +179,16 @@ export interface ActiveWindowPlan {
  * active items are elided behind a single notice row. All other active rows
  * are compacted to exactly one line by ItemRow so this height model is exact.
  */
-export function planActiveWindow(items: readonly ChatItem[], width: number, rows: number): ActiveWindowPlan {
+export function planActiveWindow(
+  items: readonly ChatItem[],
+  width: number,
+  rows: number,
+  leadingSpaced = false,
+): ActiveWindowPlan {
   const safeRows = Math.max(1, Math.floor(rows))
-  const bases = items.map((item) => activeItemBaseHeight(item, width))
+  const spacedAt = (index: number): boolean =>
+    index === 0 ? leadingSpaced : itemSpacingBefore(items, index)
+  const bases = items.map((item, index) => activeItemBaseHeight(item, width, spacedAt(index)))
   const total = bases.reduce((sum, height) => sum + height, 0)
   if (total <= safeRows) {
     return { items, maxLines: new Map(), hiddenItems: 0, hiddenRows: 0, notice: undefined }
@@ -190,30 +239,44 @@ export function planActiveWindow(items: readonly ChatItem[], width: number, rows
   }
 }
 
+function Row({ spaced, children }: { readonly spaced: boolean; readonly children: ReactElement }): ReactElement {
+  return (
+    <Box flexDirection="column" marginTop={spaced ? 1 : 0}>
+      {children}
+    </Box>
+  )
+}
+
 function ItemRow({
   item,
   width,
   showCursor = false,
   compact = false,
   maxLines,
+  spaced = false,
 }: {
   readonly item: ChatItem
   readonly width: number
   readonly showCursor?: boolean
   readonly compact?: boolean
   readonly maxLines?: number | undefined
+  readonly spaced?: boolean
 }): ReactElement | null {
   switch (item.kind) {
-    case 'user':
-      return compact ? (
-        <Text color="cyan">{truncateDisplay(`› ${oneLine(item.text)}`, width)}</Text>
-      ) : (
-        <Text color="cyan">{`› ${item.text}`}</Text>
+    case 'user': {
+      const text = compact ? truncateDisplay(`› ${oneLine(item.text)}`, width) : `› ${item.text}`
+      return (
+        <Row spaced={spaced}>
+          <Text color={UI_COLORS.accent}>{text}</Text>
+        </Row>
       )
+    }
     case 'assistant':
       return (
         <Box flexDirection="column" marginTop={1}>
-          <Text bold color="blue">{truncateDisplay(`● ${item.role}`, width)}</Text>
+          <Text bold color={UI_COLORS.subheading}>
+            {truncateDisplay(`● ${item.role}`, width)}
+          </Text>
           <Markdown
             source={item.text}
             width={width}
@@ -223,59 +286,109 @@ function ItemRow({
         </Box>
       )
     case 'routing':
-      return compact ? (
-        <Text color="cyan">{truncateDisplay(routingBannerSummary(item.decision), width)}</Text>
-      ) : (
-        <RoutingBanner decision={item.decision} />
+      return (
+        <Row spaced={spaced}>
+          {compact ? (
+            <Text color={UI_COLORS.accent}>{truncateDisplay(routingBannerSummary(item.decision), width)}</Text>
+          ) : (
+            <RoutingBanner decision={item.decision} />
+          )}
+        </Row>
       )
     case 'plan':
       return (
-        <Box flexDirection="column">
-          {item.lines.map((line, index) => (
-            <Text key={`${item.id}:${index}`} color={index === 0 ? 'magenta' : 'gray'}>
-              {compact ? truncateDisplay(line, width) : line}
-            </Text>
-          ))}
-        </Box>
+        <Row spaced={spaced}>
+          <Box flexDirection="column">
+            {item.lines.map((line, index) => (
+              <Text
+                key={`${item.id}:${index}`}
+                color={index === 0 ? UI_COLORS.accent : UI_COLORS.secondary}
+                bold={index === 0}
+              >
+                {compact ? truncateDisplay(line, width) : line}
+              </Text>
+            ))}
+          </Box>
+        </Row>
       )
     case 'process':
-      return <Text color={PROCESS_COLORS[item.tone]}>{truncateDisplay(oneLine(item.text), width)}</Text>
+      return (
+        <Row spaced={spaced}>
+          <Text color={PROCESS_COLORS[item.tone]} bold={item.tone === 'accent'}>
+            {truncateDisplay(oneLine(item.text), width)}
+          </Text>
+        </Row>
+      )
     case 'artifact':
-      return compact ? (
-        <Text color="green">{truncateDisplay(oneLine(item.text), width)}</Text>
-      ) : (
-        <Text color="green">{item.text}</Text>
+      return (
+        <Row spaced={spaced}>
+          <Text color={UI_COLORS.success}>
+            {compact ? truncateDisplay(oneLine(item.text), width) : item.text}
+          </Text>
+        </Row>
       )
     case 'receipt':
-      return <Text color="gray">{truncateDisplay(formatReceiptSummary(item.receipt), width)}</Text>
-    case 'error':
-      return compact ? (
-        <Text color="red">{truncateDisplay(oneLine(`错误：${item.message} [${item.code}]`), width)}</Text>
-      ) : (
-        <Text color="red">{`错误：${item.message} [${item.code}]`}</Text>
-      )
-    case 'system':
-      return compact ? (
-        <Text color={systemColor(item.tone)}>{truncateDisplay(oneLine(item.text), width)}</Text>
-      ) : (
-        <Text color={systemColor(item.tone)}>{item.text}</Text>
-      )
-    case 'approval':
       return (
-        <Text
-          color={
-            item.record.outcome === 'granted'
-              ? 'green'
-              : item.record.outcome === 'rejected'
-                ? 'red'
-                : 'yellow'
-          }
-        >
-          {compact
-            ? truncateDisplay(`  ${formatApprovalRecordLine(item.record)}`, width)
-            : `  ${formatApprovalRecordLine(item.record)}`}
-        </Text>
+        <Row spaced={spaced}>
+          <Text color={UI_COLORS.secondary}>{truncateDisplay(formatReceiptSummary(item.receipt), width)}</Text>
+        </Row>
       )
+    case 'error': {
+      const text = `错误：${item.message} [${item.code}]`
+      return (
+        <Row spaced={spaced}>
+          <Text color={UI_COLORS.error} bold>
+            {compact ? truncateDisplay(oneLine(text), width) : text}
+          </Text>
+        </Row>
+      )
+    }
+    case 'system': {
+      const color = SYSTEM_COLORS[item.tone]
+      if (!compact && item.tone === 'info') {
+        const children: ReactNode[] = []
+        item.text.split('\n').forEach((line, index) => {
+          if (index > 0) children.push('\n')
+          const style = systemInfoLineStyle(line)
+          children.push(
+            <Text
+              key={index}
+              {...(style.color !== undefined ? { color: style.color } : {})}
+              {...(style.bold === true ? { bold: true } : {})}
+            >
+              {line}
+            </Text>,
+          )
+        })
+        return (
+          <Row spaced={spaced}>
+            <Text>{children}</Text>
+          </Row>
+        )
+      }
+      const text = compact ? truncateDisplay(oneLine(item.text), width) : item.text
+      return (
+        <Row spaced={spaced}>
+          <Text {...(color !== undefined ? { color } : {})} bold={item.tone === 'error'}>
+            {text}
+          </Text>
+        </Row>
+      )
+    }
+    case 'approval': {
+      const color =
+        item.record.outcome === 'granted'
+          ? UI_COLORS.success
+          : item.record.outcome === 'rejected'
+            ? UI_COLORS.error
+            : UI_COLORS.warn
+      const text = approvalRecordSummary(item.record)
+      return (
+        <Row spaced={spaced}>
+          <Text color={color}>{compact ? truncateDisplay(text, width) : text}</Text>
+        </Row>
+      )
+    }
   }
 }
 
@@ -308,24 +421,36 @@ export function EventList({
   onRenderItem,
 }: EventListProps): ReactElement {
   const { completed, active } = splitTranscript(items, busy, activeRunId)
+  const activeOffset = completed.length
+  const leadingSpaced = activeOffset > 0 && itemSpacingBefore(items, activeOffset)
   const plan = useMemo<ActiveWindowPlan>(() => {
     if (rows === undefined) {
       return { items: active, maxLines: new Map(), hiddenItems: 0, hiddenRows: 0, notice: undefined }
     }
-    return planActiveWindow(active, width, rows)
-  }, [active, rows, width])
+    return planActiveWindow(active, width, rows, leadingSpaced)
+  }, [active, rows, width, leadingSpaced])
   return (
     <>
       <Static items={[...completed]}>
         {(item) => {
           onRenderItem?.(item)
-          return <ItemRow key={item.id} item={item} width={width} />
+          const originalIndex = items.indexOf(item)
+          return (
+            <ItemRow
+              key={item.id}
+              item={item}
+              width={width}
+              spaced={itemSpacingBefore(items, originalIndex)}
+            />
+          )
         }}
       </Static>
       {active.length > 0 ? (
         <Box flexDirection="column">
-          {plan.notice !== undefined ? <Text color="gray" dimColor>{truncateDisplay(plan.notice, width)}</Text> : null}
-          {plan.items.map((item) => (
+          {plan.notice !== undefined ? (
+            <Text color={UI_COLORS.secondary}>{truncateDisplay(plan.notice, width)}</Text>
+          ) : null}
+          {plan.items.map((item, index) => (
             <ItemRow
               key={item.id}
               item={item}
@@ -333,6 +458,7 @@ export function EventList({
               compact
               showCursor={item.kind === 'assistant' && item.streaming}
               maxLines={plan.maxLines.get(item.id)}
+              spaced={itemSpacingBefore(items, activeOffset + plan.hiddenItems + index)}
             />
           ))}
         </Box>

@@ -43,9 +43,10 @@ describe('chat turn event reducer (M1c)', () => {
       assumption: null,
       teamSize: 2,
     })
-    expect(processTexts(items)).toEqual(['  ⇢ CEO → CTO、CFO'])
+    expect(processTexts(items)).toEqual(['⇢ CEO → CTO、CFO'])
     const started = items[0]
     expect(started?.kind === 'process' ? started.toolPhase : '').toBe('start')
+    expect(started?.kind === 'process' ? started.tone : '').toBe('accent')
 
     items = applyConductorEvent(items, {
       ...base(3),
@@ -59,16 +60,16 @@ describe('chat turn event reducer (M1c)', () => {
       receiptStatus: 'pending',
       governor: { decision: 'approve', reviewer: 'governor' },
       error: null,
-      summary: '子 run 完成',
+      summary: '子任务完成',
     })
     expect(items).toHaveLength(1)
     const finished = items[0]
-    expect(finished?.kind === 'process' ? finished.text : '').toBe('  ✓ CEO → CTO、CFO 完成')
-    expect(finished?.kind === 'process' ? finished.tone : '').toBe('info')
+    expect(finished?.kind === 'process' ? finished.text : '').toBe('✓ CEO → CTO、CFO 完成')
+    expect(finished?.kind === 'process' ? finished.tone : '').toBe('success')
     expect(finished?.kind === 'process' ? finished.toolPhase : '').toBe('end')
   })
 
-  it('marks Governor reject/pending as 未通过复核 even when the child run succeeded', () => {
+  it('marks Governor reject as 未通过 and pending as 待定 even when the child run succeeded', () => {
     for (const decision of ['reject', 'pending'] as const) {
       let items: ChatItem[] = []
       items = applyConductorEvent(items, {
@@ -99,9 +100,9 @@ describe('chat turn event reducer (M1c)', () => {
       })
       expect(items).toHaveLength(1)
       const item = items[0]
-      const expected = decision === 'pending' ? '待定（未通过复核）' : '未通过复核'
-      expect(item?.kind === 'process' ? item.text : '').toBe(`  ✗ CEO → CTO、GOVERNOR · ${expected}`)
-      expect(item?.kind === 'process' ? item.tone : '').toBe(decision === 'pending' ? 'warn' : 'error')
+      const expected = decision === 'pending' ? '待定：尚未收到复核结论' : '未通过'
+      expect(item?.kind === 'process' ? item.text : '').toBe(`✗ CEO → CTO、GOVERNOR · ${expected}`)
+      expect(item?.kind === 'process' ? item.tone : '').toBe('warn')
     }
   })
 
@@ -138,7 +139,9 @@ describe('chat turn event reducer (M1c)', () => {
       error: null,
     })
     const text = items[0]?.kind === 'process' ? items[0].text : ''
-    expect(text).toBe('  ✗ CEO → CTO、GOVERNOR · 待定（未通过复核）：未收到结构化的复核结论')
+    expect(text).toBe('✗ CEO → CTO、GOVERNOR · 待定：尚未收到复核结论')
+    expect(text).not.toContain('未通过复核')
+    expect(text).not.toContain('结构化')
     expect(text).not.toContain('Missing structured')
   })
 
@@ -158,7 +161,7 @@ describe('chat turn event reducer (M1c)', () => {
       error: { code: 'AST_EXECUTOR_TIMEOUT', message: '子任务超时' },
       summary: '子任务超时 [AST_EXECUTOR_TIMEOUT]',
     })
-    expect(processTexts(failed)).toEqual(['  ✗ CEO → CTO 失败：子任务超时 [AST_EXECUTOR_TIMEOUT]'])
+    expect(processTexts(failed)).toEqual(['✗ CEO → CTO 失败：子任务超时 [AST_EXECUTOR_TIMEOUT]'])
     expect(failed[0]?.kind === 'process' ? failed[0].tone : '').toBe('error')
 
     let cancelled: ChatItem[] = []
@@ -175,7 +178,7 @@ describe('chat turn event reducer (M1c)', () => {
       governor: null,
       error: { code: 'AST_EXECUTOR_CANCELLED', message: '用户 Ctrl-C' },
     })
-    expect(processTexts(cancelled)).toEqual(['  ✗ CEO → CFO 已取消：用户 Ctrl-C [AST_EXECUTOR_CANCELLED]'])
+    expect(processTexts(cancelled)).toEqual(['✗ CEO → CFO 已取消：用户 Ctrl-C [AST_EXECUTOR_CANCELLED]'])
   })
 
   it('adds /new guidance to resume failures without duplicating an existing hint', () => {
@@ -242,6 +245,8 @@ describe('chat turn event reducer (M1c)', () => {
     expect(skillText).toContain('skill')
     expect(skillText).toContain('architecture-decision')
     expect(skillText).toContain('完成')
+    expect(skillText.startsWith('  ')).toBe(true)
+    expect(skill?.kind === 'process' ? skill.tone : '').toBe('success')
     expect(skillText).not.toContain('\n')
     expect(skillText).not.toContain('<skill_content')
     expect(skillText).not.toContain('参数参数')
@@ -400,11 +405,10 @@ describe('chat turn event reducer (M1c)', () => {
       error: null,
     })
     const governed = rejected.find((item) => item.kind === 'process' && item.role === 'governor')
-    expect(governed?.kind === 'process' ? governed.text : '').toBe(
-      '  ✗ governor 未通过复核（task-4-governor-review）：证据不足',
-    )
+    expect(governed?.kind === 'process' ? governed.text : '').toBe('  ✗ governor 未通过：证据不足')
     expect(governed?.kind === 'process' ? governed.text : '').not.toContain('succeeded')
-    expect(governed?.kind === 'process' ? governed.tone : '').toBe('error')
+    expect(governed?.kind === 'process' ? governed.text : '').not.toContain('task-4-governor-review')
+    expect(governed?.kind === 'process' ? governed.tone : '').toBe('warn')
 
     const pending = applyConductorEvent(before, {
       ...base(4),
@@ -420,7 +424,7 @@ describe('chat turn event reducer (M1c)', () => {
       error: null,
     })
     const pendingRow = pending.find((item) => item.kind === 'process' && item.role === 'governor')
-    expect(pendingRow?.kind === 'process' ? pendingRow.text : '').toContain('待定（未通过复核）')
+    expect(pendingRow?.kind === 'process' ? pendingRow.text : '').toContain('待定：尚未收到复核结论')
     expect(pendingRow?.kind === 'process' ? pendingRow.text : '').not.toContain('✓')
     expect(pendingRow?.kind === 'process' ? pendingRow.tone : '').toBe('warn')
 
@@ -448,9 +452,83 @@ describe('chat turn event reducer (M1c)', () => {
       status: 'succeeded',
     })
     const reverseRow = reverse.find((item) => item.kind === 'process' && item.role === 'governor')
-    expect(reverseRow?.kind === 'process' ? reverseRow.text : '').toContain('未通过复核')
+    expect(reverseRow?.kind === 'process' ? reverseRow.text : '').toContain('未通过：证据不足')
     expect(reverseRow?.kind === 'process' ? reverseRow.text : '').not.toContain('succeeded')
-    expect(reverseRow?.kind === 'process' ? reverseRow.tone : '').toBe('error')
+    expect(reverseRow?.kind === 'process' ? reverseRow.tone : '').toBe('warn')
+  })
+
+  it('collapses ast_delegate tool rows to target roles without leaking internal briefs', () => {
+    let items: ChatItem[] = []
+    items = applyConductorEvent(items, {
+      ...base(1),
+      type: 'tool',
+      taskId: 'task-1-ceo',
+      role: 'ceo',
+      name: 'mcp__ast_delegate__ast_delegate',
+      phase: 'start',
+      input: {
+        brief: '对「API 限流设计」做一次简要架构评审，供 CEO 汇总后回复用户。 背景：内部机密背景',
+        intent: 'api design',
+        primary: 'cto',
+        supporting: ['cfo'],
+      },
+    })
+    const start = items[0]
+    expect(start?.kind === 'process' ? start.text : '').toBe('⚙ ceo · ast_delegate → CTO、CFO · 进行中')
+    expect(start?.kind === 'process' ? start.text : '').not.toContain('任务')
+    expect(start?.kind === 'process' ? start.text : '').not.toContain('背景')
+    expect(start?.kind === 'process' ? start.text : '').not.toContain('限流')
+    expect(start?.kind === 'process' ? start.tone : '').toBe('info')
+
+    items = applyConductorEvent(items, {
+      ...base(2),
+      type: 'tool',
+      taskId: 'task-1-ceo',
+      role: 'ceo',
+      name: 'mcp__ast_delegate__ast_delegate',
+      phase: 'end',
+      output: '{"schemaVersion":1}',
+    })
+    expect(items).toHaveLength(1)
+    const finished = items[0]
+    expect(finished?.kind === 'process' ? finished.text : '').toBe('✓ ceo · ast_delegate → CTO、CFO 完成')
+    expect(finished?.kind === 'process' ? finished.tone : '').toBe('success')
+    expect(finished?.kind === 'process' ? finished.toolPhase : '').toBe('end')
+  })
+
+  it('hides internal task ids/waves and uses success/error tones for task rows', () => {
+    let items = applyConductorEvent([], {
+      ...base(1),
+      type: 'task.status',
+      taskId: 'task-1-cto',
+      role: 'cto',
+      status: 'running',
+      wave: 0,
+    })
+    expect(processTexts(items)).toEqual(['  ▸ cto 开始执行'])
+    expect(items[0]?.kind === 'process' ? items[0].tone : '').toBe('info')
+
+    items = applyConductorEvent(items, {
+      ...base(2),
+      type: 'task.status',
+      taskId: 'task-1-cto',
+      role: 'cto',
+      status: 'succeeded',
+    })
+    expect(items[1]?.kind === 'process' ? items[1].text : '').toBe('  ✓ cto 完成')
+    expect(items[1]?.kind === 'process' ? items[1].tone : '').toBe('success')
+
+    const failed = applyConductorEvent([], {
+      ...base(3),
+      type: 'task.status',
+      taskId: 'task-2-cfo',
+      role: 'cfo',
+      status: 'failed',
+      error: { code: 'AST_EXECUTOR_FAILED', message: 'boom' },
+    })
+    expect(failed[0]?.kind === 'process' ? failed[0].text : '').toContain('  ✗ cfo 失败')
+    expect(failed[0]?.kind === 'process' ? failed[0].tone : '').toBe('error')
+    expect(failed[0]?.kind === 'process' ? failed[0].text : '').not.toContain('task-2-cfo')
   })
 
   it('summarizes a receipt in one line without hashes, timestamps or pending status', () => {

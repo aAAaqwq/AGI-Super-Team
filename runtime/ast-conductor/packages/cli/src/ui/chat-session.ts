@@ -24,16 +24,33 @@ export function clearTerminalScreen(stream: TerminalClearStream | undefined): bo
 }
 
 /**
- * One-line startup banner. `--resume <id>` is only included when the whole
- * flag+value token fits the current width, so it is never split across rows;
- * narrower terminals drop the hint instead of wrapping or warning "可恢复".
+ * Short session label for banners: the first 8 hex chars of a `chat-<uuid>`
+ * id. Human-chosen fixture ids (`chat-initial`) stay as-is.
+ */
+export function shortSessionId(id: string): string {
+  const prefixed = /^chat-([0-9a-f]{8})(?:-|$)/i.exec(id)
+  if (prefixed !== null) return prefixed[1] as string
+  const bare = /^([0-9a-f]{8})-[0-9a-f-]{8,}$/i.exec(id)
+  if (bare !== null) return bare[1] as string
+  return id
+}
+
+/** Wide terminals only: a full UUID in the first line reads as debug output. */
+export const RESUME_HINT_MIN_COLUMNS = 120
+
+/**
+ * One-line startup banner: `会话 <short id> · <mode>`. The prompt row already
+ * carries the `/help` hint, so the banner does not repeat it. `--resume <id>`
+ * is only included on wide terminals when the whole flag+value token fits, so
+ * it is never split across rows. The banner shows a short session label while
+ * `--resume` keeps the full id.
  */
 export function formatStartupBanner(session: Pick<ChatSession, 'id'>, mode: 'mock' | 'live', columns: number): string {
   const id = session.id
-  const full = `会话 ${id} · 模式 ${mode} · /help 查看命令 · --resume ${id}`
-  const base = `会话 ${id} · 模式 ${mode} · /help 查看命令`
-  const short = `会话 ${id} · ${mode}`
-  const candidates = [full, base, short, `会话 ${id}`]
+  const short = shortSessionId(id)
+  const full = `会话 ${short} · ${mode} · --resume ${id}`
+  const base = `会话 ${short} · ${mode}`
+  const candidates = columns >= RESUME_HINT_MIN_COLUMNS ? [full, base, `会话 ${short}`] : [base, `会话 ${short}`]
   for (const candidate of candidates) {
     if (displayWidth(candidate) <= columns) return candidate
   }
@@ -41,7 +58,7 @@ export function formatStartupBanner(session: Pick<ChatSession, 'id'>, mode: 'moc
   const budget = Math.max(1, columns - displayWidth(prefix) - 1)
   let idText = ''
   let width = 0
-  for (const segment of segmentGraphemes(id)) {
+  for (const segment of segmentGraphemes(short)) {
     if (width + segment.width > budget) break
     idText += segment.text
     width += segment.width
