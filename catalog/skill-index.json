@@ -35507,7 +35507,7 @@
         "runtime_evidence": "pending",
         "status": "unscored"
       },
-      "description": "Generate one text-to-video clip through UberLLM. Use when a video needs a choice of models on one key, a free price check, paid-request confirmation, and a local MP4.",
+      "description": "Generate one text-to-video clip through MartLLM (was UberLLM). Use when a video needs a choice of models on one key, a free price check, a confirmed paid request and a local MP4.",
       "description_status": "source-text",
       "path": "skills/uberllm-video-gen/SKILL.md",
       "portability_class": "catalog-only",

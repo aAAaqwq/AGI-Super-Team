@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate one UberLLM text-to-video clip with a single, confirmed POST."""
+"""Generate one MartLLM text-to-video clip with a single, confirmed POST."""
 
 from __future__ import annotations
 
@@ -16,17 +16,51 @@ from pathlib import Path
 from typing import Any, Callable
 
 
-API_BASE = "https://api.uberllm.dev/v1"
-API_HOST = "api.uberllm.dev"
-DEFAULT_MODEL = "fal-ai/veo3.1/lite"
-USER_AGENT = "agi-super-team-uberllm-video-gen/1.0"
+API_BASE = "https://api.martllm.com/v1"
+API_HOST = "api.martllm.com"
+DEFAULT_MODEL = "google/veo-3.1-lite"
+USER_AGENT = "agi-super-team-martllm-video-gen/1.0"
 RUNNING = {"queued", "running"}
 TERMINAL_FAILURE = {"failed", "canceled", "expired"}
 TRANSIENT_HTTP_CODES = {408, 429, 500, 502, 503, 504}
 
 
-class UberLLMVideoError(RuntimeError):
-    """Raised when an UberLLM request cannot be completed safely."""
+class MartLLMVideoError(RuntimeError):
+    """Raised when a MartLLM request cannot be completed safely."""
+
+
+# Old name, kept so existing callers that catch it keep working.
+UberLLMVideoError = MartLLMVideoError
+
+
+def _is_api_origin(url: str) -> bool:
+    """True only for https://api.martllm.com on the default port: the one place the key goes."""
+    parts = urllib.parse.urlsplit(url)
+    try:
+        port = parts.port
+    except ValueError:
+        return False
+    return parts.scheme == "https" and parts.hostname == API_HOST and port in (None, 443)
+
+
+class _KeySafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Follow redirects, but never carry the API key off https://api.martllm.com.
+
+    urllib copies request headers, Authorization included, onto every redirect by
+    default. Here a redirect to any other scheme, host or port loses the key, and a
+    redirect to plain HTTP is refused.
+    """
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if urllib.parse.urlsplit(newurl).scheme != "https":
+            raise MartLLMVideoError(f"Refusing a redirect to a non-HTTPS URL: {newurl}")
+        new_request = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new_request is not None and not _is_api_origin(newurl):
+            new_request.remove_header("Authorization")
+        return new_request
+
+
+_OPENER = urllib.request.build_opener(_KeySafeRedirectHandler)
 
 
 def _request_json(
@@ -54,28 +88,28 @@ def _request_json(
 
     for attempt in range(attempts):
         try:
-            with urllib.request.urlopen(request, timeout=60) as response:
+            with _OPENER.open(request, timeout=60) as response:
                 result = json.loads(response.read().decode("utf-8"))
                 if not isinstance(result, dict):
-                    raise UberLLMVideoError("UberLLM returned a non-object response")
+                    raise MartLLMVideoError("MartLLM returned a non-object response")
                 return result
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", errors="replace")[:500]
             if exc.code in TRANSIENT_HTTP_CODES and attempt + 1 < attempts:
                 sleep(2**attempt)
                 continue
-            raise UberLLMVideoError(
-                f"UberLLM {method} failed with HTTP {exc.code}: {detail}"
+            raise MartLLMVideoError(
+                f"MartLLM {method} failed with HTTP {exc.code}: {detail}"
             ) from exc
         except (urllib.error.URLError, TimeoutError) as exc:
             if attempt + 1 < attempts:
                 sleep(2**attempt)
                 continue
-            raise UberLLMVideoError(f"UberLLM {method} request failed: {exc}") from exc
+            raise MartLLMVideoError(f"MartLLM {method} request failed: {exc}") from exc
         except json.JSONDecodeError as exc:
-            raise UberLLMVideoError("UberLLM returned invalid JSON") from exc
+            raise MartLLMVideoError("MartLLM returned invalid JSON") from exc
 
-    raise UberLLMVideoError(f"UberLLM {method} request exhausted its attempts")
+    raise MartLLMVideoError(f"MartLLM {method} request exhausted its attempts")
 
 
 def quote_job(api_key: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -97,8 +131,8 @@ def submit_job(api_key: str, payload: dict[str, Any]) -> str:
     )
     job_id = response.get("id")
     if not job_id:
-        raise UberLLMVideoError(
-            "UberLLM accepted no identifiable job; do not resubmit automatically"
+        raise MartLLMVideoError(
+            "MartLLM accepted no identifiable job; do not resubmit automatically"
         )
     return str(job_id)
 
@@ -126,18 +160,18 @@ def poll_job(
                 if isinstance(item, dict) and item.get("url")
             ]
             if not urls:
-                raise UberLLMVideoError("Job succeeded without a result URL")
+                raise MartLLMVideoError("Job succeeded without a result URL")
             return job
         if status in TERMINAL_FAILURE:
             error = job.get("error") or {}
             detail = error.get("message") if isinstance(error, dict) else error
-            raise UberLLMVideoError(f"Job {status}: {detail or 'unknown error'}")
+            raise MartLLMVideoError(f"Job {status}: {detail or 'unknown error'}")
         if status not in RUNNING:
-            raise UberLLMVideoError(f"Job returned unknown status {status!r}")
+            raise MartLLMVideoError(f"Job returned unknown status {status!r}")
 
         sleep(poll_interval)
 
-    raise UberLLMVideoError(
+    raise MartLLMVideoError(
         f"Timed out after {timeout:g}s; job {job_id} keeps running and is billed when it ends"
     )
 
@@ -151,16 +185,17 @@ def download_video(
     sleep: Callable[[float], None] = time.sleep,
 ) -> None:
     headers = {"User-Agent": USER_AGENT}
-    # Result links on api.uberllm.dev need the same key; never send it to any other host.
-    if urllib.parse.urlsplit(url).hostname == API_HOST:
+    # Result links on api.martllm.com need the same key; never send it anywhere else
+    # (other hosts, lookalike hosts, plain HTTP or another port).
+    if _is_api_origin(url):
         headers["Authorization"] = f"Bearer {api_key}"
     request = urllib.request.Request(url, headers=headers)
     for attempt in range(attempts):
         try:
-            with urllib.request.urlopen(request, timeout=300) as response:
+            with _OPENER.open(request, timeout=300) as response:
                 content = response.read()
             if not content:
-                raise UberLLMVideoError("Downloaded video is empty")
+                raise MartLLMVideoError("Downloaded video is empty")
             output_path.parent.mkdir(parents=True, exist_ok=True)
             output_path.write_bytes(content)
             return
@@ -168,13 +203,13 @@ def download_video(
             if exc.code in TRANSIENT_HTTP_CODES and attempt + 1 < attempts:
                 sleep(2**attempt)
                 continue
-            raise UberLLMVideoError(f"Video download failed with HTTP {exc.code}") from exc
+            raise MartLLMVideoError(f"Video download failed with HTTP {exc.code}") from exc
         except (urllib.error.URLError, TimeoutError) as exc:
             if attempt + 1 < attempts:
                 sleep(2**attempt)
                 continue
-            raise UberLLMVideoError(f"Video download failed: {exc}") from exc
-    raise UberLLMVideoError("Video download exhausted its attempts")
+            raise MartLLMVideoError(f"Video download failed: {exc}") from exc
+    raise MartLLMVideoError("Video download exhausted its attempts")
 
 
 def build_payload(args: argparse.Namespace) -> dict[str, Any]:
@@ -187,18 +222,18 @@ def build_payload(args: argparse.Namespace) -> dict[str, Any]:
     }
     if args.max_cost is not None:
         if args.max_cost <= 0:
-            raise UberLLMVideoError("--max-cost must be positive")
+            raise MartLLMVideoError("--max-cost must be positive")
         payload["max_cost"] = args.max_cost
     return payload
 
 
 def create_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Generate one text-to-video clip through UberLLM"
+        description="Generate one text-to-video clip through MartLLM"
     )
     parser.add_argument("prompt", help="Text description of the video")
     parser.add_argument("-o", "--output", required=True, help="Output MP4 path")
-    parser.add_argument("-m", "--model", default=DEFAULT_MODEL, help="UberLLM video model id")
+    parser.add_argument("-m", "--model", default=DEFAULT_MODEL, help="MartLLM video model id")
     parser.add_argument("-r", "--ratio", default="16:9", help="Aspect ratio, e.g. 16:9 or 9:16")
     parser.add_argument("-d", "--duration", type=int, default=4, help="Clip length in seconds")
     parser.add_argument("--resolution", default="720p", help="e.g. 720p or 1080p")
@@ -206,7 +241,7 @@ def create_parser() -> argparse.ArgumentParser:
     parser.add_argument("--poll-interval", type=float, default=10.0)
     parser.add_argument("--timeout", type=float, default=600.0)
     parser.add_argument(
-        "--quote", action="store_true", help="Ask UberLLM for the price; nothing is charged"
+        "--quote", action="store_true", help="Ask MartLLM for the price; nothing is charged"
     )
     parser.add_argument("--yes", action="store_true", help="Confirm one paid POST")
     parser.add_argument("--json", action="store_true", dest="json_output")
@@ -214,9 +249,15 @@ def create_parser() -> argparse.ArgumentParser:
 
 
 def _api_key() -> str:
-    api_key = os.environ.get("UBERLLM_API_KEY", "").strip()
+    # UBERLLM_API_KEY is the old name; it still works so existing setups keep running.
+    api_key = (
+        os.environ.get("MARTLLM_API_KEY", "").strip()
+        or os.environ.get("UBERLLM_API_KEY", "").strip()
+    )
     if not api_key:
-        raise UberLLMVideoError("UBERLLM_API_KEY is required")
+        raise MartLLMVideoError(
+            "MARTLLM_API_KEY is required (the older UBERLLM_API_KEY also works)"
+        )
     return api_key
 
 
@@ -224,7 +265,7 @@ def main(argv: list[str] | None = None) -> int:
     args = create_parser().parse_args(argv)
     try:
         if args.poll_interval <= 0 or args.timeout <= 0:
-            raise UberLLMVideoError("poll interval and timeout must be positive")
+            raise MartLLMVideoError("poll interval and timeout must be positive")
         payload = build_payload(args)
 
         # --quote always wins: combining it with --yes must never turn a price
@@ -236,7 +277,7 @@ def main(argv: list[str] | None = None) -> int:
 
         if not args.yes:
             plan = {
-                "provider": "uberllm",
+                "provider": "martllm",
                 "endpoint": f"{API_BASE}/video/generations",
                 "payload": payload,
                 "output": str(Path(args.output)),
@@ -272,7 +313,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print(output_path)
         return 0
-    except UberLLMVideoError as exc:
+    except MartLLMVideoError as exc:
         error = {"success": False, "error": str(exc)}
         if getattr(args, "json_output", False):
             print(json.dumps(error, ensure_ascii=False, indent=2))
