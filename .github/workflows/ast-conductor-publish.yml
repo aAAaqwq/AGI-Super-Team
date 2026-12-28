@@ -26,7 +26,7 @@ jobs:
   publish:
     name: Validate and publish ast-conductor
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     defaults:
       run:
         working-directory: runtime/ast-conductor
@@ -95,8 +95,8 @@ jobs:
           set -euo pipefail
           expected="${{ steps.version.outputs.version }}"
           # npm accepts a large tarball immediately but can keep it in
-          # "processing" for several minutes before the version resolves.
-          for attempt in $(seq 1 30); do
+          # "processing" for 10+ minutes before the version resolves.
+          for attempt in $(seq 1 60); do
             observed=$(npm view "ast-conductor@$expected" version --prefer-online 2>/dev/null || true)
             if [ "$observed" = "$expected" ]; then
               echo "npm publishes ast-conductor@$expected"
@@ -105,5 +105,5 @@ jobs:
             echo "attempt $attempt/30: ast-conductor@$expected not visible yet"
             sleep 20
           done
-          echo "Registry did not resolve ast-conductor@$expected within 10 minutes of publication." >&2
+          echo "Registry did not resolve ast-conductor@$expected within 20 minutes of publication." >&2
           exit 1
