@@ -28,14 +28,18 @@ function InputHarness({
   showSubmitted = true,
   completionConfig = completion,
   busy = false,
-  busyHint,
+  shortcutsEnabled = false,
+  onShortcuts,
+  escapeToApp = false,
 }: {
   readonly width?: number
   readonly initialValue?: string
   readonly showSubmitted?: boolean
   readonly completionConfig?: CompletionConfig
   readonly busy?: boolean
-  readonly busyHint?: string
+  readonly shortcutsEnabled?: boolean
+  readonly onShortcuts?: () => void
+  readonly escapeToApp?: boolean
 }): ReactElement {
   const [state, setState] = useState<InputState>(() => createInputState({ initialValue }))
   const stateRef = useRef(state)
@@ -56,7 +60,9 @@ function InputHarness({
         width={width}
         completion={completionConfig}
         busy={busy}
-        {...(busyHint !== undefined ? { busyHint } : {})}
+        shortcutsEnabled={shortcutsEnabled}
+        {...(onShortcuts !== undefined ? { onShortcuts } : {})}
+        escapeToApp={escapeToApp}
       />
       {showSubmitted ? <Text>{`SUBMITTED:${submitted.join('|')}`}</Text> : null}
     </>
@@ -336,7 +342,23 @@ describe('PromptInput (Ink)', () => {
     expect(nextLines.some((line) => line.includes('▸ /command-01-long-name'))).toBe(true)
   })
 
-  it('hides the cursor and explains that Enter cannot submit while busy, keeping the draft', async () => {
+  it('renders the idle placeholder inline on the input row and removes it on typing', async () => {
+    const instance = mount(<InputHarness showSubmitted={false} />, 60)
+    await settle()
+    const idle = cleanFrame(instance)
+    const idleLines = idle.split('\n')
+    expect(idleLines).toHaveLength(1)
+    expect(idleLines[0]).toBe('› 输入任务，/help 查看命令')
+    expect(stringWidth(idleLines[0]!)).toBeLessThanOrEqual(60)
+
+    instance.stdin.type('x')
+    await settle()
+    const typed = cleanFrame(instance)
+    expect(typed).not.toContain('输入任务，/help 查看命令')
+    expect(typed).toContain('› x')
+  })
+
+  it('hides the cursor and keeps the draft editable while busy, ignoring Enter', async () => {
     expect(promptCursorActive(true, 0, 0)).toBe(false)
     expect(promptCursorActive(false, 0, 0)).toBe(true)
     expect(promptCursorActive(false, 1, 0)).toBe(false)
@@ -345,13 +367,25 @@ describe('PromptInput (Ink)', () => {
     await settle()
     const visible = cleanFrame(instance)
     expect(visible).toContain('待发送草稿')
-    expect(visible).toContain('运行中 · 回车暂不可提交 · Ctrl-C 取消')
+    // The old separate busy-hint row is gone; the App status line owns it.
+    expect(visible).not.toContain('输入任务，/help 查看命令')
+    expect(visible).not.toContain('回车暂不可提交')
 
     instance.stdin.type('\r')
     await settle()
     const after = cleanFrame(instance)
     expect(after).toContain('待发送草稿')
     expect(after).not.toContain('SUBMITTED:待发送草稿')
+  })
+
+  it('keeps the inline placeholder while busy with an empty draft and still ignores Enter', async () => {
+    const instance = mount(<InputHarness busy />, 60)
+    await settle()
+    const visible = cleanFrame(instance)
+    expect(visible).toContain('› 输入任务，/help 查看命令')
+    instance.stdin.type('\r')
+    await settle()
+    expect(cleanFrame(instance).split('\n')[1]).toBe('SUBMITTED:')
   })
 
   it('shows a short no-match hint on Tab without candidates and clears it on edit', async () => {
@@ -379,5 +413,51 @@ describe('PromptInput (Ink)', () => {
     await settle()
     expect(cleanFrame(unknown)).toContain('无匹配命令/角色')
     expect(cleanFrame(unknown)).toContain('/zz')
+  })
+
+  it('inserts newlines on alt+enter (legacy meta+return and kitty alt) without submitting', async () => {
+    const instance = mount(<InputHarness />)
+    await settle()
+    instance.stdin.type('第一行')
+    instance.stdin.type('\x1b\r')
+    instance.stdin.type('第二行')
+    instance.stdin.type('\x1b[13;3u')
+    instance.stdin.type('第三行')
+    await settle()
+    const multiline = cleanFrame(instance)
+    expect(multiline).toContain('第一行')
+    expect(multiline).toContain('第二行')
+    expect(multiline).toContain('第三行')
+    expect(multiline).not.toContain('SUBMITTED:第一行')
+
+    instance.stdin.type('\r')
+    await settle()
+    expect(cleanFrame(instance)).toContain('SUBMITTED:第一行\n第二行\n第三行')
+  })
+
+  it('only intercepts ? when shortcuts are enabled and can hand Esc to App', async () => {
+    let opened = 0
+    const intercepted = mount(
+      <InputHarness shortcutsEnabled onShortcuts={() => { opened += 1 }} showSubmitted={false} />,
+    )
+    await settle()
+    intercepted.stdin.type('?')
+    await settle()
+    expect(opened).toBe(1)
+    expect(cleanFrame(intercepted)).toContain('输入任务，/help 查看命令')
+    expect(cleanFrame(intercepted)).not.toContain('› ?')
+
+    const plain = mount(<InputHarness showSubmitted={false} />)
+    await settle()
+    plain.stdin.type('?')
+    await settle()
+    expect(cleanFrame(plain)).toContain('› ?')
+
+    const esc = mount(<InputHarness initialValue="abc" escapeToApp showSubmitted={false} />)
+    await settle()
+    esc.stdin.type('\x1b')
+    await new Promise<void>((resolveWait) => setTimeout(resolveWait, 60))
+    await settle()
+    expect(cleanFrame(esc)).toContain('abc')
   })
 })

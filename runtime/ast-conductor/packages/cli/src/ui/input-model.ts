@@ -57,6 +57,15 @@ export type InputAction =
   | { readonly type: 'newline' }
   | { readonly type: 'enter' }
   | { readonly type: 'tab'; readonly completion: CompletionConfig }
+  | {
+      /** Replaces the token at the cursor (menu selection / completion). */
+      readonly type: 'complete'
+      readonly replacement: string
+      /** Optional pinned candidate list for continued Tab cycling. */
+      readonly candidates?: readonly string[] | undefined
+      readonly index?: number | undefined
+    }
+  | { readonly type: 'submit-value'; readonly value: string }
   | { readonly type: 'escape' }
 
 export interface InputEffect {
@@ -295,15 +304,31 @@ function moveVertically(state: InputState, direction: 'up' | 'down', width: numb
   return cursor === null ? null : { ...clearCompletion(state), cursor }
 }
 
-function submit(state: InputState): InputTransition {
+function submitValue(state: InputState, value: string): InputTransition {
   let history = state.history
-  if (state.value.trim().length > 0) {
+  if (value.trim().length > 0) {
     const last = history[history.length - 1]
-    if (last !== state.value) history = [...history, state.value]
+    if (last !== value) history = [...history, value]
   }
   return {
     state: { value: '', cursor: 0, history, historyIndex: null, draft: '', completion: undefined },
-    effect: { type: 'submit', value: state.value },
+    effect: { type: 'submit', value },
+  }
+}
+
+function completeToken(state: InputState, action: Extract<InputAction, { type: 'complete' }>): InputState {
+  const range = tokenRangeAt(state.value, state.cursor)
+  const next = replaceToken(state, range.start, range.end, action.replacement)
+  const candidates = action.candidates
+  if (candidates === undefined || candidates.length === 0) return next
+  const index = action.index ?? 0
+  return {
+    ...next,
+    completion: {
+      start: range.start,
+      candidates,
+      index: Math.max(0, Math.min(candidates.length - 1, index)),
+    },
   }
 }
 
@@ -367,10 +392,14 @@ export function reduceInput(state: InputState, action: InputAction): InputTransi
         const value = `${state.value.slice(0, -1)}\n`
         return { state: applyEdit(state, value, value.length) }
       }
-      return submit(state)
+      return submitValue(state, state.value)
     }
     case 'tab':
       return { state: applyTab(state, action.completion) }
+    case 'complete':
+      return { state: completeToken(state, action) }
+    case 'submit-value':
+      return submitValue(state, action.value)
     case 'escape':
       return { state: clearCompletion(state) }
   }
@@ -396,7 +425,7 @@ export function inputActionForKey(
     if (key.shift === true || key.meta === true) return { type: 'newline' }
     return { type: 'enter' }
   }
-  if (key.tab === true) return { type: 'tab', completion }
+  if (key.tab === true) return key.shift === true ? null : { type: 'tab', completion }
   if (key.backspace === true) return { type: 'backspace' }
   if (key.delete === true) return { type: 'delete' }
   if (key.leftArrow === true) return key.meta === true ? { type: 'word-left' } : { type: 'left' }

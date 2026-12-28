@@ -185,13 +185,13 @@ describe('Conductor event transcript reducer', () => {
     expect(toolItems[0]?.kind === 'process' ? toolItems[0].text : '').toContain('skill')
     expect(toolItems[0]?.kind === 'process' ? toolItems[0].text : '').toContain('competitive-analysis')
     expect(toolItems[0]?.kind === 'process' ? toolItems[0].text : '').toContain('完成')
-    expect(toolItems[0]?.kind === 'process' ? toolItems[0].text : '').toMatch(/^ {2}✓/)
+    expect(toolItems[0]?.kind === 'process' ? toolItems[0].text : '').toMatch(/^ {2}⎿ ✓/)
 
     const processTexts = items
       .filter((item): item is Extract<ChatItem, { kind: 'process' }> => item.kind === 'process')
       .map((item) => item.text)
-    expect(processTexts).toContain('⇢ 委派 ceo → cto：按任务包分派')
-    const delegationRow = items.find((item) => item.kind === 'process' && item.text.startsWith('⇢ 委派'))
+    expect(processTexts).toContain('  ⎿ 委派 ceo → cto：按任务包分派')
+    const delegationRow = items.find((item) => item.kind === 'process' && item.text.startsWith('  ⎿ 委派'))
     expect(delegationRow?.kind === 'process' ? delegationRow.tone : '').toBe('accent')
     expect(processTexts.some((line) => line.includes('决策备忘录'))).toBe(false)
 

@@ -43,7 +43,7 @@ describe('chat turn event reducer (M1c)', () => {
       assumption: null,
       teamSize: 2,
     })
-    expect(processTexts(items)).toEqual(['⇢ CEO → CTO、CFO'])
+    expect(processTexts(items)).toEqual(['⏺ ast_delegate → cto、cfo'])
     const started = items[0]
     expect(started?.kind === 'process' ? started.toolPhase : '').toBe('start')
     expect(started?.kind === 'process' ? started.tone : '').toBe('accent')
@@ -64,7 +64,7 @@ describe('chat turn event reducer (M1c)', () => {
     })
     expect(items).toHaveLength(1)
     const finished = items[0]
-    expect(finished?.kind === 'process' ? finished.text : '').toBe('✓ CEO → CTO、CFO 完成')
+    expect(finished?.kind === 'process' ? finished.text : '').toBe('⏺ ast_delegate → cto、cfo')
     expect(finished?.kind === 'process' ? finished.tone : '').toBe('success')
     expect(finished?.kind === 'process' ? finished.toolPhase : '').toBe('end')
   })
@@ -100,8 +100,8 @@ describe('chat turn event reducer (M1c)', () => {
       })
       expect(items).toHaveLength(1)
       const item = items[0]
-      const expected = decision === 'pending' ? '待定：尚未收到复核结论' : '未通过'
-      expect(item?.kind === 'process' ? item.text : '').toBe(`✗ CEO → CTO、GOVERNOR · ${expected}`)
+      const expected = decision === 'pending' ? '待定 — 尚未收到复核结论' : '未通过'
+      expect(item?.kind === 'process' ? item.text : '').toBe(`⏺ ast_delegate → cto、governor · ${expected}`)
       expect(item?.kind === 'process' ? item.tone : '').toBe('warn')
     }
   })
@@ -139,7 +139,7 @@ describe('chat turn event reducer (M1c)', () => {
       error: null,
     })
     const text = items[0]?.kind === 'process' ? items[0].text : ''
-    expect(text).toBe('✗ CEO → CTO、GOVERNOR · 待定：尚未收到复核结论')
+    expect(text).toBe('⏺ ast_delegate → cto、governor · 待定 — 尚未收到复核结论')
     expect(text).not.toContain('未通过复核')
     expect(text).not.toContain('结构化')
     expect(text).not.toContain('Missing structured')
@@ -161,7 +161,7 @@ describe('chat turn event reducer (M1c)', () => {
       error: { code: 'AST_EXECUTOR_TIMEOUT', message: '子任务超时' },
       summary: '子任务超时 [AST_EXECUTOR_TIMEOUT]',
     })
-    expect(processTexts(failed)).toEqual(['✗ CEO → CTO 失败：子任务超时 [AST_EXECUTOR_TIMEOUT]'])
+    expect(processTexts(failed)).toEqual(['⏺ ast_delegate → cto 失败：子任务超时 [AST_EXECUTOR_TIMEOUT]'])
     expect(failed[0]?.kind === 'process' ? failed[0].tone : '').toBe('error')
 
     let cancelled: ChatItem[] = []
@@ -178,7 +178,27 @@ describe('chat turn event reducer (M1c)', () => {
       governor: null,
       error: { code: 'AST_EXECUTOR_CANCELLED', message: '用户 Ctrl-C' },
     })
-    expect(processTexts(cancelled)).toEqual(['✗ CEO → CFO 已取消：用户 Ctrl-C [AST_EXECUTOR_CANCELLED]'])
+    expect(processTexts(cancelled)).toEqual(['⏺ ast_delegate → cfo 已取消：用户 Ctrl-C [AST_EXECUTOR_CANCELLED]'])
+  })
+
+  it('truncates long delegation summaries with a single-character ellipsis', () => {
+    const items = applyConductorEvent([], {
+      ...base(1),
+      type: 'delegation.finished',
+      childRunId: 'run-child-long',
+      fromRole: 'ceo',
+      primary: 'cto',
+      supporting: [],
+      children: ['cto'],
+      status: 'failed',
+      receiptStatus: 'failed',
+      governor: null,
+      error: null,
+      summary: '很长'.repeat(80),
+    })
+    const text = processTexts(items)[0] ?? ''
+    expect(text).toContain('…')
+    expect(text).not.toContain('...')
   })
 
   it('adds /new guidance to resume failures without duplicating an existing hint', () => {
@@ -245,7 +265,7 @@ describe('chat turn event reducer (M1c)', () => {
     expect(skillText).toContain('skill')
     expect(skillText).toContain('architecture-decision')
     expect(skillText).toContain('完成')
-    expect(skillText.startsWith('  ')).toBe(true)
+    expect(skillText.startsWith('  ⎿ ✓')).toBe(true)
     expect(skill?.kind === 'process' ? skill.tone : '').toBe('success')
     expect(skillText).not.toContain('\n')
     expect(skillText).not.toContain('<skill_content')
@@ -314,7 +334,7 @@ describe('chat turn event reducer (M1c)', () => {
     })
     expect(items).toHaveLength(1)
     const row = items[0]
-    expect(row?.kind === 'process' ? row.text : '').toBe('  ✗ cto bash · ls -la 失败：策略拒绝 [AST_POLICY_DENIED]')
+    expect(row?.kind === 'process' ? row.text : '').toBe('  ⎿ ✗ cto bash · ls -la 失败：策略拒绝 [AST_POLICY_DENIED]')
     expect(row?.kind === 'process' ? row.tone : '').toBe('error')
     expect(row?.kind === 'process' ? row.toolPhase : '').toBe('end')
     const settled = settleUnfinishedItems([...items])
@@ -340,7 +360,7 @@ describe('chat turn event reducer (M1c)', () => {
       error: 'AST_POLICY_DENIED: 人工拒绝执行：deploy',
     })
     expect(processTexts(withReason)).toEqual([
-      '  ✗ cto deploy · prod 失败：策略拒绝 [AST_POLICY_DENIED]：人工拒绝执行：deploy',
+      '  ⎿ ✗ cto deploy · prod 失败：策略拒绝 [AST_POLICY_DENIED]：人工拒绝执行：deploy',
     ])
 
     // Without a preceding start the error still renders as a settled row, and
@@ -356,7 +376,7 @@ describe('chat turn event reducer (M1c)', () => {
     })
     expect(standalone).toHaveLength(1)
     expect(standalone[0]?.kind === 'process' ? standalone[0].text : '').toBe(
-      '  ✗ cto bash 失败：permission denied [AST_EXECUTOR_FAILED]',
+      '  ⎿ ✗ cto bash 失败：permission denied [AST_EXECUTOR_FAILED]',
     )
     expect(standalone[0]?.kind === 'process' ? standalone[0].toolPhase : '').toBe('end')
   })
@@ -405,7 +425,7 @@ describe('chat turn event reducer (M1c)', () => {
       error: null,
     })
     const governed = rejected.find((item) => item.kind === 'process' && item.role === 'governor')
-    expect(governed?.kind === 'process' ? governed.text : '').toBe('  ✗ governor 未通过：证据不足')
+    expect(governed?.kind === 'process' ? governed.text : '').toBe('  ⎿ governor 未通过 — 证据不足')
     expect(governed?.kind === 'process' ? governed.text : '').not.toContain('succeeded')
     expect(governed?.kind === 'process' ? governed.text : '').not.toContain('task-4-governor-review')
     expect(governed?.kind === 'process' ? governed.tone : '').toBe('warn')
@@ -424,7 +444,7 @@ describe('chat turn event reducer (M1c)', () => {
       error: null,
     })
     const pendingRow = pending.find((item) => item.kind === 'process' && item.role === 'governor')
-    expect(pendingRow?.kind === 'process' ? pendingRow.text : '').toContain('待定：尚未收到复核结论')
+    expect(pendingRow?.kind === 'process' ? pendingRow.text : '').toContain('governor 待定 — 尚未收到复核结论')
     expect(pendingRow?.kind === 'process' ? pendingRow.text : '').not.toContain('✓')
     expect(pendingRow?.kind === 'process' ? pendingRow.tone : '').toBe('warn')
 
@@ -452,7 +472,7 @@ describe('chat turn event reducer (M1c)', () => {
       status: 'succeeded',
     })
     const reverseRow = reverse.find((item) => item.kind === 'process' && item.role === 'governor')
-    expect(reverseRow?.kind === 'process' ? reverseRow.text : '').toContain('未通过：证据不足')
+    expect(reverseRow?.kind === 'process' ? reverseRow.text : '').toContain('governor 未通过 — 证据不足')
     expect(reverseRow?.kind === 'process' ? reverseRow.text : '').not.toContain('succeeded')
     expect(reverseRow?.kind === 'process' ? reverseRow.tone : '').toBe('warn')
   })
@@ -474,11 +494,15 @@ describe('chat turn event reducer (M1c)', () => {
       },
     })
     const start = items[0]
-    expect(start?.kind === 'process' ? start.text : '').toBe('⚙ ceo · ast_delegate → CTO、CFO · 进行中')
+    expect(start?.kind === 'process' ? start.text : '').toBe('⏺ ast_delegate → cto、cfo')
     expect(start?.kind === 'process' ? start.text : '').not.toContain('任务')
     expect(start?.kind === 'process' ? start.text : '').not.toContain('背景')
     expect(start?.kind === 'process' ? start.text : '').not.toContain('限流')
-    expect(start?.kind === 'process' ? start.tone : '').toBe('info')
+    expect(start?.kind === 'process' ? start.text : '').not.toContain('背景')
+    expect(start?.kind === 'process' ? start.tone : '').toBe('accent')
+    // Full brief/params are folded into detail, not the visible row.
+    expect(start?.kind === 'process' ? start.detail?.join('\n') : '').toContain('任务说明：')
+    expect(start?.kind === 'process' ? start.detail?.join('\n') : '').toContain('背景：内部机密背景')
 
     items = applyConductorEvent(items, {
       ...base(2),
@@ -491,9 +515,203 @@ describe('chat turn event reducer (M1c)', () => {
     })
     expect(items).toHaveLength(1)
     const finished = items[0]
-    expect(finished?.kind === 'process' ? finished.text : '').toBe('✓ ceo · ast_delegate → CTO、CFO 完成')
+    expect(finished?.kind === 'process' ? finished.text : '').toBe('⏺ ast_delegate → cto、cfo')
     expect(finished?.kind === 'process' ? finished.tone : '').toBe('success')
     expect(finished?.kind === 'process' ? finished.toolPhase : '').toBe('end')
+  })
+
+  it('merges the ast_delegate tool call with delegation events into one top-level row', () => {
+    let items: ChatItem[] = []
+    items = applyConductorEvent(items, {
+      ...base(1),
+      type: 'tool',
+      taskId: 'task-1-ceo',
+      role: 'ceo',
+      name: 'mcp__ast_delegate__ast_delegate',
+      phase: 'start',
+      input: { brief: '设计限流 API', primary: 'cto', supporting: ['cfo'], intent: 'api design' },
+    })
+    items = applyConductorEvent(items, {
+      ...base(2),
+      type: 'delegation.started',
+      childRunId: 'run-child-1',
+      fromRole: 'ceo',
+      primary: 'cto',
+      supporting: ['cfo'],
+      children: ['cto', 'cfo'],
+      brief: '设计限流 API',
+      intent: 'api design',
+      assumption: null,
+      teamSize: 2,
+    })
+    items = applyConductorEvent(items, {
+      ...base(3),
+      type: 'task.status',
+      taskId: 'task-1-cto',
+      role: 'cto',
+      status: 'running',
+      childRunId: 'run-child-1',
+    })
+    items = applyConductorEvent(items, {
+      ...base(4),
+      type: 'task.status',
+      taskId: 'task-1-cto',
+      role: 'cto',
+      status: 'succeeded',
+      childRunId: 'run-child-1',
+    })
+    items = applyConductorEvent(items, {
+      ...base(5),
+      type: 'delegation.finished',
+      childRunId: 'run-child-1',
+      fromRole: 'ceo',
+      primary: 'cto',
+      supporting: ['cfo'],
+      children: ['cto', 'cfo'],
+      status: 'succeeded',
+      receiptStatus: 'pending',
+      governor: { decision: 'approve', reviewer: 'governor' },
+      error: null,
+      summary: '子任务完成',
+    })
+    // The raw tool/result arrives after delegation.finished and must not add a row.
+    items = applyConductorEvent(items, {
+      ...base(6),
+      type: 'tool',
+      taskId: 'task-1-ceo',
+      role: 'ceo',
+      name: 'mcp__ast_delegate__ast_delegate',
+      phase: 'end',
+      output: '{"schemaVersion":1}',
+    })
+    const processes = items.filter(
+      (item): item is Extract<ChatItem, { kind: 'process' }> => item.kind === 'process',
+    )
+    expect(processes.map((item) => item.text)).toEqual([
+      '⏺ ast_delegate → cto、cfo',
+      '  ⎿ ▸ cto 开始执行',
+      '  ⎿ ✓ cto 完成（1.0s）',
+    ])
+    const top = processes[0]!
+    expect(top.tone).toBe('success')
+    expect(top.toolPhase).toBe('end')
+    expect(top.tree).toBe('top')
+    expect(top.governor).toEqual({ decision: 'approve', reviewer: 'governor' })
+    const detail = top.detail?.join('\n') ?? ''
+    expect(detail).toContain('任务说明：设计限流 API')
+    expect(detail).toContain('任务：task-1-ceo')
+    expect(detail).toContain('子任务：run-child-1')
+    expect(detail).toContain('回执状态：待定')
+    expect(top.text).not.toContain('设计限流 API')
+    expect(processes[1]?.detail).toBeUndefined()
+    expect(processes[2]?.detail?.join('\n')).toContain('任务：task-1-cto')
+  })
+
+  it('labels parent/child runs, strips Markdown from briefs, and translates pending in details', () => {
+    const brief = '对 **简要的架构评审** 与 `api-design` 做一次评审'
+    let items: ChatItem[] = []
+    items = applyConductorEvent(items, {
+      ...base(1),
+      type: 'tool',
+      taskId: 'run-parent-1',
+      role: 'ceo',
+      name: 'mcp__ast_delegate__ast_delegate',
+      phase: 'start',
+      input: { primary: 'cto', brief, intent: '技术评审', assumption: '按通用场景' },
+    })
+    items = applyConductorEvent(items, {
+      ...base(2),
+      type: 'delegation.started',
+      childRunId: 'run-child-1',
+      fromRole: 'ceo',
+      primary: 'cto',
+      supporting: [],
+      children: ['cto'],
+      brief,
+      intent: '技术评审',
+      assumption: '按通用场景',
+      teamSize: 1,
+    })
+    items = applyConductorEvent(items, {
+      ...base(3),
+      type: 'delegation.finished',
+      childRunId: 'run-child-1',
+      fromRole: 'ceo',
+      primary: 'cto',
+      supporting: [],
+      children: ['cto'],
+      status: 'succeeded',
+      receiptStatus: 'pending',
+      governor: null,
+      error: null,
+      summary: '子 run run-child-1 完成（回执 pending）',
+    })
+    const top = items.find((item) => item.kind === 'process')
+    expect(top?.kind === 'process' ? top.text : '').toBe('⏺ ast_delegate → cto')
+    const detail = top?.kind === 'process' ? top.detail ?? [] : []
+    expect(detail).toContain('主责：cto')
+    expect(detail).toContain('任务：run-parent-1')
+    expect(detail).toContain('子任务：run-child-1')
+    expect(detail).toContain('任务说明：对 简要的架构评审 与 api-design 做一次评审')
+    expect(detail).toContain('回执状态：待定')
+    expect(detail).toContain('摘要：子任务 run-child-1 完成（回执 待定）')
+    expect(detail.join('\n')).not.toContain('**')
+    expect(detail.join('\n')).not.toContain('`')
+    expect(detail.join('\n')).not.toContain('pending')
+    expect(detail).not.toContain('任务：run-child-1')
+  })
+
+  it('folds tool parameters and receipt fields into detail without leaking them into row text', () => {
+    let items: ChatItem[] = []
+    items = applyConductorEvent(items, {
+      ...base(1),
+      type: 'tool',
+      taskId: 'task-1-cto',
+      role: 'cto',
+      name: 'skill',
+      phase: 'start',
+      input: { skill_id: 'api-design', prompt: 'internal prompt payload' },
+    })
+    items = applyConductorEvent(items, {
+      ...base(2),
+      type: 'tool',
+      taskId: 'task-1-cto',
+      role: 'cto',
+      name: 'skill',
+      phase: 'end',
+      output: { loaded: true },
+    })
+    const tool = items[0]
+    expect(tool?.kind === 'process' ? tool.text : '').not.toContain('internal prompt payload')
+    expect(tool?.kind === 'process' ? tool.detail?.join('\n') : '').toContain('参数：')
+    expect(tool?.kind === 'process' ? tool.detail?.join('\n') : '').toContain('任务：task-1-cto')
+
+    const receipt = applyConductorEvent([], {
+      ...base(3),
+      type: 'receipt',
+      state: 'done',
+      receipt: {
+        schemaVersion: 1,
+        receipt_id: 'receipt-abc',
+        run_id: 'run-chat-1',
+        task_id: null,
+        status: 'verified',
+        contract_hash: 'a'.repeat(64),
+        policy_hash: 'b'.repeat(64),
+        skill_refs: [],
+        agents_invoked: ['ceo'],
+        skills_invoked: [],
+        artifacts: [],
+        evidence: [],
+        approvals: [],
+        extension_manifest: [],
+        created_at: '2026-12-24T00:00:03.000Z',
+      },
+    })
+    const item = receipt[0]
+    expect(item?.kind).toBe('receipt')
+    expect(item?.kind === 'receipt' ? item.detail?.join('\n') : '').toContain('receipt_id: receipt-abc')
+    expect(item?.kind === 'receipt' ? item.detail?.join('\n') : '').toContain('contract_hash:')
   })
 
   it('hides internal task ids/waves and uses success/error tones for task rows', () => {
@@ -505,7 +723,7 @@ describe('chat turn event reducer (M1c)', () => {
       status: 'running',
       wave: 0,
     })
-    expect(processTexts(items)).toEqual(['  ▸ cto 开始执行'])
+    expect(processTexts(items)).toEqual(['  ⎿ ▸ cto 开始执行'])
     expect(items[0]?.kind === 'process' ? items[0].tone : '').toBe('info')
 
     items = applyConductorEvent(items, {
@@ -515,7 +733,7 @@ describe('chat turn event reducer (M1c)', () => {
       role: 'cto',
       status: 'succeeded',
     })
-    expect(items[1]?.kind === 'process' ? items[1].text : '').toBe('  ✓ cto 完成')
+    expect(items[1]?.kind === 'process' ? items[1].text : '').toBe('  ⎿ ✓ cto 完成（1.0s）')
     expect(items[1]?.kind === 'process' ? items[1].tone : '').toBe('success')
 
     const failed = applyConductorEvent([], {
@@ -526,7 +744,7 @@ describe('chat turn event reducer (M1c)', () => {
       status: 'failed',
       error: { code: 'AST_EXECUTOR_FAILED', message: 'boom' },
     })
-    expect(failed[0]?.kind === 'process' ? failed[0].text : '').toContain('  ✗ cfo 失败')
+    expect(failed[0]?.kind === 'process' ? failed[0].text : '').toContain('  ⎿ ✗ cfo 失败')
     expect(failed[0]?.kind === 'process' ? failed[0].tone : '').toBe('error')
     expect(failed[0]?.kind === 'process' ? failed[0].text : '').not.toContain('task-2-cfo')
   })
@@ -551,7 +769,7 @@ describe('chat turn event reducer (M1c)', () => {
       completed_at: '2026-12-24T00:00:05.000Z',
     }
     const summary = formatReceiptSummary(receipt)
-    expect(summary).toBe('回执 receipt-abc · agents: ceo, cto · 详情 /receipt')
+    expect(summary).toBe('回执 receipt-abc · ceo、cto · /receipt')
     expect(summary).not.toContain('\n')
     expect(summary).not.toContain('contract_hash')
     expect(summary).not.toContain('policy_hash')

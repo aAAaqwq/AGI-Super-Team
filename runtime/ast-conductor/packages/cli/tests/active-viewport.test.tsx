@@ -42,7 +42,7 @@ function runningTool(id: string, index: number): ChatItem {
     runId: 'run-live',
     role: 'ceo',
     taskId: 'task-live',
-    text: `  ⚙ ceo skill · tool-${index} · 进行中`,
+    text: `  ⎿ ▸ ceo skill · tool-${index} · 进行中`,
     at: '2026-12-24T00:00:02.000Z',
     tone: 'info',
     toolKey: `k-${index}`,
@@ -131,7 +131,7 @@ describe('active viewport budget', () => {
     const lines = plainLines(instance.lastFrame() ?? '')
     expect(lines.length).toBeLessThanOrEqual(10)
     const text = lines.join('\n')
-    expect(text).toContain('● ceo')
+    expect(text).toContain('⏺ ceo')
     expect(text).toContain('… 上方还有 23 行')
     expect(text).toContain('第 30 行')
     expect(text).not.toContain('第 1 行')
@@ -168,10 +168,9 @@ describe('active viewport budget', () => {
         inputRows: 1,
         hasCompletion: false,
         hasApproval: false,
-        showHint: false,
       })
-      // mascot(6) + spinner(2) + prompt(1 margin + 1 row) + safety(2)
-      expect(activeRows + 6 + 2 + 2 + 2).toBeLessThanOrEqual(windowRows)
+      // status head(1) + status line(1) + rules(2) + input(1) + footer(1) + safety(2)
+      expect(activeRows + 1 + 1 + 2 + 1 + 1 + 2).toBeLessThanOrEqual(windowRows)
       const answer = Array.from({ length: 200 }, (_, index) => `- 回答 ${index + 1}`).join('\n')
       const plan = planActiveWindow([streamingAssistant(answer)], columns, activeRows)
       const renderedHeight = 2 + (plan.maxLines.get('a-stream') ?? 0)
@@ -189,7 +188,7 @@ describe('compact active rows', () => {
       runId: 'run-1',
       role: 'cto',
       taskId: 'task-1',
-      text: `  ✓ cto subagent · ${'很长的载荷'.repeat(40)} 完成`,
+      text: `  ⎿ ✓ cto subagent · ${'很长的载荷'.repeat(40)} 完成`,
       at: '2026-12-24T00:00:01.000Z',
       tone: 'info',
       toolPhase: 'end',
@@ -208,10 +207,9 @@ describe('compact active rows', () => {
     instances.push(instance)
     await settle()
     const lines = plainLines(instance.lastFrame() ?? '')
-    expect(lines).toHaveLength(3)
+    expect(lines).toHaveLength(2)
     expect(lines[0]).toContain('…')
-    expect(lines[1]).toBe('')
-    expect(lines[2]).toBe('回执 receipt-1 · agents: ceo, cto · 详情 /receipt')
+    expect(lines[1]).toBe('  ⎿ 回执 receipt-1 · ceo、cto · /receipt')
     expect(lines.join('\n')).not.toContain('status: pending')
     expect(lines.join('\n')).not.toContain('contract_hash')
   })

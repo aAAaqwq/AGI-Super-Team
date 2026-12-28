@@ -269,7 +269,7 @@ describe('App chatTurn wiring (M1c)', () => {
     expect(persisted.runs[persisted.runs.length - 1]?.status).toBe('succeeded')
   })
 
-  it('renders delegation.started as CEO → CTO、CFO and marks Governor rejects after delegation.finished', async () => {
+  it('renders delegation.started as ⏺ ast_delegate → CTO、CFO and marks Governor rejects after delegation.finished', async () => {
     const workspace = tempDir('ast-chat-ws-')
     const store = new SessionStore(join(workspace, '.ast', 'chat-sessions'))
     const session = store.save(store.create({ mode: 'mock' }))
@@ -414,14 +414,17 @@ describe('App chatTurn wiring (M1c)', () => {
     await settle()
     await submit(instance, '设计限流 API')
     await started
-    const during = await waitForFrame(instance, (text) => text.includes('⇢') && text.includes('CEO → CTO、CFO'))
-    expect(during).toContain('CEO → CTO、CFO')
+    const during = await waitForFrame(
+      instance,
+      (text) => text.includes('⏺ ast_delegate') && text.includes('cto、cfo'),
+    )
+    expect(during).toContain('⏺ ast_delegate → cto、cfo')
 
     releaseFinish()
     const done = await waitForFrame(instance, (text) => text.includes('未通过复核') && text.includes('综合结论'))
-    expect(done).toContain('✗')
-    expect(done).toContain('CEO → CTO、CFO、GOVERNOR · 未通过：证据不足')
+    expect(done).toContain('⏺ ast_delegate → cto、cfo、governor · 未通过 — 证据不足')
     expect(done).not.toContain('错误：')
+    expect(done).not.toContain('✗ ast_delegate')
 
     const persisted = store.load(session.id).session
     expect(persisted.agentSessions).toEqual(mapping)
@@ -762,7 +765,9 @@ describe('App chatTurn wiring (M1c)', () => {
     expect(cancelReason).toBe('用户 Ctrl-C')
     expect(shutdownCalls).toBe(0)
     expect(cancelledFrame).not.toContain('错误：用户 Ctrl-C')
-    expect(cancelledFrame).toContain('ceo ›')
+    expect(cancelledFrame).not.toContain('✗ 用户 Ctrl-C')
+    expect(cancelledFrame).toContain('› 输入任务，/help 查看命令')
+    expect(cancelledFrame).toContain('已取消')
 
     // The prompt stays usable after cancellation: the next turn runs normally.
     await submit(instance, '继续')
@@ -780,7 +785,12 @@ describe('App chatTurn wiring (M1c)', () => {
     expect(run.error?.code).toBe('AST_EXECUTOR_CANCELLED')
     expect(run.error?.message).toContain('用户 Ctrl-C')
 
-    // Idle Ctrl-C now exits and shuts the conductor down.
+    // Idle Ctrl-C now needs a second press within 2s; the first press arms and
+    // shows the exit hint, the second exits and shuts the conductor down.
+    instance.stdin.type('\x03')
+    const armed = await waitForFrame(instance, (frame) => frame.includes('再按一次 Ctrl+C 退出（或 Ctrl+D）'))
+    expect(armed).toContain('再按一次 Ctrl+C 退出（或 Ctrl+D）')
+    expect(shutdownCalls).toBe(0)
     instance.stdin.type('\x03')
     await waitForCondition(() => shutdownCalls >= 1)
     expect(shutdownCalls).toBeGreaterThanOrEqual(1)
@@ -909,16 +919,24 @@ describe('App chatTurn wiring (M1c)', () => {
     await settle()
     await submit(instance, '跑工具')
     await started
-    const running = await waitForFrame(instance, (frame) => frame.includes('工具 · ceo skill'))
+    const running = await waitForFrame(instance, (frame) => frame.includes('  ⎿ ▸ ceo skill · competitive-analysis'))
     expect(running).toContain('进行中')
+    expect(running).toMatch(/✻ 处理中… · ceo \(esc 取消\)/)
 
     releaseEnd()
     await ended
     const afterTool = await waitForFrame(
       instance,
-      (frame) => !frame.includes('工具 · ceo skill') && frame.includes('处理中'),
+      (frame) =>
+        frame.includes('  ⎿ ✓ ceo skill · competitive-analysis 完成') &&
+        frame.includes('✻ 处理中… · ceo'),
     )
     expect(afterTool).toContain('✓ ceo skill · competitive-analysis 完成')
+    expect(afterTool).not.toContain('工具 · ceo')
+    // The finished tool row stays in the transcript while the status line is generic.
+    const statusLine = afterTool.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').split('\n').find((line) => line.startsWith('✻ ')) ?? ''
+    expect(statusLine).not.toContain('skill')
+    expect(statusLine).not.toContain('工具')
 
     releaseObserve()
     await waitForFrame(instance, (frame) => frame.includes('工具结束后的回答'))

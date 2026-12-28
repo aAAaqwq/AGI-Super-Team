@@ -186,6 +186,50 @@ describe('AC17: Static transcript render counts', () => {
   })
 })
 
+describe('welcome block static stability', () => {
+  it('renders the welcome block once inside Static and never re-renders it while typing or streaming', async () => {
+    const welcome: ChatItem = {
+      kind: 'welcome',
+      id: 'welcome:chat-a5d3b840-03a1-4e00-a64d-08e46781d368',
+      at: '2026-12-24T00:00:00.000Z',
+      state: 'waiting',
+      mode: 'live',
+      model: 'deepseek-flash',
+      agent: 'ceo',
+      workspace: '/Users/daniel/Documents/MyVault',
+      home: '/Users/daniel',
+      sessionId: 'chat-a5d3b840-03a1-4e00-a64d-08e46781d368',
+    }
+    const user: ChatItem = { kind: 'user', id: 'u', text: '你好', at: '2026-12-24T00:00:01.000Z' }
+    const counts = new Map<string, number>()
+    const onRenderItem = (item: ChatItem): void => {
+      counts.set(item.id, (counts.get(item.id) ?? 0) + 1)
+    }
+    const instance = renderInk(
+      <TranscriptHarness items={[welcome, user]} busy={false} onRenderItem={onRenderItem} />,
+      { columns: 80, rows: 24 },
+    )
+    instances.push(instance)
+    await settle()
+    expect(counts.get(welcome.id)).toBe(1)
+    const frame = instance.lastFrame() ?? ''
+    expect(frame).toContain('AST Conductor')
+    expect(frame).toContain('● live · deepseek-flash · ceo')
+    expect(frame).toContain('~/Documents/MyVault · 会话 a5d3b840')
+    expect(frame).toContain('╭─────╮')
+
+    for (const character of 'x'.repeat(50)) instance.stdin.type(character)
+    await settle()
+    expect(counts.get(welcome.id)).toBe(1)
+
+    instance.rerender(
+      <TranscriptHarness items={[welcome, user, streamingAnswer('', true)]} busy onRenderItem={onRenderItem} />,
+    )
+    await settle()
+    expect(counts.get(welcome.id)).toBe(1)
+  })
+})
+
 describe('splitTranscript stability boundaries', () => {
   const user: ChatItem = { kind: 'user', id: 'u', text: 'hi', at: '2026-12-24T00:00:00.000Z' }
   const stableAssistant: ChatItem = {
@@ -205,14 +249,14 @@ describe('splitTranscript stability boundaries', () => {
     runId: 'r',
     role: 'ceo',
     taskId: 't',
-    text: '  ⚙ ceo tool …',
+    text: '  ⎿ ▸ ceo tool · 进行中',
     at: '2026-12-24T00:00:02.000Z',
     tone: 'info',
     toolKey: 'k',
     toolPhase: 'start',
     toolLabel: 'tool',
   }
-  const toolEnd: ChatItem = { ...toolStart, id: 'p-end', toolPhase: 'end', text: '  ✓ ceo tool 完成' }
+  const toolEnd: ChatItem = { ...toolStart, id: 'p-end', toolPhase: 'end', text: '  ⎿ ✓ ceo tool 完成' }
   const receipt: ChatItem = {
     kind: 'receipt',
     id: 'rcpt',
@@ -286,6 +330,7 @@ describe('splitTranscript stability boundaries', () => {
     expect(tool?.kind === 'process' ? tool.toolPhase : 'missing').toBeUndefined()
     expect(tool?.kind === 'process' ? tool.tone : '').toBe('error')
     expect(tool?.kind === 'process' ? tool.text : '').toContain('未完成')
+    expect(tool?.kind === 'process' ? tool.text : '').toBe('  ⎿ ✗ ceo tool（未完成）')
     // Already-stable transcripts keep their identity (no redundant state update).
     const stable = [user, stableAssistant, toolEnd]
     expect(settleUnfinishedItems(stable)).toBe(stable)

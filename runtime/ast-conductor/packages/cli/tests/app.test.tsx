@@ -104,16 +104,15 @@ describe('App wiring (Ink)', () => {
 
     const first = instance.lastFrame() ?? ''
     expect(first).toContain(mascotFace('waiting'))
-    expect(first).toContain('v1.2.3 · mock · ')
-    expect(first).toContain('· ceo')
-    expect(first).toContain('会话 chat-initial')
-    expect(first).not.toContain('可恢复')
-    // If the hint is shown it must stay atomic (flag + value on the same row).
-    for (const line of first.split('\n')) {
-      if (line.includes('--resume')) expect(line).toContain('--resume chat-initial')
-    }
+    expect(first).toContain('AST Conductor')
+    expect(first).toContain('● mock · ceo')
+    expect(first).toContain('· 会话 chat-initial')
+    expect(first).toContain('› 输入任务，/help 查看命令')
+    expect(first).not.toContain('--resume')
+    expect(first).not.toContain('v1.2.3')
     expect(renderCounts.get('m2')).toBe(1)
     expect(renderCounts.get('m1')).toBe(1)
+    expect(renderCounts.get('welcome:chat-initial')).toBe(1)
 
     // A throwing conductor surfaces human text + AST code and the error face.
     await submit(instance, 'hello')
@@ -131,6 +130,7 @@ describe('App wiring (Ink)', () => {
     await submit(instance, '/new')
     const afterNew = instance.lastFrame() ?? ''
     expect(afterNew).toContain(mascotFace('waiting'))
+    expect(afterNew).toContain('AST Conductor')
     expect(afterNew).toContain('已新建会话')
     expect(clearCalls).toBe(1)
     expect(store.list()).toHaveLength(2)
@@ -140,7 +140,9 @@ describe('App wiring (Ink)', () => {
     // /resume clears and re-renders the target session's history at the current width.
     await submit(instance, '/resume chat-initial')
     const resumed = instance.lastFrame() ?? ''
+    expect(resumed).toContain('AST Conductor')
     expect(resumed).toContain('已恢复会话 chat-initial')
+    expect(resumed).not.toContain('--resume')
     expect(clearCalls).toBe(2)
     expect(renderCounts.get('m1')).toBe(2)
     expect(renderCounts.get('m2')).toBe(2)
@@ -154,7 +156,9 @@ describe('App wiring (Ink)', () => {
     // /clear wipes both the terminal and transcript; only the confirmation is re-rendered.
     const beforeClear = rendered.length
     await submit(instance, '/clear')
-    expect(instance.lastFrame() ?? '').toContain('已清屏')
+    const cleared = instance.lastFrame() ?? ''
+    expect(cleared).toContain('已清屏')
+    expect(cleared).not.toContain('AST Conductor')
     expect(clearCalls).toBe(3)
     expect(rendered.slice(beforeClear)).not.toContain('m1')
     expect(rendered.slice(beforeClear)).not.toContain('m2')

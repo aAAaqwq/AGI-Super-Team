@@ -12,6 +12,8 @@ import {
   chatItemsFromSession,
   chatPlanTasksFromPlan,
   formatApprovalRecordLine,
+  makeWelcomeItem,
+  shortSessionId,
   type ChatItem,
   type ChatTone,
 } from '../render/chat.js'
@@ -20,28 +22,51 @@ import {
   executeSlashCommand,
   parseSlashCommand,
 } from '../commands/chat-commands.js'
+import { copyAssistantReply } from '../commands/chat-copy.js'
 import { buildRoleIndex } from '../commands/agent-index.js'
 import { buildHandoverBlock, countVisibleMessages } from '../sessions/handover.js'
 import { displayWidth } from '../render/width.js'
 import { ApprovalPrompt } from './ApprovalPrompt.js'
-import { EventList, settleUnfinishedItems } from './EventList.js'
+import { copyToClipboard, type ClipboardFn } from './clipboard.js'
+import { DOUBLE_PRESS_WINDOW_MS, advanceDoublePress } from './double-press.js'
+import { EventList, completedTranscriptRows, settleUnfinishedItems } from './EventList.js'
 import {
   clearTerminalScreen,
   closeChatSafe,
   currentAgentSessions,
-  formatStartupBanner,
   normalizeSession,
   resolveSessionAgent,
-  shortSessionId,
   shutdownConductorSafe,
   type TerminalClearStream,
 } from './chat-session.js'
-import { Mascot, shouldShowMascot, type MascotState } from './Mascot.js'
-import { PromptInput } from './PromptInput.js'
+import { HistorySearchView } from './HistorySearchView.js'
+import { buildShortcutLines, matchKey } from './keymap.js'
+import type { FooterContextKind, FooterNoticeTone } from './Footer.js'
+import type { MascotState } from './Mascot.js'
+import { Composer, RunningStatus, deriveRunningStatus } from './Composer.js'
+import { DEFAULT_PROMPT, PromptInput } from './PromptInput.js'
 import { layoutInput } from './input-layout.js'
-import { UI_COLORS } from './theme.js'
+import { ShortcutsOverlay } from './ShortcutsOverlay.js'
+import { SlashMenu } from './SlashMenu.js'
+import {
+  buildSlashMenu,
+  buildSlashMenuLines,
+  resolveSlashMenuSelection,
+  type SlashMenuModel,
+  type SlashMenuSelection,
+} from './slash-menu.js'
+import {
+  backspaceHistorySearchQuery,
+  buildHistorySearchLines,
+  createHistorySearch,
+  currentHistorySearchMatch,
+  cycleHistorySearchOlder,
+  updateHistorySearchQuery,
+  type HistorySearchState,
+} from './history-search.js'
 import {
   createInputState,
+  isCompletionCycle,
   reduceInput,
   type CompletionConfig,
   type InputAction,
@@ -69,14 +94,47 @@ export interface ChatAppProps {
   readonly onClearScreen?: () => void
   /** Test hook: observe <EventList> renders (Static once, remounts after resize/clear). */
   readonly onRenderItem?: (item: ChatItem) => void
+  /** Reveals folded detail rows in the transcript (Ctrl+O toggles this). */
+  readonly expanded?: boolean
+  /** Clipboard writer override (tests inject a fake instead of spawning pbcopy/xclip). */
+  readonly clipboard?: ClipboardFn | undefined
 }
 
-const SPINNER_FRAMES = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏']
+export const ESC_CLEAR_HINT = '再按 Esc 清空输入'
+export const CTRL_C_EXIT_HINT = '再按一次 Ctrl+C 退出（或 Ctrl+D）'
+export const CLEAR_SCREEN_NOTICE = '已清屏；会话记录保留，/new 开新会话。'
 
 /** Leaves spare rows so Ink never thinks the active frame overflows the viewport. */
 export const TERMINAL_SAFETY_ROWS = 2
 export const RESIZE_DEBOUNCE_MS = 120
-const APPROVAL_BLOCK_ROWS = 10
+/** Conservative height (incl. marginTop) of the round approval prompt box. */
+export const APPROVAL_BLOCK_ROWS = 10
+export const COMPOSER_RULE_ROWS = 2
+export const COMPOSER_TOP_GAP_ROWS = 1
+export const FOOTER_ROWS = 1
+export const MIN_ACTIVE_ROWS = 3
+
+/** Toast timings: copy confirmation, copy error, and Ctrl+O expand/collapse notice. */
+export const COPY_TOAST_MS = 2500
+export const COPY_ERROR_TOAST_MS = 5000
+export const EXPAND_TOAST_MS = 2500
+
+export interface ChromeRowsInput {
+  readonly busy: boolean
+  readonly inputRows: number
+  readonly hasCompletion: boolean
+  readonly hasApproval: boolean
+  readonly menuRows?: number | undefined
+}
+
+/** Fixed chrome rows rendered below the active region (status, rules, input, footer). */
+export function computeChromeRows(input: ChromeRowsInput): number {
+  const statusRows = input.busy ? 1 : 0
+  const inputBlockRows = input.hasApproval
+    ? APPROVAL_BLOCK_ROWS
+    : Math.max(1, input.inputRows) + (input.hasCompletion ? 1 : 0) + Math.max(0, input.menuRows ?? 0)
+  return statusRows + COMPOSER_TOP_GAP_ROWS + COMPOSER_RULE_ROWS + inputBlockRows + FOOTER_ROWS
+}
 
 export interface ActiveRowsBudgetInput {
   readonly windowRows: number
@@ -85,31 +143,48 @@ export interface ActiveRowsBudgetInput {
   readonly inputRows: number
   readonly hasCompletion: boolean
   readonly hasApproval: boolean
-  readonly showHint: boolean
+  /** Slash menu rows rendered above the prompt; reduces the active area. */
+  readonly menuRows?: number | undefined
 }
 
 /**
  * Active-region row budget: terminal rows minus the fixed chrome rendered
- * below it (mascot, spinner, prompt/approval) and a small safety margin.
+ * below it (running status line, composer rules, input/approval block, footer)
+ * and a small safety margin.
  */
 export function computeActiveRowsBudget(input: ActiveRowsBudgetInput): number {
-  // Narrow terminals hide the art but keep the one-line `mode · role` status
-  // plus its leading margin.
-  const mascotRows = shouldShowMascot(input.columns) ? 6 : 2
-  const spinnerRows = input.busy ? 2 : 0
-  const inputBlockRows = input.hasApproval
-    ? APPROVAL_BLOCK_ROWS
-    : 1 + Math.max(1, input.inputRows) + (input.showHint ? 1 : 0) + (input.hasCompletion ? 1 : 0)
-  return Math.max(3, input.windowRows - mascotRows - spinnerRows - inputBlockRows - TERMINAL_SAFETY_ROWS)
+  return Math.max(
+    MIN_ACTIVE_ROWS,
+    input.windowRows - computeChromeRows(input) - TERMINAL_SAFETY_ROWS,
+  )
 }
 
-function Spinner({ label }: { readonly label: string }): ReactElement {
-  const [frame, setFrame] = useState(0)
-  useEffect(() => {
-    const timer = setInterval(() => setFrame((value) => (value + 1) % SPINNER_FRAMES.length), 80)
-    return () => clearInterval(timer)
-  }, [])
-  return <Text color={UI_COLORS.accent}>{`${SPINNER_FRAMES[frame] ?? '⠋'} ${label}`}</Text>
+export interface FrameHeightInput {
+  readonly windowRows: number
+  readonly completedRows: number
+  readonly chromeRows: number
+  readonly busy: boolean
+}
+
+/**
+ * Height of the dynamic frame (active transcript + spacer + composer). Rows
+ * left over after the committed <Static> transcript keep the composer pinned
+ * to the terminal bottom; once history fills the screen the frame shrinks to
+ * the chrome (plus a small active slot while busy) so new static lines stay
+ * visible above the composer.
+ */
+export function computeFrameHeight(input: FrameHeightInput): number {
+  // Ink appends a trailing newline to non-fullscreen frames; reserving the
+  // last terminal row keeps that newline from scrolling the welcome block off
+  // the top when static + dynamic content would otherwise fill the viewport.
+  const usableRows = Math.max(1, input.windowRows - 1)
+  const remainingRows = usableRows - input.completedRows
+  const fitRows = Math.max(input.chromeRows, Math.min(usableRows, remainingRows))
+  const minFrameRows = Math.min(
+    usableRows,
+    input.chromeRows + (input.busy ? TERMINAL_SAFETY_ROWS + MIN_ACTIVE_ROWS : 0),
+  )
+  return Math.max(fitRows, minFrameRows)
 }
 
 function nextSeq(session: ChatSession): number {
@@ -128,27 +203,45 @@ function withRunPatch(session: ChatSession, runId: string, patch: Partial<ChatRu
   }
 }
 
-function restoreItemsFor(session: ChatSession, resumed: boolean, mode: 'mock' | 'live', columns: number): ChatItem[] {
+interface WelcomeChrome {
+  readonly model: string
+  readonly agent: string
+  readonly workspace: string
+  readonly home?: string | undefined
+}
+
+function welcomeFor(session: ChatSession, mode: 'mock' | 'live', chrome: WelcomeChrome): ChatItem {
+  return makeWelcomeItem({
+    sessionId: session.id,
+    mode,
+    model: chrome.model,
+    agent: chrome.agent,
+    workspace: chrome.workspace,
+    state: 'waiting',
+    at: session.createdAt,
+    ...(chrome.home !== undefined ? { home: chrome.home } : {}),
+  })
+}
+
+function restoreItemsFor(
+  session: ChatSession,
+  resumed: boolean,
+  mode: 'mock' | 'live',
+  chrome: WelcomeChrome,
+): ChatItem[] {
+  const welcome = welcomeFor(session, mode, chrome)
   const restored = chatItemsFromSession(session, { resumed })
-  if (resumed) {
-    // The resume banner comes from the shared session rebuild with the full
-    // UUID; shorten it on screen like the startup banner. Non-UUID fixture ids
-    // are left untouched.
-    const short = shortSessionId(session.id)
-    const first = restored[0]
-    if (short === session.id || first === undefined || first.kind !== 'system') return restored
-    return [{ ...first, text: first.text.replace(session.id, short) }, ...restored.slice(1)]
-  }
-  return [
-    {
-      kind: 'system',
-      id: 'welcome',
-      text: formatStartupBanner(session, mode, columns),
-      at: session.createdAt,
-      tone: 'info',
-    },
-    ...restored,
-  ]
+  if (!resumed) return [welcome, ...restored]
+  // The resumed transcript carries a short confirmation line; shorten any
+  // legacy full UUID there and never render a `--resume <id>` banner.
+  const short = shortSessionId(session.id)
+  const systemIndex = restored.findIndex((item) => item.kind === 'system')
+  if (short === session.id || systemIndex === -1) return [welcome, ...restored]
+  const first = restored[systemIndex]!
+  if (first.kind !== 'system') return [welcome, ...restored]
+  const updated = [...restored]
+  updated[systemIndex] = { ...first, text: first.text.replace(session.id, short) }
+  return [welcome, ...updated]
 }
 
 interface PendingApprovalState {
@@ -173,20 +266,46 @@ export function App(props: ChatAppProps): ReactElement {
   const windowRows = windowSize.rows > 0 ? windowSize.rows : 24
   const inputMaxRows = Math.max(1, Math.min(8, windowRows - 14))
 
+  const modelLabel = props.model ?? (mode === 'mock' ? 'mock' : '未知模型')
   const initialAgent = resolveSessionAgent(initialSession, manifest, props.activeAgent)
   const normalizedInitialSession = normalizeSession(initialSession, initialAgent)
+  const welcomeChrome = useMemo<WelcomeChrome>(
+    () => ({
+      model: modelLabel,
+      agent: initialAgent,
+      workspace,
+      ...(props.home !== undefined ? { home: props.home } : {}),
+    }),
+    [initialAgent, modelLabel, props.home, workspace],
+  )
   const sessionRef = useRef<ChatSession>(normalizedInitialSession)
   const [items, setItems] = useState<ChatItem[]>(() =>
-    restoreItemsFor(normalizedInitialSession, props.resumed, mode, columns),
+    restoreItemsFor(normalizedInitialSession, props.resumed, mode, welcomeChrome),
   )
   const itemsRef = useRef<ChatItem[]>(items)
   const [viewEpoch, setViewEpoch] = useState(0)
+  const [expanded, setExpanded] = useState<boolean>(props.expanded ?? false)
+  const expandedRef = useRef(expanded)
+  const [shortcutsOpen, setShortcutsOpen] = useState(false)
+  const [historySearch, setHistorySearch] = useState<HistorySearchState | undefined>(undefined)
+  const [slashMenuDismissed, setSlashMenuDismissed] = useState(false)
+  const [slashMenuSelection, setSlashMenuSelection] = useState<SlashMenuSelection | undefined>(undefined)
+  const [notice, setNotice] = useState<{ readonly text: string; readonly tone: FooterNoticeTone } | undefined>(
+    undefined,
+  )
+  const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const escArmRef = useRef<number | undefined>(undefined)
+  const ctrlCArmRef = useRef<number | undefined>(undefined)
+  const slashMenuDismissedRef = useRef(false)
+  const slashMenuSelectionRef = useRef<SlashMenuSelection | undefined>(undefined)
+  const expandedPropRef = useRef(props.expanded)
   const [inputState, setInputState] = useState<InputState>(() =>
     createInputState({ history: initialSession.messages.filter((message) => message.role === 'user').map((message) => message.text) }),
   )
   const inputStateRef = useRef(inputState)
   const [busy, setBusy] = useState(false)
   const [activeRunId, setActiveRunId] = useState<string | undefined>(undefined)
+  const [turnStartedAt, setTurnStartedAt] = useState<number | undefined>(undefined)
   const [runOutcome, setRunOutcome] = useState<'idle' | 'succeeded' | 'failed' | 'cancelled'>('idle')
   const [activity, setActivity] = useState<string | undefined>(undefined)
   const [pendingApproval, setPendingApproval] = useState<PendingApprovalState | undefined>(undefined)
@@ -236,6 +355,21 @@ export function App(props: ChatAppProps): ReactElement {
       if (resizeTimerRef.current !== undefined) clearTimeout(resizeTimerRef.current)
     }
   }, [])
+  useEffect(() => {
+    if (props.expanded === undefined) return
+    if (expandedPropRef.current === props.expanded) return
+    expandedPropRef.current = props.expanded
+    // Same replay as Ctrl+O so <Static> history restyles at the new state.
+    clearTerminalRef.current()
+    expandedRef.current = props.expanded
+    setExpanded(props.expanded)
+    setViewEpoch((value) => value + 1)
+  }, [props.expanded])
+  useEffect(() => {
+    return () => {
+      if (noticeTimerRef.current !== undefined) clearTimeout(noticeTimerRef.current)
+    }
+  }, [])
 
   const setItemsSafe = useCallback((next: ChatItem[]) => {
     itemsRef.current = next
@@ -266,6 +400,41 @@ export function App(props: ChatAppProps): ReactElement {
     [appendItem],
   )
 
+  const showNotice = useCallback(
+    (text: string, tone: FooterNoticeTone = 'warn', durationMs: number = DOUBLE_PRESS_WINDOW_MS) => {
+      if (noticeTimerRef.current !== undefined) clearTimeout(noticeTimerRef.current)
+      if (mountedRef.current) setNotice({ text, tone })
+      noticeTimerRef.current = setTimeout(() => {
+        noticeTimerRef.current = undefined
+        if (mountedRef.current) setNotice(undefined)
+      }, durationMs)
+    },
+    [],
+  )
+
+  const clearNotice = useCallback(() => {
+    if (noticeTimerRef.current !== undefined) {
+      clearTimeout(noticeTimerRef.current)
+      noticeTimerRef.current = undefined
+    }
+    if (mountedRef.current) setNotice(undefined)
+  }, [])
+
+  const commitInputState = useCallback((next: InputState) => {
+    inputStateRef.current = next
+    if (mountedRef.current) setInputState(next)
+  }, [])
+
+  const setSlashMenuDismissedState = useCallback((dismissed: boolean) => {
+    slashMenuDismissedRef.current = dismissed
+    if (mountedRef.current) setSlashMenuDismissed(dismissed)
+  }, [])
+
+  const setSlashMenuSelectionState = useCallback((selection: SlashMenuSelection | undefined) => {
+    slashMenuSelectionRef.current = selection
+    if (mountedRef.current) setSlashMenuSelection(selection)
+  }, [])
+
   const persist = useCallback(
     (next: ChatSession) => {
       const stamped: ChatSession = { ...next, updatedAt: new Date().toISOString() }
@@ -288,6 +457,49 @@ export function App(props: ChatAppProps): ReactElement {
       return next
     },
     [persist],
+  )
+
+  const toggleExpanded = useCallback(() => {
+    // <Static> prints completed items once, so reprint history by clearing and
+    // remounting EventList at the new expanded state (same path as resize).
+    const next = !expandedRef.current
+    expandedRef.current = next
+    clearTerminalRef.current()
+    setExpanded(next)
+    setViewEpoch((value) => value + 1)
+    // Long expanded histories can scroll the block header off-screen; keep the
+    // current Ctrl+O affordance visible in the footer for a moment.
+    showNotice(next ? '已展开细节 · ctrl+o 收起' : '已收起细节 · ctrl+o 展开', 'info', EXPAND_TOAST_MS)
+  }, [showNotice])
+
+  const performClearScreen = useCallback(() => {
+    if (activeRef.current !== undefined || pendingRef.current !== undefined) {
+      appendSystem('当前任务仍在执行；完成后或按 Ctrl-C 取消。', 'warn')
+      return
+    }
+    escArmRef.current = undefined
+    ctrlCArmRef.current = undefined
+    clearNotice()
+    setHistorySearch(undefined)
+    setShortcutsOpen(false)
+    clearTerminalRef.current()
+    setItemsSafe([])
+    setViewEpoch((value) => value + 1)
+    setRunOutcome('idle')
+    appendSystem(CLEAR_SCREEN_NOTICE, 'info')
+  }, [appendSystem, clearNotice, setItemsSafe])
+
+  const commitAgentSwitch = useCallback(
+    (agent: string, eventMessage: string, confirmation: string) => {
+      activeAgentRef.current = agent
+      setActiveAgent(agent)
+      const at = new Date().toISOString()
+      mutateSession((session) =>
+        withEvent({ ...session, activeAgent: agent }, { type: 'command', message: eventMessage }, at),
+      )
+      if (confirmation.length > 0) appendSystem(confirmation, 'success')
+    },
+    [appendSystem, mutateSession],
   )
 
   // Approval prompt bridge: ApprovalGate awaits this handler; timeout/cancel
@@ -466,6 +678,7 @@ export function App(props: ChatAppProps): ReactElement {
       activeRef.current = { runId, handle, agent }
       broker.beginRun(runId)
       setActiveRunId(runId)
+      setTurnStartedAt(Date.now())
       setBusy(true)
       setActivity(`思考中 · ${agent}`)
 
@@ -640,7 +853,7 @@ export function App(props: ChatAppProps): ReactElement {
         }
       } finally {
         try {
-          if (runStatus === 'cancelled') appendSystem('已取消', 'info')
+          if (runStatus === 'cancelled') appendSystem('已取消', 'warn')
           if (latestReceipt === null) {
             try {
               latestReceipt = await conductor.getReceipt(runId)
@@ -738,6 +951,7 @@ export function App(props: ChatAppProps): ReactElement {
           if (settled !== itemsRef.current) setItemsSafe(settled)
           setActiveRunId(undefined)
           setBusy(false)
+          setTurnStartedAt(undefined)
           setActivity(undefined)
         }
       }
@@ -762,6 +976,9 @@ export function App(props: ChatAppProps): ReactElement {
     async (raw: string) => {
       const line = raw.trim()
       if (line.length === 0) return
+      clearNotice()
+      escArmRef.current = undefined
+      ctrlCArmRef.current = undefined
       const isSlash = line.startsWith('/')
       // A fresh user message leaves any prior error/success face behind; slash
       // commands keep it (errors flip to failed, /clear and session switches
@@ -793,6 +1010,7 @@ export function App(props: ChatAppProps): ReactElement {
           columns,
           ...(props.home !== undefined ? { home: props.home } : {}),
           ...(props.model !== undefined ? { model: props.model } : {}),
+          ...(props.clipboard !== undefined ? { clipboard: props.clipboard } : {}),
         })
         if (result === null) return
         if (result.effect?.kind === 'switch-session') {
@@ -807,16 +1025,23 @@ export function App(props: ChatAppProps): ReactElement {
           const switched = result.effect
           if (switched.clear) clearTerminal()
           // Session switches render the target's history from scratch; the
-          // command's confirmation line is appended as the last item so it is
-          // never swallowed by the early return below.
-          const baseItems = switched.resumed
-            ? chatItemsFromSession(normalizedTarget, { resumed: false })
-            : switched.clear
-              ? []
-              : restoreItemsFor(normalizedTarget, false, mode, columns)
+          // welcome block sits at the top and the command's confirmation line
+          // is appended as the last item so it is never swallowed below.
+          const targetChrome: WelcomeChrome = {
+            model: modelLabel,
+            agent: targetAgent,
+            workspace,
+            ...(props.home !== undefined ? { home: props.home } : {}),
+          }
+          const baseItems = [
+            welcomeFor(normalizedTarget, mode, targetChrome),
+            ...chatItemsFromSession(normalizedTarget, { resumed: false }),
+          ]
           setItemsSafe(baseItems)
           resetInputState(normalizedTarget)
           setViewEpoch((value) => value + 1)
+          setHistorySearch(undefined)
+          setShortcutsOpen(false)
           setRunOutcome('idle')
           if (result.text.length > 0) {
             appendSystem(result.text, result.kind === 'error' ? 'error' : 'info')
@@ -825,18 +1050,8 @@ export function App(props: ChatAppProps): ReactElement {
         }
         if (result.effect?.kind === 'set-agent') {
           const agent = result.effect.agent
-          activeAgentRef.current = agent
-          setActiveAgent(agent)
-          const at = new Date().toISOString()
-          mutateSession((session) =>
-            withEvent(
-              { ...session, activeAgent: agent },
-              { type: 'command', message: `${result.command} → ${agent}` },
-              at,
-            ),
-          )
           echoCommand()
-          if (result.text.length > 0) appendSystem(result.text, 'info')
+          commitAgentSwitch(agent, `${result.command} → ${agent}`, result.text)
           return
         }
         if (result.effect?.kind === 'start-turn') {
@@ -865,6 +1080,8 @@ export function App(props: ChatAppProps): ReactElement {
           clearTerminal()
           setItemsSafe([])
           setViewEpoch((value) => value + 1)
+          setHistorySearch(undefined)
+          setShortcutsOpen(false)
           setRunOutcome('idle')
         } else {
           // Inline commands appear above their output so each block has an owner.
@@ -903,13 +1120,17 @@ export function App(props: ChatAppProps): ReactElement {
     [
       appendItem,
       appendSystem,
+      clearNotice,
       clearTerminal,
       columns,
+      commitAgentSwitch,
       conductor,
       gracefulShutdown,
       manifest,
       mode,
+      modelLabel,
       mutateSession,
+      props.clipboard,
       props.configWorkspace,
       props.home,
       props.model,
@@ -923,30 +1144,363 @@ export function App(props: ChatAppProps): ReactElement {
 
   const applyInputAction = useCallback(
     (action: InputAction) => {
-      const transition = reduceInput(inputStateRef.current, action)
-      inputStateRef.current = transition.state
-      setInputState(transition.state)
+      const previous = inputStateRef.current
+      const transition = reduceInput(previous, action)
+      if (transition.state.value !== previous.value) {
+        // Typing re-opens a menu dismissed with Esc and drops stale highlight
+        // state; plain Tab completion stays on the inline hint path instead of
+        // popping the menu back up after an explicit Esc.
+        if (action.type !== 'tab') {
+          if (slashMenuDismissedRef.current) setSlashMenuDismissedState(false)
+        }
+        if (slashMenuSelectionRef.current !== undefined) setSlashMenuSelectionState(undefined)
+      }
+      commitInputState(transition.state)
       if (transition.effect?.type === 'submit') void handleSubmit(transition.effect.value)
     },
-    [handleSubmit],
+    [commitInputState, handleSubmit, setSlashMenuDismissedState, setSlashMenuSelectionState],
   )
 
-  const cancelActiveTurn = useCallback((): boolean => {
-    const active = activeRef.current
-    const pending = pendingRef.current
-    if (active === undefined && pending === undefined) return false
-    active?.handle.cancel('用户 Ctrl-C')
-    broker.cancelPending()
-    pending?.settle({ granted: false, note: '用户中断（Ctrl-C）' })
-    setActivity('正在取消…')
-    return true
-  }, [broker])
+  const menuModelFromRef = useCallback((): SlashMenuModel => {
+    return buildSlashMenu(inputStateRef.current, completionConfig, {
+      dismissed: slashMenuDismissedRef.current,
+    })
+  }, [completionConfig])
+
+  const completeSlashMenu = useCallback(
+    (model: SlashMenuModel, selectedIndex: number) => {
+      const entry = model.entries[selectedIndex]
+      if (entry === undefined) {
+        applyInputAction({ type: 'tab', completion: completionConfig })
+        return
+      }
+      const current = inputStateRef.current
+      const cycle =
+        isCompletionCycle(current.completion) && current.completion.start === 0
+          ? current.completion
+          : undefined
+      const activeName = cycle?.candidates[cycle.index]?.toLowerCase()
+      // First Tab completes the highlighted item; a repeated Tab on an already
+      // completed no-arg command cycles to the next match (candidate hint
+      // semantics), while ↑/↓ followed by Tab jumps straight to the highlight.
+      const completed =
+        activeName !== undefined &&
+        activeName === entry.name.toLowerCase() &&
+        current.value.toLowerCase() === entry.name.toLowerCase()
+      const targetIndex = completed ? (selectedIndex + 1) % model.entries.length : selectedIndex
+      const target = model.entries[targetIndex] as (typeof model.entries)[number]
+      if (target.metadata.args.length > 0) {
+        // Trailing space hands control to argument typing and closes the menu.
+        applyInputAction({ type: 'complete', replacement: `${target.name} ` })
+        return
+      }
+      applyInputAction({
+        type: 'complete',
+        replacement: target.name,
+        candidates: model.entries.map((item) => item.name),
+        index: targetIndex,
+      })
+    },
+    [applyInputAction, completionConfig],
+  )
+
+  const submitSlashMenu = useCallback(
+    (model: SlashMenuModel, selectedIndex: number) => {
+      // Enter must not submit (or run a command) while a turn is active; the
+      // draft stays editable as type-ahead and App's busy guard owns feedback.
+      if (activeRef.current !== undefined || pendingRef.current !== undefined) return
+      const entry = model.entries[selectedIndex]
+      if (entry === undefined) {
+        // No candidate: fall through to the normal submit path (unknown command).
+        applyInputAction({ type: 'enter' })
+        return
+      }
+      const exact = inputStateRef.current.value.toLowerCase() === entry.name.toLowerCase()
+      if (entry.metadata.args.length === 0 || exact) {
+        applyInputAction({ type: 'submit-value', value: entry.name })
+        return
+      }
+      // Argument-taking command typed only as a prefix: complete and wait for args.
+      applyInputAction({ type: 'complete', replacement: `${entry.name} ` })
+    },
+    [applyInputAction],
+  )
+
+  const moveSlashMenuSelection = useCallback(
+    (delta: -1 | 1) => {
+      const model = menuModelFromRef()
+      if (!model.visible || model.entries.length === 0) return
+      const current = resolveSlashMenuSelection(model, slashMenuSelectionRef.current)
+      const next = Math.max(0, Math.min(model.entries.length - 1, current + delta))
+      setSlashMenuSelectionState({ key: model.key, index: next })
+    },
+    [menuModelFromRef, setSlashMenuSelectionState],
+  )
+
+  const cancelActiveTurn = useCallback(
+    (source: 'ctrl-c' | 'escape'): boolean => {
+      const active = activeRef.current
+      const pending = pendingRef.current
+      if (active === undefined && pending === undefined) return false
+      const handleReason = source === 'escape' ? '用户中断（Esc）' : '用户 Ctrl-C'
+      const note = source === 'escape' ? '用户中断（Esc）' : '用户中断（Ctrl-C）'
+      active?.handle.cancel(handleReason)
+      broker.cancelPending()
+      pending?.settle({ granted: false, note })
+      setActivity('正在取消…')
+      return true
+    },
+    [broker],
+  )
+
+  const handleEscape = useCallback(() => {
+    if (cancelActiveTurn('escape')) {
+      escArmRef.current = undefined
+      ctrlCArmRef.current = undefined
+      clearNotice()
+      return
+    }
+    const current = inputStateRef.current
+    if (current.value.length === 0) return
+    // Esc closes the slash menu first and keeps the draft; the next Esc follows
+    // the M2 double-press clear rule.
+    if (menuModelFromRef().visible) {
+      escArmRef.current = undefined
+      setSlashMenuDismissedState(true)
+      setSlashMenuSelectionState(undefined)
+      if (current.completion !== undefined) {
+        commitInputState(reduceInput(current, { type: 'escape' }).state)
+      }
+      return
+    }
+    const step = advanceDoublePress(escArmRef.current, Date.now())
+    if (step.fire) {
+      escArmRef.current = undefined
+      clearNotice()
+      commitInputState(reduceInput(current, { type: 'clear' }).state)
+      return
+    }
+    escArmRef.current = step.armedAt
+    if (current.completion !== undefined) {
+      commitInputState(reduceInput(current, { type: 'escape' }).state)
+    }
+    showNotice(ESC_CLEAR_HINT, 'warn')
+  }, [
+    cancelActiveTurn,
+    clearNotice,
+    commitInputState,
+    menuModelFromRef,
+    setSlashMenuDismissedState,
+    setSlashMenuSelectionState,
+    showNotice,
+  ])
+
+  const handleCtrlC = useCallback(() => {
+    if (cancelActiveTurn('ctrl-c')) {
+      escArmRef.current = undefined
+      ctrlCArmRef.current = undefined
+      clearNotice()
+      return
+    }
+    const step = advanceDoublePress(ctrlCArmRef.current, Date.now())
+    if (step.fire) {
+      ctrlCArmRef.current = undefined
+      escArmRef.current = undefined
+      clearNotice()
+      void gracefulShutdown()
+      return
+    }
+    ctrlCArmRef.current = step.armedAt
+    escArmRef.current = undefined
+    showNotice(CTRL_C_EXIT_HINT, 'warn')
+  }, [cancelActiveTurn, clearNotice, gracefulShutdown, showNotice])
+
+  const handleCtrlD = useCallback(() => {
+    if (activeRef.current !== undefined || pendingRef.current !== undefined) return
+    ctrlCArmRef.current = undefined
+    escArmRef.current = undefined
+    clearNotice()
+    void gracefulShutdown()
+  }, [clearNotice, gracefulShutdown])
+
+  const cycleAgent = useCallback(() => {
+    if (roleIds.length === 0) return
+    const current = activeAgentRef.current
+    const index = roleIds.indexOf(current)
+    const next = roleIds[(index + 1) % roleIds.length] as string
+    escArmRef.current = undefined
+    ctrlCArmRef.current = undefined
+    clearNotice()
+    commitInputState(reduceInput(inputStateRef.current, { type: 'clear' }).state)
+    setHistorySearch(undefined)
+    commitAgentSwitch(next, `shift+tab → ${next}`, `已切换到 ${next}`)
+  }, [clearNotice, commitAgentSwitch, commitInputState, roleIds])
+
+  const handleCopyLast = useCallback(() => {
+    const copied = copyAssistantReply(sessionRef.current, 1, props.clipboard ?? copyToClipboard)
+    if (copied.ok) {
+      // Ctrl+Y confirmation is transient: a footer toast, never transcript history.
+      showNotice(`已复制到剪贴板（${copied.chars} 字）`, 'success', COPY_TOAST_MS)
+    } else {
+      showNotice(copied.message, 'error', COPY_ERROR_TOAST_MS)
+    }
+  }, [props.clipboard, showNotice])
+
+  const startHistorySearch = useCallback(() => {
+    escArmRef.current = undefined
+    ctrlCArmRef.current = undefined
+    clearNotice()
+    setHistorySearch(createHistorySearch(inputStateRef.current.history))
+  }, [clearNotice])
+
+  const acceptHistorySearch = useCallback(
+    (search: HistorySearchState) => {
+      const match = currentHistorySearchMatch(search, inputStateRef.current.history)
+      setHistorySearch(undefined)
+      if (match === undefined) return
+      const current = inputStateRef.current
+      commitInputState({
+        value: match,
+        cursor: match.length,
+        history: current.history,
+        historyIndex: null,
+        draft: '',
+      })
+    },
+    [commitInputState],
+  )
+
+  const openShortcutsIfAllowed = useCallback(() => {
+    if (pendingRef.current !== undefined || activeRef.current !== undefined) return
+    if (historySearch !== undefined) return
+    if (inputStateRef.current.value.length > 0) return
+    escArmRef.current = undefined
+    ctrlCArmRef.current = undefined
+    clearNotice()
+    setShortcutsOpen(true)
+  }, [clearNotice, historySearch])
 
   useInput((inputChar, key) => {
-    if (!(key.ctrl && inputChar === 'c')) return
-    // An in-flight turn cancels and returns to the prompt; Ctrl-C only exits
-    // once the session is idle.
-    if (!cancelActiveTurn()) void gracefulShutdown()
+    const action = matchKey(inputChar, key)
+    const actionId = action?.id
+
+    // Approval prompt owns input while pending; only cancel keys are global.
+    if (pendingRef.current !== undefined) {
+      if (actionId === 'app:interruptOrExit') handleCtrlC()
+      else if (actionId === 'chat:interruptOrEscape') handleEscape()
+      return
+    }
+
+    if (actionId === 'app:toggleExpanded') {
+      toggleExpanded()
+      return
+    }
+    if (actionId === 'app:clearScreen') {
+      performClearScreen()
+      return
+    }
+    if (actionId === 'app:interruptOrExit') {
+      handleCtrlC()
+      return
+    }
+    if (actionId === 'app:exit') {
+      handleCtrlD()
+      return
+    }
+    if (actionId === 'chat:copyLast') {
+      handleCopyLast()
+      return
+    }
+
+    // Shortcuts overlay is modal over the composer.
+    if (shortcutsOpen) {
+      if (
+        actionId === 'app:shortcuts' ||
+        actionId === 'chat:interruptOrEscape' ||
+        key.return === true ||
+        inputChar === '\r' ||
+        inputChar === '\n'
+      ) {
+        setShortcutsOpen(false)
+      }
+      return
+    }
+
+    // Ctrl+R history search is modal over the prompt.
+    if (historySearch !== undefined) {
+      const history = inputStateRef.current.history
+      if (actionId === 'history:search') {
+        setHistorySearch(cycleHistorySearchOlder(historySearch, history))
+        return
+      }
+      if (actionId === 'chat:interruptOrEscape') {
+        setHistorySearch(undefined)
+        return
+      }
+      if (key.return === true || inputChar === '\r' || inputChar === '\n') {
+        acceptHistorySearch(historySearch)
+        return
+      }
+      if (key.backspace === true || key.delete === true) {
+        setHistorySearch(backspaceHistorySearchQuery(historySearch, history))
+        return
+      }
+      if (
+        inputChar.length > 0 &&
+        key.ctrl !== true &&
+        key.meta !== true &&
+        key.tab !== true &&
+        key.escape !== true
+      ) {
+        setHistorySearch(updateHistorySearchQuery(historySearch, history, inputChar))
+        return
+      }
+      return
+    }
+
+    // Slash menu owns navigation/accept keys while it is open; PromptInput
+    // keeps editing text and App's switch still handles Shift+Tab / Esc.
+    const menu = menuModelFromRef()
+    if (menu.visible) {
+      const selected = resolveSlashMenuSelection(menu, slashMenuSelectionRef.current)
+      if (key.upArrow === true) {
+        moveSlashMenuSelection(-1)
+        return
+      }
+      if (key.downArrow === true) {
+        moveSlashMenuSelection(1)
+        return
+      }
+      if (key.tab === true && key.shift !== true) {
+        completeSlashMenu(menu, selected)
+        return
+      }
+      const plainEnter =
+        (key.return === true || inputChar === '\r' || inputChar === '\n') &&
+        key.shift !== true &&
+        key.meta !== true
+      if (plainEnter) {
+        submitSlashMenu(menu, selected)
+        return
+      }
+    }
+
+    switch (actionId) {
+      case 'chat:cycleAgent':
+        cycleAgent()
+        return
+      case 'history:search':
+        startHistorySearch()
+        return
+      case 'chat:interruptOrEscape':
+        handleEscape()
+        return
+      case 'app:shortcuts':
+        openShortcutsIfAllowed()
+        return
+      default:
+        return
+    }
   })
 
   const mascotState: MascotState =
@@ -959,28 +1513,79 @@ export function App(props: ChatAppProps): ReactElement {
           : runOutcome === 'failed'
             ? 'error'
             : 'waiting'
-  const modelLabel = props.model ?? (mode === 'mock' ? 'mock' : '未知模型')
   const agentLabel = activeAgent
-  const promptLabel = `${activeAgent} › `
-  const inputWrapWidth = Math.max(1, columns - displayWidth(promptLabel))
-  const inputRows = layoutInput(inputState.value, inputState.cursor, inputWrapWidth, { maxRows: inputMaxRows }).rows.length
-  const showHint = busy || (inputState.value.length === 0 && inputState.completion === undefined)
-  const activeRows = computeActiveRowsBudget({
-    windowRows,
-    columns,
+  const canOpenShortcuts =
+    !busy && pendingApproval === undefined && historySearch === undefined && inputState.value.length === 0
+  const shortcutLines = shortcutsOpen ? buildShortcutLines(columns) : undefined
+  const searchLines =
+    historySearch !== undefined ? buildHistorySearchLines(historySearch, inputState.history, columns) : undefined
+  const slashMenuModel = buildSlashMenu(inputState, completionConfig, { dismissed: slashMenuDismissed })
+  const slashMenuVisible =
+    pendingApproval === undefined && !shortcutsOpen && historySearch === undefined && slashMenuModel.visible
+  const slashMenuSelected = resolveSlashMenuSelection(slashMenuModel, slashMenuSelection)
+  const slashMenuLines = slashMenuVisible
+    ? buildSlashMenuLines(slashMenuModel, slashMenuSelected, columns)
+    : []
+  const inputWrapWidth = Math.max(1, columns - displayWidth(DEFAULT_PROMPT))
+  const normalInputRows = layoutInput(inputState.value, inputState.cursor, inputWrapWidth, {
+    maxRows: inputMaxRows,
+  }).rows.length
+  const inputRows =
+    shortcutLines !== undefined
+      ? shortcutLines.length
+      : searchLines !== undefined
+        ? searchLines.length
+        : normalInputRows
+  const menuRows = slashMenuVisible ? slashMenuLines.length : 0
+  const hasCompletion =
+    pendingApproval === undefined &&
+    !shortcutsOpen &&
+    historySearch === undefined &&
+    !slashMenuVisible &&
+    inputState.completion !== undefined
+  const chromeInput: ChromeRowsInput = {
     busy,
     inputRows,
-    hasCompletion: inputState.completion !== undefined,
+    menuRows,
+    hasCompletion,
     hasApproval: pendingApproval !== undefined,
-    showHint,
-  })
-  // Match the prompt hint to the spinner phase so waiting/streaming never
-  // contradict each other; the draft stays editable but Enter cannot submit.
-  const activityPhase = (activity ?? '处理中').split(' · ')[0] ?? '处理中'
-  const busyHint = busy ? `${activityPhase} · 回车暂不可提交 · Ctrl-C 取消` : undefined
+  }
+  const chromeRows = computeChromeRows(chromeInput)
+  // Bottom-anchor the composer: the dynamic frame takes whatever viewport rows
+  // the committed <Static> transcript leaves behind, and a flexGrow spacer sits
+  // between the active transcript and the composer. When history outgrows the
+  // viewport the frame keeps a small active slot so the composer stays pinned.
+  const completedRows = completedTranscriptRows(items, busy, activeRunId, columns, expanded)
+  const frameRows = computeFrameHeight({ windowRows, completedRows, chromeRows, busy })
+  const activeRows = computeActiveRowsBudget({ ...chromeInput, columns, windowRows: frameRows })
+  const runningParts = busy
+    ? deriveRunningStatus(activity, activeRef.current?.agent ?? activeAgentRef.current)
+    : undefined
+  const approvedView = pendingApproval
+  const footerContext: FooterContextKind =
+    pendingApproval !== undefined
+      ? 'approval'
+      : historySearch !== undefined
+        ? 'history-search'
+        : busy
+          ? 'busy'
+          : slashMenuVisible
+            ? 'slash-menu'
+            : 'idle'
+  const footer = {
+    state: mascotState,
+    mode,
+    agent: agentLabel,
+    model: modelLabel,
+    workspace,
+    ...(props.home !== undefined ? { home: props.home } : {}),
+    columns,
+    context: footerContext,
+    ...(notice !== undefined ? { notice } : {}),
+  }
 
   return (
-    <Box flexDirection="column">
+    <Box flexDirection="column" height={frameRows}>
       <EventList
         key={viewEpoch}
         items={items}
@@ -988,40 +1593,62 @@ export function App(props: ChatAppProps): ReactElement {
         activeRunId={activeRunId}
         width={columns}
         rows={activeRows}
+        expanded={expanded}
         {...(props.onRenderItem !== undefined ? { onRenderItem: props.onRenderItem } : {})}
       />
-      <Mascot
-        state={mascotState}
-        version={props.version ?? '0.0.0'}
-        mode={mode}
-        model={modelLabel}
-        workspace={workspace}
-        agent={agentLabel}
-        columns={columns}
-        {...(props.home !== undefined ? { home: props.home } : {})}
-      />
-      {busy ? (
-        <Box marginTop={1}>
-          <Spinner label={activity ?? '处理中'} />
-        </Box>
-      ) : null}
-      {pendingApproval !== undefined ? (
-        <ApprovalPrompt view={pendingApproval.view} onDecision={pendingApproval.settle} width={columns} />
-      ) : (
-        <Box flexDirection="column" marginTop={1}>
-          <PromptInput
-            state={inputState}
-            onAction={applyInputAction}
-            width={columns}
-            completion={completionConfig}
-            active
-            busy={busy}
-            {...(busyHint !== undefined ? { busyHint } : {})}
-            maxRows={inputMaxRows}
-            prompt={promptLabel}
-          />
-        </Box>
-      )}
+      <Box flexGrow={1} />
+      <Composer
+        width={columns}
+        footer={footer}
+        {...(runningParts !== undefined && turnStartedAt !== undefined
+          ? {
+              status: (
+                <RunningStatus
+                  phase={runningParts.phase}
+                  role={runningParts.role}
+                  startedAt={turnStartedAt}
+                />
+              ),
+            }
+          : {})}
+        {...(approvedView !== undefined
+          ? {
+              approval: (
+                <ApprovalPrompt
+                  view={approvedView.view}
+                  onDecision={approvedView.settle}
+                  width={columns}
+                />
+              ),
+            }
+          : {})}
+      >
+        {approvedView === undefined ? (
+          shortcutsOpen && shortcutLines !== undefined ? (
+            <ShortcutsOverlay width={columns} lines={shortcutLines} />
+          ) : historySearch !== undefined ? (
+            <HistorySearchView state={historySearch} history={inputState.history} width={columns} />
+          ) : (
+            <>
+              {slashMenuVisible && slashMenuLines.length > 0 ? <SlashMenu lines={slashMenuLines} /> : null}
+              <PromptInput
+                state={inputState}
+                onAction={applyInputAction}
+                width={columns}
+                completion={completionConfig}
+                active
+                busy={busy}
+                maxRows={inputMaxRows}
+                prompt={DEFAULT_PROMPT}
+                shortcutsEnabled={canOpenShortcuts}
+                onShortcuts={openShortcutsIfAllowed}
+                slashMenuOpen={slashMenuVisible}
+                escapeToApp
+              />
+            </>
+          )
+        ) : null}
+      </Composer>
     </Box>
   )
 }

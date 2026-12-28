@@ -489,10 +489,13 @@ describe('slash commands', () => {
     const hintIndex = lines.findIndex((line) => line.startsWith('提示：'))
     expect(hintIndex).toBeGreaterThan(0)
     expect(lines[hintIndex - 1]).toBe('')
-    expect(lines[hintIndex]).toContain('直接输入任务开始运行')
     expect(lines[hintIndex]).toContain('Ctrl-C')
+    expect(lines[hintIndex]).not.toContain('直接输入任务')
+    expect(lines[hintIndex]).not.toContain('/shortcuts')
     const rows = lines.filter((line) => line.startsWith('  /'))
     expect(rows.length).toBeGreaterThan(10)
+    const commandTexts = rows.map((line) => /^(  .*?) {2,}.+$/.exec(line)?.[1] ?? '')
+    const widestCommand = Math.max(...commandTexts.map((text) => displayWidth(text)))
     const descriptionColumns = rows.map((line) => {
       const match = /^  (.*?) {2,}(.+)$/.exec(line)
       expect(match).not.toBeNull()
@@ -500,9 +503,12 @@ describe('slash commands', () => {
       return displayWidth(line.slice(0, line.length - description.length))
     })
     expect(new Set(descriptionColumns).size).toBe(1)
+    // Keep a readable gap (not a bare two spaces) after the widest command.
+    expect(descriptionColumns[0]).toBe(widestCommand + 4)
     for (const line of lines) expect(displayWidth(line)).toBeLessThanOrEqual(100)
     expect(help?.text).not.toContain('defaultModel')
-    expect(help?.text).toContain('用量与费用（未实现）')
+    expect(help?.text).not.toContain('/cost')
+    expect(help?.text).not.toContain('用量与费用')
     expect(help?.text).not.toContain('当前未记录')
     for (const command of SLASH_COMMANDS) expect(help?.text).toContain(command)
   })
@@ -520,7 +526,8 @@ describe('slash commands', () => {
     for (const command of SLASH_COMMANDS) expect(narrow?.text).toContain(command)
     // Merged rows keep the full table inside a 46×20 viewport.
     expect(lines.some((line) => line.includes('/clear') && line.includes('/new'))).toBe(true)
-    expect(lines.some((line) => line.includes('/doctor') && line.includes('/cost') && line.includes('未实现'))).toBe(true)
+    expect(lines.some((line) => line.includes('/doctor'))).toBe(true)
+    expect(narrow?.text).not.toContain('/cost')
     expect(lines.some((line) => line.startsWith('    '))).toBe(false)
     for (const line of lines.slice(1)) {
       if (line.length === 0 || line.startsWith('提示：')) continue

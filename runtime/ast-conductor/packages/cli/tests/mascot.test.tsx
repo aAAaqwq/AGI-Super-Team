@@ -3,13 +3,15 @@ import stringWidth from 'string-width'
 import {
   MASCOT_MIN_COLUMNS,
   Mascot,
-  buildMascotStatusLine,
-  compactStatusLine,
+  WELCOME_TITLE,
+  compactWelcomeLine,
   mascotColor,
   mascotFace,
   mascotLines,
   shortWorkspacePath,
   shouldShowMascot,
+  welcomeModeLine,
+  welcomeWorkspaceLine,
   type MascotState,
 } from '../src/ui/Mascot.js'
 import { DARK_TERMINAL_BACKGROUND, UI_COLORS, contrastRatio } from '../src/ui/theme.js'
@@ -20,8 +22,13 @@ afterEach(() => {
   for (const instance of instances.splice(0)) instance.unmount()
 })
 
-describe('mascot', () => {
-  it('has a distinct face per state and hides the art below 60 columns', () => {
+const ANSI_RE = /\u001b\[[0-9;?]*[ -/]*[@-~]/g
+function plain(frame: string): string {
+  return frame.replace(ANSI_RE, '')
+}
+
+describe('mascot + welcome block', () => {
+  it('has a distinct face per state, brand-colored 4-line art, and hides the art below 60 columns', () => {
     const states: MascotState[] = ['waiting', 'thinking', 'approval', 'done', 'error']
     const expectedColors: Record<MascotState, string> = {
       waiting: UI_COLORS.accent,
@@ -33,7 +40,11 @@ describe('mascot', () => {
     const faces = states.map((state) => mascotFace(state))
     expect(new Set(faces).size).toBe(states.length)
     for (const state of states) {
-      expect(mascotLines(state).join('\n')).toContain(mascotFace(state))
+      const lines = mascotLines(state)
+      expect(lines).toHaveLength(4)
+      expect(lines.join('\n')).toContain(mascotFace(state))
+      expect(lines[0]).toContain('╭')
+      expect(lines[3]).toContain('╱ ╲')
       expect(mascotColor(state)).toBe(expectedColors[state])
       expect(contrastRatio(mascotColor(state), DARK_TERMINAL_BACKGROUND)).toBeGreaterThanOrEqual(4.5)
     }
@@ -42,103 +53,87 @@ describe('mascot', () => {
     expect(shouldShowMascot(60)).toBe(true)
   })
 
-  it('builds the status line with version, mode, model, short workspace and role', () => {
-    const line = buildMascotStatusLine({
-      version: '1.2.3',
-      mode: 'live',
-      model: 'deepseek-v4-flash',
-      workspace: '/home/alice/work/project',
-      agent: 'ceo',
-      columns: 80,
-      home: '/home/alice',
-    })
-    expect(line).toBe('v1.2.3 · live · deepseek-v4-flash · ~/work/project · ceo')
-    expect(stringWidth(line)).toBeLessThanOrEqual(80)
-  })
-
-  it('drops the 0.0.0 placeholder, dedupes mock/mock and shortens non-home workspaces', () => {
-    const mock = buildMascotStatusLine({
-      version: '0.0.0',
-      mode: 'mock',
-      model: 'mock',
-      workspace: '/tmp/ast-visual/ws-mock',
-      agent: 'ceo',
-      columns: 80,
-      home: '/Users/daniel',
-    })
-    expect(mock).toBe('mock · ws-mock · ceo')
-    expect(mock).not.toContain('0.0.0')
-    expect(mock).not.toContain('/tmp/ast-visual')
+  it('formats the welcome mode/workspace lines and shortens workspace paths', () => {
+    expect(welcomeModeLine({ mode: 'live', model: 'deepseek-flash', agent: 'ceo' })).toBe(
+      'live · deepseek-flash · ceo',
+    )
+    expect(welcomeModeLine({ mode: 'mock', model: 'mock', agent: 'ceo' })).toBe('mock · ceo')
+    expect(
+      welcomeWorkspaceLine('/Users/daniel/Documents/MyVault', 'chat-a5d3b840-03a1-4e00-a64d-08e46781d368', '/Users/daniel'),
+    ).toBe('~/Documents/MyVault · 会话 a5d3b840')
+    expect(welcomeWorkspaceLine('/tmp/ast-visual/ws-mock', 'chat-initial', '/Users/daniel')).toBe('ws-mock · 会话 chat-initial')
+    expect(
+      compactWelcomeLine({ mode: 'live', agent: 'ceo', workspace: '/Users/daniel/Documents/MyVault', home: '/Users/daniel' }),
+    ).toBe('AST · live · ceo · ~/Documents/MyVault')
 
     expect(shortWorkspacePath('/home/alice', '/home/alice')).toBe('~')
     expect(shortWorkspacePath('/home/alice/work', '/home/alice')).toBe('~/work')
     expect(shortWorkspacePath('/srv/projects/demo', '/home/alice')).toBe('demo')
   })
 
-  it('truncates long workspaces from the left while keeping the role visible', () => {
-    const line = buildMascotStatusLine({
-      version: '1.2.3',
-      mode: 'live',
-      model: 'deepseek-v4-flash',
-      workspace: `/home/alice/${'very-long-segment/'.repeat(8)}project`,
-      agent: 'cto',
-      columns: 60,
-      home: '/home/alice',
-    })
-    expect(stringWidth(line)).toBeLessThanOrEqual(60)
-    expect(line).toContain('…')
-    expect(line.endsWith(' · cto')).toBe(true)
-  })
-
-  it('renders the ASCII art and status line, and swaps the face with state', async () => {
+  it('renders the compact welcome block: 4-line art + title, mode and workspace rows', async () => {
     const base = {
       version: '1.2.3',
       mode: 'live' as const,
-      model: 'deepseek-v4-flash',
+      model: 'deepseek-flash',
       workspace: '/home/alice/project',
       agent: 'ceo',
+      sessionId: 'chat-a5d3b840-03a1-4e00-a64d-08e46781d368',
       home: '/home/alice',
     }
     const instance = renderInk(<Mascot {...base} state="waiting" columns={80} />, { columns: 80 })
     instances.push(instance)
     await settle()
-    expect(instance.lastFrame() ?? '').toContain(mascotFace('waiting'))
-    expect(instance.lastFrame() ?? '').toContain('v1.2.3 · live · deepseek-v4-flash · ~/project · ceo')
+    const frame = plain(instance.lastFrame() ?? '')
+    expect(frame).toContain(WELCOME_TITLE)
+    expect(frame).not.toContain('v1.2.3')
+    expect(frame).toContain('● live · deepseek-flash · ceo')
+    expect(frame).toContain('~/project · 会话 a5d3b840')
+    expect(frame).toContain(mascotFace('waiting'))
+    expect(frame).toContain('╭─────╮')
+    expect(frame).toContain('    ╱ ╲')
 
     instance.rerender(<Mascot {...base} state="thinking" columns={80} />)
     await settle()
-    expect(instance.lastFrame() ?? '').toContain(mascotFace('thinking'))
-    expect(instance.lastFrame() ?? '').not.toContain(mascotFace('waiting'))
-
-    instance.rerender(<Mascot {...base} state="approval" columns={80} />)
-    await settle()
-    expect(instance.lastFrame() ?? '').toContain(mascotFace('approval'))
+    expect(plain(instance.lastFrame() ?? '')).toContain(mascotFace('thinking'))
+    expect(plain(instance.lastFrame() ?? '')).not.toContain(mascotFace('waiting'))
 
     instance.rerender(<Mascot {...base} state="error" columns={80} />)
     await settle()
-    expect(instance.lastFrame() ?? '').toContain(mascotFace('error'))
+    expect(plain(instance.lastFrame() ?? '')).toContain(mascotFace('error'))
   })
 
-  it('collapses to a one-line mode + role status below 60 columns', async () => {
+  it('collapses to a single AST line below 60 columns with no art and no overflow', async () => {
     const instance = renderInk(
       <Mascot
         state="thinking"
-        version="1.2.3"
         mode="live"
-        model="deepseek-v4-flash"
+        model="deepseek-flash"
         workspace="/tmp/project"
         agent="ceo"
+        sessionId="chat-a5d3b840-03a1-4e00-a64d-08e46781d368"
         columns={59}
       />,
       { columns: 59 },
     )
     instances.push(instance)
     await settle()
-    const frame = instance.lastFrame() ?? ''
-    expect(frame).not.toContain('deepseek-v4-flash')
+    const frame = plain(instance.lastFrame() ?? '')
+    expect(frame).not.toContain('deepseek-flash')
+    expect(frame).not.toContain('会话 a5d3b840')
     expect(frame).not.toContain(mascotFace('thinking'))
     expect(frame).not.toContain('╭')
-    expect(frame).toContain(compactStatusLine('live', 'ceo'))
+    expect(frame).toContain('AST · live · ceo · project')
     expect(stringWidth(frame)).toBeLessThanOrEqual(59)
+
+    const tiny = renderInk(
+      <Mascot state="waiting" mode="live" model="deepseek-flash" workspace="/very/long/workspace" agent="ceo" columns={20} />,
+      { columns: 20 },
+    )
+    instances.push(tiny)
+    await settle()
+    for (const line of plain(tiny.lastFrame() ?? '').split('\n')) {
+      expect(stringWidth(line)).toBeLessThanOrEqual(20)
+    }
   })
 })

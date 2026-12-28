@@ -178,15 +178,27 @@ describe('AC18: key mapping, newline and paste', () => {
     expect(next.cursor).toBe(next.value.length)
   })
 
-  it('supports clear, ctrl+a/e/w/u mapping', () => {
+  it('supports clear, ctrl+a/e/w/u mapping and leaves app shortcuts to the keymap', () => {
     expect(inputActionForKey('a', { ctrl: true })).toEqual({ type: 'home' })
     expect(inputActionForKey('e', { ctrl: true })).toEqual({ type: 'end' })
     expect(inputActionForKey('w', { ctrl: true })).toEqual({ type: 'delete-word' })
     expect(inputActionForKey('u', { ctrl: true })).toEqual({ type: 'clear' })
     expect(inputActionForKey('c', { ctrl: true })).toBeNull()
+    for (const key of ['o', 'r', 'y', 'l', 'd']) {
+      expect(inputActionForKey(key, { ctrl: true })).toBeNull()
+    }
     const cleared = apply(text(createInputState(), 'abc'), { type: 'clear' }).state
     expect(cleared.value).toBe('')
     expect(cleared.cursor).toBe(0)
+  })
+
+  it('keeps plain Tab for completion, leaves Shift+Tab to the keymap, and maps alt+enter to newline', () => {
+    const completion: CompletionConfig = { commands: ['/help'] }
+    expect(inputActionForKey('', { tab: true }, completion)).toEqual({ type: 'tab', completion })
+    expect(inputActionForKey('', { tab: true, shift: true }, completion)).toBeNull()
+    expect(inputActionForKey('\r', { return: true, meta: true })).toEqual({ type: 'newline' })
+    expect(inputActionForKey('\r', { return: true, shift: true })).toEqual({ type: 'newline' })
+    expect(inputActionForKey('\r', { return: true })).toEqual({ type: 'enter' })
   })
 })
 
@@ -293,6 +305,40 @@ describe('AC18: history navigation and completion', () => {
 
     const nonCommand = apply(text(createInputState(), 'hello'), { type: 'tab', completion }).state
     expect(nonCommand.completion).toEqual({ noMatch: true })
+  })
+
+  it('completes a chosen candidate with or without a pinned cycle, and submits explicit values', () => {
+    const pinned = apply(text(createInputState(), '/'), {
+      type: 'complete',
+      replacement: '/ceo',
+      candidates: ['/ceo', '/copy'],
+      index: 0,
+    }).state
+    expect(pinned.value).toBe('/ceo')
+    expect(pinned.cursor).toBe('/ceo'.length)
+    expect(pinned.completion).toEqual({ start: 0, candidates: ['/ceo', '/copy'], index: 0 })
+
+    const argCommand = apply(text(createInputState(), '/cop'), {
+      type: 'complete',
+      replacement: '/copy ',
+    }).state
+    expect(argCommand.value).toBe('/copy ')
+    expect(argCommand.cursor).toBe('/copy '.length)
+    expect(argCommand.completion).toBeUndefined()
+
+    let submitted: InputState = createInputState({ history: ['/help'] })
+    submitted = apply(submitted, { type: 'submit-value', value: '/copy' }).state
+    expect(submitted.value).toBe('')
+    expect(submitted.completion).toBeUndefined()
+    expect(submitted.history).toEqual(['/help', '/copy'])
+
+    // Explicit submissions skip consecutive duplicates and never add empty values.
+    submitted = apply(submitted, { type: 'submit-value', value: '/copy' }).state
+    expect(submitted.history).toEqual(['/help', '/copy'])
+    const empty = apply(createInputState(), { type: 'submit-value', value: '  ' })
+    expect(empty.state.value).toBe('')
+    expect(empty.state.history).toEqual([])
+    expect(empty.effects).toEqual(['  '])
   })
 })
 

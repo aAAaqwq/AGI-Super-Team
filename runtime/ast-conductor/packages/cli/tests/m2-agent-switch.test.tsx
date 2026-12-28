@@ -18,6 +18,16 @@ const manifest: RuntimeManifest = validateRuntimeManifest(
   JSON.parse(readFileSync(join(root, 'packages', 'contracts', 'generated', 'runtime-manifest.json'), 'utf8')),
 )
 
+const ANSI_RE = /\u001b\[[0-9;?]*[ -/]*[@-~]/g
+function footerLine(frame: string): string {
+  return (
+    frame
+      .replace(ANSI_RE, '')
+      .split('\n')
+      .find((line) => line.includes('shift+tab 切换')) ?? ''
+  )
+}
+
 const tempDirs: string[] = []
 const instances: InkTestInstance[] = []
 const conductors: Conductor[] = []
@@ -139,7 +149,7 @@ describe('App role switching, handover and prompt (M2 / AC14–AC16)', () => {
     const session = harness.store.save(harness.store.create({ mode: 'mock' }))
     const instance = renderChat(harness, session)
     await settle()
-    expect(instance.lastFrame() ?? '').toContain('ceo ›')
+    expect(footerLine(instance.lastFrame() ?? '')).toContain('mock · ceo')
 
     // AC15 first: invalid targets show a short error + usage and leave ceo active.
     await submit(instance, '/agent xyz')
@@ -147,12 +157,12 @@ describe('App role switching, handover and prompt (M2 / AC14–AC16)', () => {
     expect(invalid).toContain('用法：/agent <id|序号>（不带参数查看索引）')
     expect(invalid).not.toContain('CEO (Elon Musk)')
     expect(invalid).not.toContain('12  cto')
-    expect(invalid).toContain('ceo ›')
+    expect(footerLine(invalid)).toContain('mock · ceo')
     await submit(instance, '/agent 99')
     const invalidIndex = await waitForFrame(instance, (frame) => frame.includes('未知角色：99'))
     expect(invalidIndex).toContain('用法：/agent <id|序号>（不带参数查看索引）')
     expect(invalidIndex).not.toContain('CEO (Elon Musk)')
-    expect(invalidIndex).toContain('ceo ›')
+    expect(footerLine(invalidIndex)).toContain('mock · ceo')
     expect(harness.store.load(session.id).session.activeAgent).toBe('ceo')
 
     await submit(instance, 'hi，what can you do？')
@@ -161,7 +171,7 @@ describe('App role switching, handover and prompt (M2 / AC14–AC16)', () => {
     expect(ceoPrompts).toEqual(['hi，what can you do？'])
 
     await submit(instance, '/agent cto')
-    const switched = await waitForFrame(instance, (frame) => frame.includes('cto ›'))
+    const switched = await waitForFrame(instance, (frame) => footerLine(frame).includes('mock · cto'))
     expect(switched).toContain('已切换到 cto')
     expect(harness.store.load(session.id).session.activeAgent).toBe('cto')
 
@@ -182,8 +192,11 @@ describe('App role switching, handover and prompt (M2 / AC14–AC16)', () => {
 
     // Switch back to CEO: CEO receives the turns that happened on CTO's side, once.
     await submit(instance, '/ceo')
-    const backToCeo = await waitForFrame(instance, (frame) => frame.includes('ceo ›') && frame.includes('已切换到 ceo'))
-    expect(backToCeo).not.toContain('cto ›')
+    const backToCeo = await waitForFrame(
+      instance,
+      (frame) => footerLine(frame).includes('mock · ceo') && frame.includes('已切换到 ceo'),
+    )
+    expect(footerLine(backToCeo)).not.toContain('mock · cto')
     await submit(instance, '刚才 cto 说了什么')
     await waitForFrame(instance, (frame) => frame.includes('CEO 看到了 cto 那边的对话'))
     await waitForRunFinished(harness.store, session.id)
@@ -227,8 +240,10 @@ describe('App role switching, handover and prompt (M2 / AC14–AC16)', () => {
     await settle()
     instance.stdin.type('\t')
     await settle()
+    // Argument-taking commands complete with a trailing space ready for args;
+    // typing `ct` directly must not produce a double space.
     expect(instance.lastFrame() ?? '').toContain('/agent')
-    instance.stdin.type(' ct')
+    instance.stdin.type('ct')
     await settle()
     instance.stdin.type('\t')
     await settle()
@@ -268,8 +283,10 @@ describe('App role switching, handover and prompt (M2 / AC14–AC16)', () => {
     await submit(instance, '/ask cfo 预算多少')
     const asked = await waitForFrame(instance, (frame) => frame.includes('CFO 回答：预算充足'))
     await waitForRunFinished(harness.store, session.id)
-    expect(asked).toContain('ceo ›')
-    expect(asked).not.toContain('cfo ›')
+    expect(footerLine(asked)).toContain('mock · ceo')
+    expect(footerLine(asked)).not.toContain('mock · cfo')
+    expect(asked).toContain('› /ask cfo 预算多少')
+    expect(asked).toContain('⏺ cfo')
     expect(cfoPrompts).toHaveLength(1)
     expect(cfoPrompts[0]).toContain('[交接：')
     expect(cfoPrompts[0]).toContain('hi')
@@ -305,7 +322,7 @@ describe('App role switching, handover and prompt (M2 / AC14–AC16)', () => {
     const instance = renderChat(harness, session)
     await settle()
     await submit(instance, '/agent 12')
-    await waitForFrame(instance, (frame) => frame.includes('cto ›'))
+    await waitForFrame(instance, (frame) => footerLine(frame).includes('mock · cto'))
     expect(harness.store.load(session.id).session.activeAgent).toBe('cto')
 
     const resumed = buildChatRuntime(
