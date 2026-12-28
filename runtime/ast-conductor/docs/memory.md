@@ -161,7 +161,7 @@ LIMIT ?
 - 默认 scope：显式 `scope` 优先；有 `project` 且无 `role` 时为 `project`，否则 `role`。
 - 输出 `layer='L3'`, `status='candidate'`, `memory_id='mem-<sha256(scope,role,project,content)>前20位'`，并带 `risk` 与 `source_event_ids`。
 
-> 当前 `ast run` / `conductor.run()` 不会自动调用抽取；候选写入由调用方显式使用 `extractMemoryCandidates` + `promoteLowRisk` / `ConductorMemoryAdapter` 完成。
+> `ast chat`（live）会在每轮成功后自动把本轮用户消息与助手输出交给 `extractMemoryCandidates` + `promoteLowRisk`（scope=project，project 为 workspace 目录名）；`ast run` / `conductor.run()` 仍不会自动调用抽取，候选写入由调用方显式使用 `extractMemoryCandidates` + `promoteLowRisk` / `ConductorMemoryAdapter` 完成。
 
 ### 4.2 脱敏（`redact.ts`）
 
@@ -268,7 +268,16 @@ pnpm ast memory review --workspace <project> --db .ast/memory/other.sqlite --sta
 - 所有操作只读文件或追加 SQLite 审计；不会生成补丁文件、不会应用 diff、不会写 canonical `MEMORY.md` 或 vault。
 - `--json` 输出无 ANSI；人读输出在 `--diff` 无变化时提示“无 diff 变化；未写入任何文件”。
 
-## 8. 错误码
+## 8. Chat 运行时接线（跨会话记忆）
+
+`ast chat` live 模式在启动时打开 `<effectiveWorkspace>/.ast/memory/ast.sqlite`（与 `ast memory review` 同一路径，见 `packages/cli/src/memory-store.ts`），并把 SQLite 记忆服务注入 conductor：
+
+- **召回/注入**：每个新 chat 的某角色第一回合，在 prompt 最前面注入一个 `[长期记忆 …]` 块：`agents/<role>/MEMORY.md`（L1 只读，`canonicalMemoryRoot`）+ 该角色/该项目的 L3 `verified` 记忆（新→旧，最多 20 条，总预算 6000 字符）。同一 chat+role 在当前进程内不重复注入；`/new`、`/rewind` 或新进程会重新注入。没有记忆时 prompt 与原样逐字节一致。
+- **捕获**：每轮成功后，从用户消息与助手最终输出中按 4.1 规则抽取候选（`source_event_ids = chat:<chatId>:run:<runId>:{user|assistant}`），经 `promoteLowRisk` 写入 L3：低风险自动 `verified`，其余保留 `candidate` 待 `/memory` 或 `ast memory review` 审核。相同 `memory_id` 重复抽取会被跳过（幂等，不报状态迁移错误）。
+- **查看**：`/memory` 同时列出 `长期记忆`（verified）与 `待审候选记忆`（candidate），不计算 diff。
+- **边界**：召回限当前 chat 的顶层角色；CEO 通过 `ast_delegate` 委派的子任务不单独注入记忆。`ast chat --mock` 不接记忆。`ast run` 未接线。
+
+## 9. 错误码
 
 | 错误码 | 场景 |
 |---|---|

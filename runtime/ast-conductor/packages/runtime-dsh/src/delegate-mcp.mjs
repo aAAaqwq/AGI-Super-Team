@@ -43,10 +43,11 @@ export const DELEGATE_TOKEN_CREDENTIAL_REF = DELEGATE_TOKEN_ENV
 export const DELEGATE_URL_ENV = 'AST_DELEGATE_URL'
 
 /**
- * Default per-call timeout for ast_delegate (10 minutes). Must stay above the
- * child run timeout so a long delegation completes inside the MCP call.
+ * Safety ceiling for one ast_delegate MCP call (24 hours), not a task budget:
+ * delegated agents have no default child-run deadline. Keep it above any
+ * configured childRunTimeoutMs so a long delegation completes inside the call.
  */
-export const DEFAULT_DELEGATE_TOOL_CALL_TIMEOUT_MS = 600_000
+export const DEFAULT_DELEGATE_TOOL_CALL_TIMEOUT_MS = 24 * 60 * 60 * 1000
 
 export const DELEGATE_MCP_CONFIG_ERROR_CODE = 'AST_DSH_CONFIG_INVALID'
 

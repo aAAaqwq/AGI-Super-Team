@@ -122,10 +122,11 @@ describe('SessionPool persistent sessions', () => {
     const ctoOptions = runtime.optionsLog.find((options) => options.roleId === 'cto')
     expect(ceoOptions?.delegateMcp).toMatchObject({
       url: 'http://127.0.0.1:4567/mcp',
-      toolCallTimeoutMs: 600_000,
-      childRunTimeoutMs: 300_000,
+      toolCallTimeoutMs: 86_400_000,
       env: { AST_DELEGATE_TOKEN: 'token-not-on-disk' },
     })
+    // No default child-run deadline: delegated agents run until done or user cancel.
+    expect(ceoOptions?.delegateMcp?.childRunTimeoutMs).toBeUndefined()
     expect(ceoOptions?.env?.AST_DELEGATE_TOKEN).toBe('token-not-on-disk')
     expect(ctoOptions?.delegateMcp).toBeUndefined()
     expect(ctoOptions?.env?.AST_DELEGATE_TOKEN).toBeUndefined()

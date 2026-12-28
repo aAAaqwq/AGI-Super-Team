@@ -479,6 +479,23 @@ export function formatMemoryReviewLines(review: MemoryReviewLike): string[] {
   return lines
 }
 
+/** Verified memories injected into new sessions (shown by `/memory`). */
+export function formatRecalledMemoryLines(review: MemoryReviewLike): string[] {
+  if (!review.implemented) return []
+  if (review.candidates.length === 0) return ['长期记忆：0']
+  const lines = [`长期记忆：${review.candidates.length}`]
+  for (const entry of review.candidates) {
+    const date = entry.created_at.slice(0, 10)
+    lines.push(
+      `- ${date} · ${entry.scope}${entry.role !== undefined ? `/${entry.role}` : ''} · ${truncate(
+        (entry.summary ?? entry.content).replace(/\s+/g, ' '),
+        120,
+      )}`,
+    )
+  }
+  return lines
+}
+
 export function formatApprovalRecordLine(record: ApprovalRecord): string {
   const label = record.outcome === 'granted' ? '已批准' : record.outcome === 'rejected' ? '已拒绝' : '已取消'
   const gate = record.hardGate ? '硬门' : '审批'

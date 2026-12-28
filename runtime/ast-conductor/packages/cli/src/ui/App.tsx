@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
+import { homedir } from 'node:os'
 import { Box, Text, useApp, useInput, useStdout, useWindowSize } from 'ink'
 import type { ChatTurnDelegation, ChatTurnEvent, ChatTurnHandle, ChatTurnResult, Conductor } from '@ast/conductor'
 import type { ApprovalPromptResult, ApprovalPromptView } from '@ast/conductor/approval'
@@ -23,6 +24,7 @@ import {
   parseSlashCommand,
 } from '../commands/chat-commands.js'
 import { copyAssistantReply } from '../commands/chat-copy.js'
+import { loadModelCatalog, type ModelChoice } from '../commands/model-catalog.js'
 import { buildRoleIndex } from '../commands/agent-index.js'
 import { buildHandoverBlock, countVisibleMessages } from '../sessions/handover.js'
 import { displayWidth } from '../render/width.js'
@@ -47,6 +49,7 @@ import { Composer, RunningStatus, deriveRunningStatus } from './Composer.js'
 import { DEFAULT_PROMPT, PromptInput } from './PromptInput.js'
 import { layoutInput } from './input-layout.js'
 import { ShortcutsOverlay } from './ShortcutsOverlay.js'
+import { ModelPicker, buildModelPickerLines, type ModelPickerState } from './ModelPicker.js'
 import { SlashMenu } from './SlashMenu.js'
 import {
   buildSlashMenu,
@@ -334,6 +337,8 @@ export function App(props: ChatAppProps): ReactElement {
   const [expanded, setExpanded] = useState<boolean>(props.expanded ?? false)
   const expandedRef = useRef(expanded)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
+  const [modelPicker, setModelPicker] = useState<ModelPickerState | undefined>(undefined)
+  const modelPickerRequestRef = useRef(0)
   const [historySearch, setHistorySearch] = useState<HistorySearchState | undefined>(undefined)
   const [slashMenuDismissed, setSlashMenuDismissed] = useState(false)
   const [slashMenuSelection, setSlashMenuSelection] = useState<SlashMenuSelection | undefined>(undefined)
@@ -1182,6 +1187,45 @@ export function App(props: ChatAppProps): ReactElement {
           }
           return
         }
+        if (result.effect?.kind === 'open-model-picker') {
+          echoCommand()
+          const requestId = modelPickerRequestRef.current + 1
+          modelPickerRequestRef.current = requestId
+          setModelPicker({
+            choices: [],
+            index: 0,
+            currentModel: sessionRef.current.model,
+            defaultModel: null,
+            loading: true,
+          })
+          const cwd = props.configWorkspace ?? workspace
+          void loadModelCatalog({ cwd, home: props.home ?? homedir(), env: process.env })
+            .then((catalog) => {
+              if (!mountedRef.current || modelPickerRequestRef.current !== requestId) return
+              const currentValue = sessionRef.current.model ?? null
+              const found = catalog.choices.findIndex((choice) => choice.value === currentValue)
+              setModelPicker({
+                choices: catalog.choices,
+                index: found >= 0 ? found : 0,
+                currentModel: sessionRef.current.model,
+                defaultModel: catalog.defaultModel,
+                loading: false,
+                ...(catalog.warning !== undefined ? { warning: catalog.warning } : {}),
+              })
+            })
+            .catch(() => {
+              if (!mountedRef.current || modelPickerRequestRef.current !== requestId) return
+              setModelPicker({
+                choices: [],
+                index: 0,
+                currentModel: sessionRef.current.model,
+                defaultModel: null,
+                loading: false,
+                warning: '读取模型配置失败；运行 ast config 检查',
+              })
+            })
+          return
+        }
         if (result.effect?.kind === 'set-session-options') {
           echoCommand()
           const effect = result.effect
@@ -1297,6 +1341,31 @@ export function App(props: ChatAppProps): ReactElement {
       turnStartedAt,
       workspace,
     ],
+  )
+
+  const applyModelChoice = useCallback(
+    (choice: ModelChoice, defaultModel: string | null): void => {
+      modelPickerRequestRef.current += 1
+      setModelPicker(undefined)
+      const at = new Date().toISOString()
+      const nextSession = mutateSession((session) => {
+        const { model: _previousModel, ...rest } = session
+        const patched: ChatSession = choice.value === null ? rest : { ...rest, model: choice.value }
+        return withEvent(
+          patched,
+          { type: 'command', message: choice.value === null ? '/model default' : `/model ${choice.value}` },
+          at,
+        )
+      })
+      setSessionModel(nextSession.model)
+      appendSystem(
+        choice.value === null
+          ? `已恢复默认模型${defaultModel !== null ? `：${defaultModel}` : ''}（下一回合生效）`
+          : `已切换当前会话模型：${choice.value}（下一回合生效）`,
+        'info',
+      )
+    },
+    [appendSystem, mutateSession],
   )
 
   const applyInputAction = useCallback(
@@ -1549,6 +1618,33 @@ export function App(props: ChatAppProps): ReactElement {
       return
     }
 
+    // Model picker overlay is modal over the composer.
+    if (modelPicker !== undefined) {
+      if (actionId === 'chat:interruptOrEscape') {
+        modelPickerRequestRef.current += 1
+        setModelPicker(undefined)
+        return
+      }
+      if (modelPicker.loading) return
+      if (key.upArrow === true) {
+        setModelPicker({ ...modelPicker, index: Math.max(0, modelPicker.index - 1) })
+        return
+      }
+      if (key.downArrow === true) {
+        setModelPicker({
+          ...modelPicker,
+          index: Math.max(0, Math.min(modelPicker.choices.length - 1, modelPicker.index + 1)),
+        })
+        return
+      }
+      if ((key.return === true || inputChar === '\r' || inputChar === '\n') && key.shift !== true) {
+        const choice = modelPicker.choices[modelPicker.index]
+        if (choice !== undefined) applyModelChoice(choice, modelPicker.defaultModel)
+        return
+      }
+      return
+    }
+
     if (actionId === 'app:toggleExpanded') {
       toggleExpanded()
       return
@@ -1673,13 +1769,22 @@ export function App(props: ChatAppProps): ReactElement {
             : 'waiting'
   const agentLabel = activeAgent
   const canOpenShortcuts =
-    !busy && pendingApproval === undefined && historySearch === undefined && inputState.value.length === 0
+    !busy &&
+    pendingApproval === undefined &&
+    modelPicker === undefined &&
+    historySearch === undefined &&
+    inputState.value.length === 0
   const shortcutLines = shortcutsOpen ? buildShortcutLines(columns) : undefined
+  const modelPickerLines = modelPicker !== undefined ? buildModelPickerLines(modelPicker) : undefined
   const searchLines =
     historySearch !== undefined ? buildHistorySearchLines(historySearch, inputState.history, columns) : undefined
   const slashMenuModel = buildSlashMenu(inputState, completionConfig, { dismissed: slashMenuDismissed })
   const slashMenuVisible =
-    pendingApproval === undefined && !shortcutsOpen && historySearch === undefined && slashMenuModel.visible
+    pendingApproval === undefined &&
+    modelPicker === undefined &&
+    !shortcutsOpen &&
+    historySearch === undefined &&
+    slashMenuModel.visible
   const slashMenuSelected = resolveSlashMenuSelection(slashMenuModel, slashMenuSelection)
   const slashMenuLines = slashMenuVisible
     ? buildSlashMenuLines(slashMenuModel, slashMenuSelected, columns)
@@ -1689,14 +1794,17 @@ export function App(props: ChatAppProps): ReactElement {
     maxRows: inputMaxRows,
   }).rows.length
   const inputRows =
-    shortcutLines !== undefined
-      ? shortcutLines.length
-      : searchLines !== undefined
-        ? searchLines.length
-        : normalInputRows
+    modelPickerLines !== undefined
+      ? modelPickerLines.length
+      : shortcutLines !== undefined
+        ? shortcutLines.length
+        : searchLines !== undefined
+          ? searchLines.length
+          : normalInputRows
   const menuRows = slashMenuVisible ? slashMenuLines.length : 0
   const hasCompletion =
     pendingApproval === undefined &&
+    modelPicker === undefined &&
     !shortcutsOpen &&
     historySearch === undefined &&
     !slashMenuVisible &&
@@ -1785,7 +1893,9 @@ export function App(props: ChatAppProps): ReactElement {
           : {})}
       >
         {approvedView === undefined ? (
-          shortcutsOpen && shortcutLines !== undefined ? (
+          modelPicker !== undefined ? (
+            <ModelPicker state={modelPicker} />
+          ) : shortcutsOpen && shortcutLines !== undefined ? (
             <ShortcutsOverlay width={columns} lines={shortcutLines} />
           ) : historySearch !== undefined ? (
             <HistorySearchView state={historySearch} history={inputState.history} width={columns} />

@@ -109,4 +109,16 @@ export function parsePositiveIntOption(name: string, raw: string | undefined): n
   return Number(raw)
 }
 
+/** Same as parsePositiveIntOption but accepts 0 (used as an explicit "no limit"). */
+export function parseNonNegativeIntOption(name: string, raw: string | undefined): number | undefined {
+  if (raw === undefined) return undefined
+  if (!/^\d+$/.test(raw) || !Number.isSafeInteger(Number(raw))) {
+    throw new CliError(AST_ERROR_CODES.AST_SCHEMA_INVALID, `--${name} 必须是 ≥0 的整数（毫秒；0 表示不限制）`, {
+      option: name,
+      value: raw,
+    })
+  }
+  return Number(raw)
+}
+
 export { AST_ERROR_CODES }

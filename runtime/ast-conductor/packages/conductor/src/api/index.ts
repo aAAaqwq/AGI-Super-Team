@@ -53,6 +53,8 @@ export type {
   MemoryDiffDecisionInput,
   MemoryDiffDecisionResult,
   MemoryPromotionContext,
+  MemoryRecallQuery,
+  MemoryRecallResult,
   MemoryReviewOptions,
   MemoryReviewQuery,
   MemoryReviewResult,
@@ -389,6 +391,7 @@ class ConductorImpl implements Conductor {
         executeDecision: (input) => this.executeDecision(input),
         ...(this.workspace !== undefined ? { workspace: this.workspace } : {}),
         ...(chatOptions !== undefined ? { options: chatOptions } : {}),
+        ...(this.memory !== undefined ? { memory: this.memory } : {}),
       })
     }
     return this.chatController

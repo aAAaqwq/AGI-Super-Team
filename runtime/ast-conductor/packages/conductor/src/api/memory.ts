@@ -68,6 +68,21 @@ export interface MemoryDiffDecisionResult {
 
 export type MemoryPromotionContext = LowRiskPromotionContext
 
+export interface MemoryRecallQuery {
+  /** Current role; also used to locate the read-only L1 canonical MEMORY.md. */
+  role?: string
+  /** Workspace project id used for scope=project memories (see chat memory wiring). */
+  project?: string
+  limit?: number
+}
+
+export interface MemoryRecallResult {
+  /** Read-only L1 canonical role memory (agents/<role>/MEMORY.md), when present. */
+  readonly canonical?: string
+  /** Verified (human- or low-risk-auto-promoted) L3 memories, newest first. */
+  readonly entries: readonly MemoryEntry[]
+}
+
 /**
  * Legacy Phase E seam plus optional review capabilities. Minimal adapters that
  * only implement `listReviewCandidates` keep working with `memoryReview()`.
@@ -88,6 +103,8 @@ export interface ConductorMemoryAdapter {
     candidates: ReadonlyArray<MemoryCandidate>,
     context?: MemoryPromotionContext,
   ): Promise<LowRiskPromotionResult> | LowRiskPromotionResult
+  /** Runtime recall for chat prompt assembly; adapters without it are simply ignored. */
+  recall?(query?: MemoryRecallQuery): Promise<MemoryRecallResult> | MemoryRecallResult
 }
 
 export interface MemoryReviewService extends ConductorMemoryAdapter {
@@ -100,6 +117,7 @@ export interface MemoryReviewService extends ConductorMemoryAdapter {
     candidates: ReadonlyArray<MemoryCandidate>,
     context?: MemoryPromotionContext,
   ): Promise<LowRiskPromotionResult> | LowRiskPromotionResult
+  recall(query?: MemoryRecallQuery): Promise<MemoryRecallResult> | MemoryRecallResult
 }
 
 export interface MemoryReviewResult {
@@ -114,12 +132,34 @@ export interface MemoryReviewServiceOptions {
   store: MemoryStore
   /** Base directory for reading existing relative target files. Defaults to cwd. */
   targetRoot?: string
+  /**
+   * Read-only AGI root used by `recall()` to locate canonical
+   * `agents/<role>/MEMORY.md`. Omitted means no L1 memory is injected.
+   */
+  canonicalMemoryRoot?: string
   clock?: () => Date
   /** Optional read-only file resolver for non-filesystem adapters/tests. */
   readExisting?: (targetPath: string) => string | null
 }
 
 const DEFAULT_VAULT_TARGET = 'vault/notes/memory-review.md'
+const ROLE_ID_SAFE_RE = /^[a-z0-9][a-z0-9-]*$/
+const DEFAULT_RECALL_LIMIT = 20
+const MAX_RECALL_LIMIT = 100
+
+function readCanonicalMemory(root: string, role: string): string | undefined {
+  if (!ROLE_ID_SAFE_RE.test(role)) return undefined
+  const path = resolve(root, 'agents', role, 'MEMORY.md')
+  const rel = relative(resolve(root), path)
+  if (rel.length === 0 || rel.startsWith('..') || isAbsolute(rel)) return undefined
+  if (!existsSync(path)) return undefined
+  try {
+    const content = readFileSync(path, 'utf8').trim()
+    return content.length > 0 ? content : undefined
+  } catch {
+    return undefined
+  }
+}
 
 function toStoreQuery(query: MemoryReviewQuery): MemoryListQuery {
   const storeQuery: MemoryListQuery = { layer: 'L3' }
@@ -247,11 +287,66 @@ export function createMemoryReviewService(options: MemoryReviewServiceOptions): 
     candidates: ReadonlyArray<MemoryCandidate>,
     context: MemoryPromotionContext = {},
   ): Promise<LowRiskPromotionResult> => {
+    // Re-extraction produces deterministic memory ids; keep capture idempotent
+    // instead of letting put() reject an existing verified/revoked entry.
+    const fresh = candidates.filter(
+      (candidate) => store.get(candidate.memory_id, { includeExpired: true, includeRevoked: true }) === null,
+    )
+    if (fresh.length === 0) return { decisions: [], promoted: [], held: [] }
     const merged: LowRiskPromotionContext = {
       ...context,
       now: context.now ?? nowIso(),
     }
-    return promoteLowRisk(store, candidates, merged)
+    return promoteLowRisk(store, fresh, merged)
+  }
+
+  const recall = async (query: MemoryRecallQuery = {}): Promise<MemoryRecallResult> => {
+    const rawLimit = query.limit
+    const limit =
+      typeof rawLimit === 'number' && Number.isInteger(rawLimit) && rawLimit >= 1
+        ? Math.min(rawLimit, MAX_RECALL_LIMIT)
+        : DEFAULT_RECALL_LIMIT
+    const entries: MemoryEntry[] = []
+    if (typeof query.project === 'string' && query.project.trim().length > 0) {
+      entries.push(
+        ...store.list({
+          layer: 'L3',
+          status: 'verified',
+          scope: 'project',
+          project: query.project.trim(),
+          limit,
+        }),
+      )
+    }
+    if (typeof query.role === 'string' && query.role.trim().length > 0) {
+      entries.push(
+        ...store.list({
+          layer: 'L3',
+          status: 'verified',
+          scope: 'role',
+          role: query.role.trim(),
+          limit,
+        }),
+      )
+    }
+    const seen = new Set<string>()
+    const merged: MemoryEntry[] = []
+    for (const entry of entries) {
+      if (seen.has(entry.memory_id)) continue
+      seen.add(entry.memory_id)
+      merged.push(entry)
+    }
+    merged.sort((left, right) => right.created_at.localeCompare(left.created_at) || left.memory_id.localeCompare(right.memory_id))
+    const canonical =
+      options.canonicalMemoryRoot !== undefined &&
+      typeof query.role === 'string' &&
+      query.role.trim().length > 0
+        ? readCanonicalMemory(options.canonicalMemoryRoot, query.role.trim())
+        : undefined
+    return {
+      entries: merged.slice(0, limit),
+      ...(canonical !== undefined ? { canonical } : {}),
+    }
   }
 
   return {
@@ -261,5 +356,6 @@ export function createMemoryReviewService(options: MemoryReviewServiceOptions): 
     approveDiff: (memoryId, input) => decide('approved', memoryId, input),
     rejectDiff: (memoryId, input) => decide('rejected', memoryId, input),
     promoteLowRisk: promoteCandidates,
+    recall,
   }
 }

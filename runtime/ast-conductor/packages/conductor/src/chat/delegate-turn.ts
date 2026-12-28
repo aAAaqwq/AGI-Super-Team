@@ -95,7 +95,9 @@ export async function runDelegateToolCall(
     parentRunId: turn.runId,
     workspace: turn.workspace,
     signal: childController.signal,
-    timeoutMs: deps.pool.delegateMcpTimeouts.childRunTimeoutMs,
+    ...(deps.pool.delegateMcpTimeouts.childRunTimeoutMs !== undefined
+      ? { timeoutMs: deps.pool.delegateMcpTimeouts.childRunTimeoutMs }
+      : {}),
     executor,
     onEvent: (event) => forwardChildEvent(turn, childRunId, event),
   })

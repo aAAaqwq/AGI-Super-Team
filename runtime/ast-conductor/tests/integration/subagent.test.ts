@@ -710,7 +710,7 @@ describe('real dsh dump-config validation', () => {
       const mcpCeo = mcpSections.get('ceo') ?? ''
       expect(mcpCeo).toContain('@deepseek-ai/dsh-mcp-client')
       expect(mcpCeo).toContain('serverName: ast_delegate')
-      expect(mcpCeo).toContain('toolCallTimeoutMs: 600000')
+      expect(mcpCeo).toContain('toolCallTimeoutMs: 86400000')
       expect(mcpCeo).toContain('failOnStartupError: true')
       expect(mcpCeo).not.toContain(SUBAGENT_TOOL_PACKAGE)
       expect(mcpCeo).toContain('compaction-basic')
