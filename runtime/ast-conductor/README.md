@@ -5,13 +5,13 @@ AGI-Super-Team 的 Agent-Team 编排运行时：**AST 主导控制面，dsh 作�
 - 控制面（CEO 默认会话与委派决策、选人组队、skill 白名单、策略下限、调度、记忆、回执、CLI 展示）全部由 AST Conductor 拥有。
 - dsh 只是 `ExecutorAdapter` 的默认实现，按角色运行在独立 profile 子进程中；conductor 不 import dsh 内部。
 - 本目录是 AGI-Super-Team 仓内的独立包 / 独立 workspace 根 / 独立 CI job。运行时对 AGI canonical `config/*.json` 与 `skills/*/SKILL.md` **只读消费**。
-- 当前状态（2026-12-27）：CEO 默认多轮会话（`chatTurn`）、`ast_delegate` MCP 委派、Governor 结构化复核与上游交付物注入、联网搜索 `web_search`/`web_fetch`、MCP 服务器管理与项目本地 skill 均已落地；`ast chat` 已升级为 Claude Code 风格终端前端（底部输入区、快捷键、命令面板、队列追加消息、`/rewind`、`/model`、`/effort`、`/context`、`/cost`、`/monitor` 等）。独立包已发布到 npm：`npm install -g ast-conductor`（当前 `0.1.1`）。`pnpm build` 可离线复现同款安装包。
+- 当前状态（2026-12-27）：CEO 默认多轮会话（`chatTurn`）、`ast_delegate` MCP 委派、Governor 结构化复核与上游交付物注入、联网搜索 `web_search`/`web_fetch`、MCP 服务器管理与项目本地 skill 均已落地；`ast chat` 已升级为 Claude Code 风格终端前端（底部输入区、快捷键、命令面板、队列追加消息、`/rewind`、`/model`、`/effort`、`/context`、`/cost`、`/monitor` 等）。独立包已发布到 npm：`npm install -g ast-conductor`（当前 `0.2.0`）。`pnpm build` 可离线复现同款安装包。
 
 ## 安装与快速开始（npm）
 
 ```bash
 npm install -g ast-conductor          # npm 包名 ast-conductor，命令名 ast
-ast version --json                    # 确认版本（当前 0.1.1）
+ast version --json                    # 确认版本（当前 0.2.0）
 
 # 真实模型/对话的前置条件
 npm install -g @deepseek-ai/dsh@0.3.0-rc.4   # 锁定版本；Node ^24.22.3 || >=26.13.1
@@ -62,7 +62,7 @@ MCP 服务器扩展（`ast mcp add` 添加后，模型可直接调用 `mcp__<ser
 | 真实 dsh + OpenAI 兼容中转 live | `ast chat` 已用 `newapi.hanxai.cn` / `deepseek-flash` 实际验证：CEO 直答、委派、`web_search`/`web_fetch`、MCP 工具调用；`ast run` live 可用；canary live **待测**（mock 已跑通） |
 | 回执 `verified` 推导 | 已落地：仅当 plan 含 Governor 复核任务、Governor 结构化 `governor.review` 裁决为 approve + `governor-review.json` 产物 + 全部 verification checks 通过时推导 `verified`；否则 `pending`（无 Governor 任务时保持原 pending 形状） |
 | canary（`ast-ceo → manager-output → ast-governor → ast-ceo-synthesis`） | mock 离线已跑通（`pnpm canary --mock` 产出 `verified` 回执）；live 未验证 |
-| `pnpm build` | 产出独立安装包 `dist-package/`（`ast-conductor` 0.1.1，esbuild 单文件 CLI + 快照 manifest/skills/agents，`npm pack` 16.8 MB） |
+| `pnpm build` | 产出独立安装包 `dist-package/`（`ast-conductor` 0.2.0，esbuild 单文件 CLI + 快照 manifest/skills/agents，`npm pack` 16.8 MB） |
 | `pnpm lint` | **占位**（显式 exit 1，未实现） |
 | Web/Electron 前端（`packages/ui`） | **v1 不做**，仅规划（见 `docs/frontend.md`） |
 
@@ -142,7 +142,7 @@ pnpm test                         # Vitest 全部（当前 76 files / 789 tests�
 | `pnpm demo:ast-run` | 复现离线 mock `ast run` 演示（`--keep` 保留临时目录） |
 | `pnpm ast --help` | CLI 入口（`tsx packages/cli/src/index.ts`） |
 | `pnpm build` | 构建独立 CLI 包到 `dist-package/`（gitignored；esbuild bundle + 快照 skills/agents + manifest/policy/schemas） |
-| `pnpm pack:cli` | `pnpm build` 后在 `dist-package/` 生成 `ast-conductor-0.1.1.tgz` |
+| `pnpm pack:cli` | `pnpm build` 后在 `dist-package/` 生成 `ast-conductor-0.2.0.tgz` |
 | `pnpm lint` | **占位**：打印未实现并 exit 1；CI 不将其计为通过项 |
 
 `ast` 可执行 bin 在开发期定义于 `packages/cli/package.json`（`bin: { "ast": "./src/index.ts" }`，经 tsx 运行），开发期用 `pnpm ast ...`；独立安装包提供 `bin: { "ast": "./dist/ast.mjs" }`（见「安装为独立 CLI」）。
@@ -159,7 +159,7 @@ pnpm install --frozen-lockfile
 pnpm typecheck && pnpm test
 pnpm build                                   # -> dist-package/ (gitignored)
 npm pack ./dist-package --pack-destination /tmp/ast-pack-test
-npm install -g --prefix /tmp/ast-prefix /tmp/ast-pack-test/ast-conductor-0.1.1.tgz
+npm install -g --prefix /tmp/ast-prefix /tmp/ast-pack-test/ast-conductor-0.2.0.tgz
 /tmp/ast-prefix/bin/ast --help
 /tmp/ast-prefix/bin/ast doctor --json
 ```
@@ -169,7 +169,7 @@ npm install -g --prefix /tmp/ast-prefix /tmp/ast-pack-test/ast-conductor-0.1.1.t
 ```bash
 npm install -g ast-conductor          # 或升级：npm install -g ast-conductor@latest
 # 或本地 tarball
-npm install -g ./ast-conductor-0.1.1.tgz
+npm install -g ./ast-conductor-0.2.0.tgz
 ```
 
 前置条件：
@@ -389,7 +389,7 @@ CI：仓库根 `.github/workflows/runtime-ci.yml` 提供独立 `runtime` job（N
 - **`.ast/` 部分字段未消费**：`.ast/overrides/cordis.patch.yml` 不被读取；`skills.extraRoots` 仅声明（实际扫描 `.ast/skills/<id>/SKILL.md`）；`memory.knowledgeRoots` / L4 检索器未实现；`ui.panels` 仅占位。
 - **本地角色无 dsh preset**：`.ast/roles` 角色可进入 manifest/计划/白名单与 mock 链路，但不能作为独立 `ast-<role>` dsh preset 进程执行。
 - **`ast run`/`ast chat` 不会自动抽取记忆**：候选抽取与晋升需通过 `@ast/memory` API / `promoteLowRisk` 显式调用；`ast memory review` 负责审阅与审计。
-- **构建 / lint / npm 发布**：`pnpm build` 生成 `dist-package/`；GitHub Actions 在推送 `ast-v<version>` tag 时自动测试、打包并 `npm publish --provenance`（npm 新版本 staged publishing 需在 npmjs.com 批准后进入 `latest`）；当前线上最新为 `0.1.1`。`pnpm lint` 仍是 exit 1 占位。
+- **构建 / lint / npm 发布**：`pnpm build` 生成 `dist-package/`；GitHub Actions 在推送 `ast-v<version>` tag 时自动测试、打包并 `npm publish --provenance`（npm 新版本 staged publishing 需在 npmjs.com 批准后进入 `latest`）；当前线上最新为 `0.2.0`。`pnpm lint` 仍是 exit 1 占位。
 - **联网搜索**：默认 `ast-bing` 为免 Key 的 Bing RSS/HTML 抓取；结果摘要可能受引擎限流或无结果影响，需要更高稳定性时可在 profile patch 改 `web.searchProvider` 为 DeepSeek 搜索并提供凭据。`web_fetch` 为匿名 HTTP，不支持需要 JS/登录的页面与 PDF。
 - **MCP / 本地 skill**：MCP 工具与本地 skill 对所有角色可用（用户显式配置即授权）；MCP 服务器生命周期由每次 dsh 进程启动加载，配置变更下一轮对话生效；本地 skill 目前只加载 `SKILL.md` 主体，复制整个目录但引用资源按现有 skill-provider 规则处理。
 - **前端**：v1 无 Web/Electron/Tauri；仅保留 `docs/frontend.md` 规划。
