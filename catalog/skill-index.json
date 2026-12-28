@@ -65,7 +65,7 @@
       "title": "Sales, CRM & Customer Success"
     },
     {
-      "count": 81,
+      "count": 83,
       "description": "Analyze markets, backtest strategies, track portfolios, and review financial risk.",
       "emoji": "💹",
       "id": "finance-trading-markets",
@@ -100,7 +100,7 @@
       "title": "Specialized Domains & Utilities"
     }
   ],
-  "inventoryCount": 880,
+  "inventoryCount": 882,
   "inventorySemantics": "tracked physical top-level directories with SKILL.md",
   "schemaVersion": 2,
   "skills": [
@@ -3350,6 +3350,84 @@
     },
     {
       "assignments": [],
+      "category_id": "finance-trading-markets",
+      "classification": "slug:stock;metadata:frontmatter",
+      "classification_details": {
+        "matched_signals": [
+          "stock"
+        ],
+        "method": "slug",
+        "resolution_status": "rule-match",
+        "review_state": "unreviewed",
+        "runner_ups": [],
+        "winner": {
+          "category_id": "finance-trading-markets",
+          "match_count": 1,
+          "matched_signals": [
+            "stock"
+          ],
+          "priority": 120,
+          "tie_detected": false
+        }
+      },
+      "curation": {
+        "runtime_evidence": "pending",
+        "status": "unscored"
+      },
+      "description": "Use when 每交易日 08:20 给任意 Hermes agent 跑「A股主力板块·昨日证实/纠正 + 今日预测 + 入库回溯」cron。",
+      "description_status": "source-text",
+      "path": "skills/astock-mainline-forecast/SKILL.md",
+      "portability_class": "catalog-only",
+      "provenance": {
+        "origin_kind": "unknown",
+        "review_state": "unreviewed"
+      },
+      "review_signals": [],
+      "skill_id": "astock-mainline-forecast",
+      "support_level": "catalog",
+      "used_by": []
+    },
+    {
+      "assignments": [],
+      "category_id": "finance-trading-markets",
+      "classification": "slug:stock;metadata:frontmatter",
+      "classification_details": {
+        "matched_signals": [
+          "stock"
+        ],
+        "method": "slug",
+        "resolution_status": "rule-match",
+        "review_state": "unreviewed",
+        "runner_ups": [],
+        "winner": {
+          "category_id": "finance-trading-markets",
+          "match_count": 1,
+          "matched_signals": [
+            "stock"
+          ],
+          "priority": 120,
+          "tie_detected": false
+        }
+      },
+      "curation": {
+        "runtime_evidence": "pending",
+        "status": "unscored"
+      },
+      "description": "Use when 给任意 Hermes agent 装/改「A股持仓盯盘·资金趋势卡」cron（no_agent，6 时点推送）。",
+      "description_status": "source-text",
+      "path": "skills/astock-position-watch/SKILL.md",
+      "portability_class": "catalog-only",
+      "provenance": {
+        "origin_kind": "unknown",
+        "review_state": "unreviewed"
+      },
+      "review_signals": [],
+      "skill_id": "astock-position-watch",
+      "support_level": "catalog",
+      "used_by": []
+    },
+    {
+      "assignments": [],
       "category_id": "content-media-publishing",
       "classification": "slug:video;metadata:frontmatter",
       "classification_details": {
@@ -4479,7 +4557,7 @@
           "spdx": "MIT"
         },
         "origin_kind": "project-original",
-        "review_state": "reviewed"
+        "review_state": "stale"
       },
       "review_signals": [],
       "skill_id": "bb-scalper",

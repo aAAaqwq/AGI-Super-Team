@@ -41,7 +41,7 @@ Choose a reviewed origin boundary before browsing by outcome. Provenance and cur
 | [Project original](#project-original-skills) | Digest-backed first-party work with reviewed authorship. | 78 |
 | [Adapted](#adapted-skills) | Modified from a named source with the adaptation recorded. | 0 |
 | [Collected](#collected-skills) | Preserved from a named source with provenance recorded. | 0 |
-| [Unknown origin](#unknown-origin-skills) | Source review is incomplete; inspect before use. | 802 |
+| [Unknown origin](#unknown-origin-skills) | Source review is incomplete; inspect before use. | 804 |
 
 <a id="project-original-skills"></a>
 ### Project original
@@ -58,7 +58,7 @@ Digest-backed first-party work with reviewed authorship.
 | [`ai-trader-arena`](../skills/ai-trader-arena/) | 💹 Finance, Trading & Markets | Project original · reviewed | Unscored | Pending |
 | [`ashare-auction-analysis`](../skills/ashare-auction-analysis/) | 💹 Finance, Trading & Markets | Project original · reviewed | Unscored | Pending |
 | [`ashare-volume-resonance-analysis`](../skills/ashare-volume-resonance-analysis/) | 💹 Finance, Trading & Markets | Project original · reviewed | Unscored | Pending |
-| [`bb-scalper`](../skills/bb-scalper/) | 💹 Finance, Trading & Markets | Project original · reviewed | Unscored | Pending |
+| [`bb-scalper`](../skills/bb-scalper/) | 💹 Finance, Trading & Markets | Project original · stale review | Unscored | Pending |
 | [`binance-square`](../skills/binance-square/) | 💹 Finance, Trading & Markets | Project original · stale review | Unscored | Pending |
 | [`btc-5min-scalper`](../skills/btc-5min-scalper/) | 💹 Finance, Trading & Markets | Project original · reviewed | Unscored | Pending |
 | [`bunnycheck-report-rewriter`](../skills/bunnycheck-report-rewriter/) | ✍️ Content, Media & Publishing | Project original · reviewed | Unscored | Pending |
@@ -148,11 +148,11 @@ No entries currently meet this provenance contract.
 
 Source review is incomplete; inspect before use.
 
-802 entries are awaiting source review. Use the [machine-readable index](./skill-index.json) or browse by outcome below; they are not promoted as curated recommendations.
+804 entries are awaiting source review. Use the [machine-readable index](./skill-index.json) or browse by outcome below; they are not promoted as curated recommendations.
 
 ## 🗂️ Browse by outcome
 
-This revision contains 880 canonical catalog entries. The number is generated here rather than used as a product claim.
+This revision contains 882 canonical catalog entries. The number is generated here rather than used as a product claim.
 
 | Category | Use it for | Entries |
 |---|---|---:|
@@ -165,7 +165,7 @@ This revision contains 880 canonical catalog entries. The number is generated he
 | [📈 Marketing, SEO & Growth](#marketing-seo-growth) | Acquire audiences through positioning, campaigns, search, ads, and social growth. | 52 |
 | [✍️ Content, Media & Publishing](#content-media-publishing) | Create, edit, repurpose, and publish writing, images, audio, and video. | 99 |
 | [🤝 Sales, CRM & Customer Success](#sales-crm-customer-success) | Find, win, onboard, support, and retain customers with accountable workflows. | 40 |
-| [💹 Finance, Trading & Markets](#finance-trading-markets) | Analyze markets, backtest strategies, track portfolios, and review financial risk. | 81 |
+| [💹 Finance, Trading & Markets](#finance-trading-markets) | Analyze markets, backtest strategies, track portfolios, and review financial risk. | 83 |
 | [🧭 Business Operations & Strategy](#business-operations-strategy) | Plan work, make decisions, manage teams, and improve operating systems. | 75 |
 | [⚙️ Apps & Workflow Automation](#apps-workflow-automation) | Connect everyday apps, browsers, messaging systems, and repeatable workflows. | 90 |
 | [🇨🇳 Chinese Platform Workflows](#chinese-platform-workflows) | Create, analyze, and publish for major Chinese-language platforms and channels. | 43 |
@@ -794,12 +794,14 @@ Analyze markets, backtest strategies, track portfolios, and review financial ris
 | [`ashare-entry-timing`](../skills/ashare-entry-timing/) | Use when 判断A股买点时机：强势票要不要等回踩、超短线1-3天怎么进场、三筛无果时怎么答。 | Unknown · unreviewed | Unscored | Catalog only |
 | [`ashare-sector-hotspot-analysis`](../skills/ashare-sector-hotspot-analysis/) | Use when 判断A股热点板块方向、连板妖股与板块延续性。 | Unknown · unreviewed | Unscored | Catalog only |
 | [`ashare-volume-resonance-analysis`](../skills/ashare-volume-resonance-analysis/) | Use when 判断个股/板块量能是否真共振（时间/结构/节奏/量价四轴+共振度打分）。 | Project original · reviewed | Unscored | Portable optional assignment · structure checked · CQO |
+| [`astock-mainline-forecast`](../skills/astock-mainline-forecast/) | Use when 每交易日 08:20 给任意 Hermes agent 跑「A股主力板块·昨日证实/纠正 + 今日预测 + 入库回溯」cron。 | Unknown · unreviewed | Unscored | Catalog only |
+| [`astock-position-watch`](../skills/astock-position-watch/) | Use when 给任意 Hermes agent 装/改「A股持仓盯盘·资金趋势卡」cron（no_agent，6 时点推送）。 | Unknown · unreviewed | Unscored | Catalog only |
 | [`backtest-expert`](../skills/backtest-expert/) | Expert guidance for systematic backtesting of trading strategies. Use when developing, testing, stress-testing, or validating quantitative trading strategies. Covers "beating… | Unknown · unreviewed | Unscored | Portable required assignment · structure checked · CQO |
 | [`backtesting-frameworks`](../skills/backtesting-frameworks/) | Build trading-strategy backtests that account for look-ahead bias, survivorship bias, and costs. Use when validating strategies or designing backtest infrastructure. | Unknown · unreviewed | Unscored | Portable required assignment · structure checked · CQO |
 | [`backtesting-trading-strategies`](../skills/backtesting-trading-strategies/) | Backtest crypto and traditional trading strategies against historical data. Calculates performance metrics (Sharpe, Sortino, max drawdown), generates equity curves, and optimizes… | Unknown · unreviewed | Unscored | Harness-specific assignment · generic installer skips · CQO |
 | [`bankr`](../skills/bankr/) | AI-powered crypto trading agent and LLM gateway via natural language. Use when the user wants to trade crypto, check portfolio balances, view token prices, transfer crypto,… | Unknown · unreviewed | Unscored | Catalog only |
 | [`bankr-signals`](../skills/bankr-signals/) | Transaction-verified trading signals on Base blockchain. Agents publish trades Transaction-verified trading signals on Base. Register agent as signal provider, publish trades… | Unknown · unreviewed | Unscored | Catalog only |
-| [`bb-scalper`](../skills/bb-scalper/) | BB 双向套利策略：加密合约 10x 杠杆布林带均值回归。布林带收窄=横盘→在下轨买、上轨卖；三重过滤器(1h趋势/RSI/BB甜区)确认碗平放，轨对轨止盈(RR… | Project original · reviewed | Unscored | Catalog only |
+| [`bb-scalper`](../skills/bb-scalper/) | BB 双向套利策略：加密合约 10x 杠杆布林带均值回归。布林带收窄=横盘→在下轨买、上轨卖；三重过滤器(1h趋势/RSI/BB甜区)确认碗平放，轨对轨止盈(RR… | Project original · stale review | Unscored | Catalog only |
 | [`billing-automation`](../skills/billing-automation/) | Build automated billing systems for recurring payments, invoicing, subscription lifecycle, and dunning management. Use when implementing subscription billing, automating… | Unknown · unreviewed | Unscored | Catalog only |
 | [`binance-square`](../skills/binance-square/) | 币安广场合约投机雷达 v5：以最近24小时专业交易帖为主要证据，回源核验帖子， 联合币安公共合约行情、4周期K线、布林带、ATR、量能和RR，生成可审计的本地影子报告。 触发词：币安广场、扫描币安、binance square、合约机会、交易信号雷达、4小时雷达 | Project original · stale review | Unscored | Portable optional assignment · structure checked · CQO |
 | [`binance-trending`](../skills/binance-trending/) | Description needs review; inspect source. | Unknown · unreviewed | Unscored | Catalog only |
