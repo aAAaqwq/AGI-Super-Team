@@ -1,0 +1,109 @@
+name: Publish ast-conductor to npm
+
+# ast-conductor is the standalone runtime CLI published from runtime/ast-conductor.
+# Uses its own tag namespace (ast-v*) so it never collides with the root package
+# workflow (v* publishes agi-super-team).
+on:
+  push:
+    tags:
+      - "ast-v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing ast-conductor tag to publish, e.g. ast-v0.1.0"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: ast-conductor-npm-publish-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Validate and publish ast-conductor
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: runtime/ast-conductor
+    steps:
+      - name: Check out the tagged commit
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          fetch-depth: 0
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+          run_install: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "26.15.1"
+          registry-url: "https://registry.npmjs.org"
+          cache: pnpm
+          cache-dependency-path: runtime/ast-conductor/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Validate contracts and generated presets
+        run: |
+          pnpm validate:contracts
+          pnpm build:presets --check
+
+      - name: Run tests
+        run: pnpm test
+        env:
+          DSH_BIN: ""
+
+      - name: Build standalone package
+        run: pnpm pack:cli
+
+      - name: Confirm tag matches built package version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="${{ inputs.tag || github.ref_name }}"
+          manifest=$(node -p "require('./dist-package/package.json').version")
+          if [ "$tag" != "ast-v$manifest" ]; then
+            echo "Tag '$tag' does not match ast-v$manifest (dist-package/package.json)." >&2
+            exit 1
+          fi
+          echo "version=$manifest" >> "$GITHUB_OUTPUT"
+
+      - name: Publish to npm
+        working-directory: runtime/ast-conductor/dist-package
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish --access public --provenance
+
+      - name: Verify published version resolves
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected="${{ steps.version.outputs.version }}"
+          # npm accepts a large tarball immediately but can keep it in
+          # "processing" for several minutes before the version resolves.
+          for attempt in $(seq 1 30); do
+            observed=$(npm view "ast-conductor@$expected" version --prefer-online 2>/dev/null || true)
+            if [ "$observed" = "$expected" ]; then
+              echo "npm publishes ast-conductor@$expected"
+              exit 0
+            fi
+            echo "attempt $attempt/30: ast-conductor@$expected not visible yet"
+            sleep 20
+          done
+          echo "Registry did not resolve ast-conductor@$expected within 10 minutes of publication." >&2
+          exit 1
