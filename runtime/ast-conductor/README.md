@@ -270,12 +270,14 @@ ast skills remove my-skill
 - `/monitor` 查看运行中回合的代理、耗时、当前活动与排队数；状态行也会显示处理中耗时和排队数。
 - `/rewind` 列出可回退的用户轮次，`/rewind <N>` 回到第 N 轮之前（截断消息/运行/审批/事件，清空 `agentSessions`/`agentSeen` 并关闭旧 dsh 会话，下回合以剩余可见对话交接重建）；**不回退工作区文件**。
 - 保留：`/agent`、`/ceo`、`/ask`、`/team`、`/route`、`/skills`、`/memory`、`/receipt`、`/copy [N]`、`/clear`、`/new`、`/resume`、`/history`、`/export`、`/config`、`/doctor`、`/shortcuts`、`/help`、`/quit`。
+- 委派超时：被委派的子 agent **默认不设超时**（跑到完成或用户 Esc/Ctrl-C 取消）；`--delegate-timeout-ms <ms>` / `AST_DELEGATE_TIMEOUT_MS` / `~/.ast/config.json` 的 `delegate.timeoutMs` 可设子 run 时限（`0` = 不限制）。外层 MCP `ast_delegate` 调用默认安全上限 24 小时，可用 `--delegate-tool-timeout-ms` / `AST_DELEGATE_TOOL_TIMEOUT_MS` / `delegate.toolTimeoutMs` 调整，且必须大于子 run 时限（未显式设置时会自动取更大值）。
 
 ## CLI 命令
 
 ```text
 ast chat [--workspace <dir>] [--kit <id>] [--mock] [--resume <session-id>]
          [--mock-approval <action>] [--approval-timeout-ms <ms>]
+         [--delegate-timeout-ms <ms>] [--delegate-tool-timeout-ms <ms>]
          [--timeout-ms <ms>] [--manifest <path>] [--runs-dir <dir>]
          [--sessions-dir <dir>]
 ast sessions list [--workspace <dir>] [--sessions-dir <dir>] [--json]

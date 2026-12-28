@@ -3,7 +3,6 @@ export * from './api/events.js'
 export * from './api/index.js'
 export {
   ChatRuntimeError,
-  DEFAULT_DELEGATE_CHILD_TIMEOUT_MS,
   DEFAULT_DELEGATE_TOOL_TIMEOUT_MS,
   DEFAULT_IDLE_SESSION_TTL_MS,
   PooledRoleSession,

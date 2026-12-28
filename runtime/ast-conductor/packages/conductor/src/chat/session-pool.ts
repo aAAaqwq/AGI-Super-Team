@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { AST_ERROR_CODES, AstError, type RuntimeManifest } from '@ast/contracts'
-import { DELEGATE_TOKEN_ENV } from '@ast/runtime-dsh/delegate-mcp'
+import { DELEGATE_TOKEN_ENV, DEFAULT_DELEGATE_TOOL_CALL_TIMEOUT_MS } from '@ast/runtime-dsh/delegate-mcp'
 import { PROFILE_NAME, initProfile } from '@ast/runtime-dsh/profile'
 import type { AstModelConfig } from '@ast/runtime-dsh/provider-config'
 import type { McpServerConfig } from '@ast/runtime-dsh/mcp-config'
@@ -43,8 +43,8 @@ export function assertSafeChatId(chatId: string): void {
 }
 
 export const DEFAULT_IDLE_SESSION_TTL_MS = 10 * 60 * 1000
-export const DEFAULT_DELEGATE_CHILD_TIMEOUT_MS = 300_000
-export const DEFAULT_DELEGATE_TOOL_TIMEOUT_MS = 600_000
+/** Re-exported single source (runtime-dsh): 24h safety ceiling for one ast_delegate call. */
+export const DEFAULT_DELEGATE_TOOL_TIMEOUT_MS = DEFAULT_DELEGATE_TOOL_CALL_TIMEOUT_MS
 
 export interface ChatRoleUsage {
   readonly inputTokens: number
@@ -136,7 +136,9 @@ export interface SessionPoolOptions {
   /** 0 disables idle reclamation. Coordinator sessions are never idle-reclaimed. */
   readonly idleTtlMs?: number | undefined
   readonly coordinatorId?: string | undefined
+  /** MCP ast_delegate call ceiling; defaults to DEFAULT_DELEGATE_TOOL_TIMEOUT_MS. */
   readonly toolCallTimeoutMs?: number | undefined
+  /** Optional delegated agent (child run) timeout; omitted = no deadline. */
   readonly childRunTimeoutMs?: number | undefined
   readonly delegateTarget?: ((chatId: string) => DelegateMcpTarget | undefined) | undefined
   readonly now?: (() => number) | undefined
@@ -437,7 +439,7 @@ export class SessionPool {
   private readonly idleTtlMs: number
   private readonly coordinatorId: string
   private readonly toolCallTimeoutMs: number
-  private readonly childRunTimeoutMs: number
+  private readonly childRunTimeoutMs: number | undefined
   private readonly delegateTarget: ((chatId: string) => DelegateMcpTarget | undefined) | undefined
   private readonly now: () => number
   private readonly states = new Map<string, ChatState>()
@@ -460,19 +462,22 @@ export class SessionPool {
     this.idleTtlMs = idleTtlMs
     this.coordinatorId = options.coordinatorId ?? this.manifest.hierarchy.coordinator
     this.toolCallTimeoutMs = options.toolCallTimeoutMs ?? DEFAULT_DELEGATE_TOOL_TIMEOUT_MS
-    this.childRunTimeoutMs = options.childRunTimeoutMs ?? DEFAULT_DELEGATE_CHILD_TIMEOUT_MS
+    // undefined = no child-run deadline: delegated agents run until done or the user cancels.
+    this.childRunTimeoutMs = options.childRunTimeoutMs
     const validTimeout = (value: number): boolean => Number.isInteger(value) && value > 0
     if (!validTimeout(this.toolCallTimeoutMs)) {
       throw new ChatRuntimeError(DSH_SESSION_ERROR_CODES.AST_DSH_CONFIG_INVALID, 'toolCallTimeoutMs 必须是正整数（毫秒）')
     }
-    if (!validTimeout(this.childRunTimeoutMs)) {
-      throw new ChatRuntimeError(DSH_SESSION_ERROR_CODES.AST_DSH_CONFIG_INVALID, 'childRunTimeoutMs 必须是正整数（毫秒）')
-    }
-    if (this.toolCallTimeoutMs <= this.childRunTimeoutMs) {
-      throw new ChatRuntimeError(
-        DSH_SESSION_ERROR_CODES.AST_DSH_CONFIG_INVALID,
-        `ast_delegate toolCallTimeoutMs (${this.toolCallTimeoutMs}ms) 必须大于子 run timeoutMs (${this.childRunTimeoutMs}ms)`,
-      )
+    if (this.childRunTimeoutMs !== undefined) {
+      if (!validTimeout(this.childRunTimeoutMs)) {
+        throw new ChatRuntimeError(DSH_SESSION_ERROR_CODES.AST_DSH_CONFIG_INVALID, 'childRunTimeoutMs 必须是正整数（毫秒）')
+      }
+      if (this.toolCallTimeoutMs <= this.childRunTimeoutMs) {
+        throw new ChatRuntimeError(
+          DSH_SESSION_ERROR_CODES.AST_DSH_CONFIG_INVALID,
+          `ast_delegate toolCallTimeoutMs (${this.toolCallTimeoutMs}ms) 必须大于子 run timeoutMs (${this.childRunTimeoutMs}ms)`,
+        )
+      }
     }
     this.delegateTarget = options.delegateTarget
     this.now = options.now ?? (() => Date.now())
@@ -482,7 +487,7 @@ export class SessionPool {
     return this.idleTtlMs
   }
 
-  get delegateMcpTimeouts(): { readonly toolCallTimeoutMs: number; readonly childRunTimeoutMs: number } {
+  get delegateMcpTimeouts(): { readonly toolCallTimeoutMs: number; readonly childRunTimeoutMs: number | undefined } {
     return { toolCallTimeoutMs: this.toolCallTimeoutMs, childRunTimeoutMs: this.childRunTimeoutMs }
   }
 
@@ -742,7 +747,7 @@ export class SessionPool {
         : {
             url: target.url,
             toolCallTimeoutMs: this.toolCallTimeoutMs,
-            childRunTimeoutMs: this.childRunTimeoutMs,
+            ...(this.childRunTimeoutMs !== undefined ? { childRunTimeoutMs: this.childRunTimeoutMs } : {}),
             env: { [DELEGATE_TOKEN_ENV]: target.token },
           }
     const chatConfig = this.chatConfigs.get(state.chatId)

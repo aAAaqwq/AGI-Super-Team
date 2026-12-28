@@ -1106,7 +1106,7 @@ describe('dsh session (T3.6)', () => {
       const patchPaths = args.filter((_, index) => args[index - 1] === '--patch')
       const mcpPatch = readFileSync(patchPaths[1] as string, 'utf8')
       expect(mcpPatch).toContain('url: "http://127.0.0.1:5555/mcp"')
-      expect(mcpPatch).toContain('toolCallTimeoutMs: 600000')
+      expect(mcpPatch).toContain('toolCallTimeoutMs: 86400000')
       expect(record?.options.env.AST_DELEGATE_TOKEN).toBe(token)
     } finally {
       envUrlHandle.cleanup()

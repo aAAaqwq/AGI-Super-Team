@@ -8,6 +8,7 @@ import { redactPersonalPath } from '../config.js'
 import { formatErrorLine } from '../errors.js'
 import {
   formatMemoryReviewLines,
+  formatRecalledMemoryLines,
   formatReceiptLines,
   formatRoutingLines,
   formatSessionMarkdown,
@@ -134,6 +135,8 @@ export type ChatCommandEffect =
     }
   | { readonly kind: 'set-agent'; readonly agent: string }
   | { readonly kind: 'start-turn'; readonly agent: string; readonly message: string }
+  /** Interactive UI opens the model picker (App handles arrow/Enter selection). */
+  | { readonly kind: 'open-model-picker' }
   | {
       readonly kind: 'set-session-options'
       /** `null` clears the override; undefined leaves it unchanged. */
@@ -671,7 +674,7 @@ function modelResult(command: string, args: readonly string[], context: ChatComm
   }
   lines.push(`思考强度：${context.session.effort ?? '默认（模型默认）'}`)
   lines.push('用法：/model <模型名>；/model default 恢复配置默认')
-  return { command, kind: 'info', text: lines.join('\n') }
+  return { command, kind: 'info', text: lines.join('\n'), effect: { kind: 'open-model-picker' } }
 }
 
 function effortResult(command: string, args: readonly string[], context: ChatCommandContext): ChatCommandResult {
@@ -1097,8 +1100,10 @@ export async function executeSlashCommand(
     }
     case 'memory': {
       try {
-        const review = await context.conductor.memoryReview()
-        return { command: '/memory', kind: 'info', text: formatMemoryReviewLines(review).join('\n') }
+        const verified = await context.conductor.memoryReview({ status: 'verified', includeDiffs: false })
+        const candidates = await context.conductor.memoryReview({ status: 'candidate', includeDiffs: false })
+        const lines = [...formatRecalledMemoryLines(verified), ...formatMemoryReviewLines(candidates)]
+        return { command: '/memory', kind: 'info', text: lines.join('\n') }
       } catch (error) {
         return { command: '/memory', kind: 'error', text: `读取记忆失败：${formatErrorLine(error)}` }
       }

@@ -5,7 +5,9 @@ import {
   type RuntimeManifest,
   type TaskPacket,
 } from '@ast/contracts'
+import { extractMemoryCandidates } from '@ast/memory'
 import type { DshSessionEvent } from '@ast/runtime-dsh/session'
+import type { ConductorMemoryAdapter } from '../api/memory.js'
 import type { ConductorEventBus } from '../api/events.js'
 import { delegateToolErrorResult, type DelegateToolResult } from '../delegate/result.js'
 import { DelegateServer } from '../delegate/server.js'
@@ -19,6 +21,7 @@ import { RunRecorder } from '../run/recorder.js'
 import type { RunStore } from '../run/store.js'
 import { flushEventLoop } from './async.js'
 import { runDelegateToolCall } from './delegate-turn.js'
+import { formatMemoryRecallBlock, projectIdForWorkspace } from './memory-context.js'
 import {
   assertSafeChatId,
   ChatRuntimeError,
@@ -66,6 +69,8 @@ export interface ChatControllerOptions {
   readonly executeDecision: (input: ExecuteDecisionInput) => Promise<DecisionRunResult>
   readonly workspace?: string | undefined
   readonly options?: ConductorChatOptions | undefined
+  /** Memory seam for cross-session recall + turn capture; omitted = no memory. */
+  readonly memory?: ConductorMemoryAdapter | undefined
 }
 
 /**
@@ -80,12 +85,15 @@ export class ChatController {
   private readonly executeDecision: (input: ExecuteDecisionInput) => Promise<DecisionRunResult>
   private readonly defaultWorkspace: string
   private readonly options: ConductorChatOptions
+  private readonly memory: ConductorMemoryAdapter | undefined
   private readonly pool: SessionPool
   private readonly delegateServers = new Map<string, DelegateServer>()
   private readonly delegateStarting = new Map<string, Promise<DelegateServer>>()
   private readonly activeTurns = new Map<string, ActiveChatTurn>()
   private readonly turnsByRun = new Map<string, ActiveChatTurn>()
   private readonly knownChats = new Set<string>()
+  /** chatId\0role pairs that already received the memory block in this process. */
+  private readonly memoryInjected = new Set<string>()
 
   constructor(options: ChatControllerOptions) {
     this.manifest = options.manifest
@@ -94,6 +102,7 @@ export class ChatController {
     this.executeDecision = options.executeDecision
     this.defaultWorkspace = options.workspace ?? process.cwd()
     this.options = options.options ?? {}
+    this.memory = options.memory
     this.pool =
       this.options.sessionPool ??
       new SessionPool({
@@ -136,6 +145,7 @@ export class ChatController {
     if (server !== undefined) await server.close().catch(() => {})
     await this.pool.resetChat(chatId)
     this.knownChats.delete(chatId)
+    this.clearMemoryInjection(chatId)
   }
 
   chatTurn(input: ChatTurnInput): ChatTurnHandle {
@@ -222,6 +232,7 @@ export class ChatController {
     if (server !== undefined) await server.close().catch(() => {})
     await this.pool.closeChat(chatId)
     this.knownChats.delete(chatId)
+    this.clearMemoryInjection(chatId)
   }
 
   async shutdown(): Promise<void> {
@@ -300,8 +311,10 @@ export class ChatController {
       this.throwIfCancelled(turn)
 
       const message = input.message.trim()
+      const memoryBlock = await this.memoryBlockFor(turn, agent)
       const handover = typeof input.handover === 'string' ? input.handover : ''
-      const prompt = handover.trim().length > 0 ? `${handover.trimEnd()}\n\n${message}` : message
+      const parts = [memoryBlock, handover.trimEnd(), message].filter((part) => part.length > 0)
+      const prompt = parts.join('\n\n')
       let streamedText = ''
       const promptResult = await session.prompt(prompt, {
         signal: linked.signal,
@@ -317,6 +330,7 @@ export class ChatController {
       this.throwIfCancelled(turn)
 
       const text = promptResult.text.trim().length > 0 ? promptResult.text : streamedText
+      await this.captureTurnMemory(turn, message, text)
       return this.completeSuccess(turn, text)
     } catch (error) {
       if (turn.terminal) throw error
@@ -400,6 +414,63 @@ export class ChatController {
         // Usage/context are recorded centrally by SessionPool; status is UI only;
         // terminal failures are recorded once from the thrown error.
         return
+    }
+  }
+
+  private clearMemoryInjection(chatId: string): void {
+    const prefix = `${chatId}\u0000`
+    for (const key of this.memoryInjected) {
+      if (key.startsWith(prefix)) this.memoryInjected.delete(key)
+    }
+  }
+
+  /** Inject verified project/role memory (and L1 canonical memory) once per chat+role. */
+  private async memoryBlockFor(turn: ActiveChatTurn, agent: string): Promise<string> {
+    const memory = this.memory
+    if (memory?.recall === undefined) return ''
+    const key = `${turn.chatId}\u0000${agent}`
+    if (this.memoryInjected.has(key)) return ''
+    try {
+      const recalled = await memory.recall({ role: agent, project: projectIdForWorkspace(turn.workspace) })
+      const block = formatMemoryRecallBlock(recalled)
+      if (block.length === 0) return ''
+      this.memoryInjected.add(key)
+      return block
+    } catch {
+      // Memory is optional context; a broken store must not abort the user's turn.
+      return ''
+    }
+  }
+
+  /** Extract lesson-bearing lines from the turn and auto-promote low-risk ones to L3. */
+  private async captureTurnMemory(
+    turn: ActiveChatTurn,
+    userMessage: string,
+    assistantText: string,
+  ): Promise<void> {
+    const memory = this.memory
+    if (memory?.promoteLowRisk === undefined) return
+    const project = projectIdForWorkspace(turn.workspace)
+    const now = new Date().toISOString()
+    const sourceBase = `chat:${turn.chatId}:run:${turn.runId}`
+    try {
+      const candidates = extractMemoryCandidates({
+        events: [
+          { event_id: `${sourceBase}:user`, type: 'text', text: userMessage, role: turn.agent },
+          ...(assistantText.trim().length > 0
+            ? [{ event_id: `${sourceBase}:assistant`, type: 'text', text: assistantText, role: turn.agent }]
+            : []),
+        ],
+        role: turn.agent,
+        project,
+        scope: 'project',
+        tags: ['chat'],
+        now,
+      })
+      if (candidates.length === 0) return
+      await memory.promoteLowRisk(candidates, { currentRole: turn.agent, currentProject: project, now })
+    } catch {
+      // Never fail a completed turn because memory capture failed.
     }
   }
 

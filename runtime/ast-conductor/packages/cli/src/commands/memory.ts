@@ -1,14 +1,13 @@
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { createConductor } from '@ast/conductor'
 import type { MemoryReviewOptions } from '@ast/conductor'
 import { createSqliteMemoryReviewService, type SqliteMemoryReviewHandle } from '@ast/conductor/memory-sqlite'
 import { AST_ERROR_CODES } from '@ast/contracts'
 import { MockExecutor } from '@ast/executors/mock'
-import { redactPersonalPath } from '../config.js'
 import { CliError, emitCliError, messageOf, writeJsonLine } from '../errors.js'
+import { resolveMemoryDbPath } from '../memory-store.js'
 import { formatMemoryReviewLines } from '../render/chat.js'
 import { loadWorkspaceContext, resolveRunRoot, type WorkspaceContext } from '../workspace.js'
 
@@ -163,24 +162,6 @@ function resolveStatusFilter(status: string | undefined): NonNullable<MemoryRevi
   if (status === 'all') return 'all'
   if (status === 'candidate' || status === 'verified') return status
   throw new CliError(AST_ERROR_CODES.AST_SCHEMA_INVALID, '--status 仅支持 candidate、verified 或 all')
-}
-
-function resolveMemoryDbPath(
-  context: WorkspaceContext,
-  dbFlag: string | undefined,
-): { path: string; display: string } {
-  if (dbFlag !== undefined) {
-    const path = resolve(context.cwd, dbFlag)
-    return { path, display: redactPersonalPath(path, context.home) }
-  }
-  const configured = context.projectConfig?.memory?.l3Path
-  if (configured !== undefined) {
-    return { path: resolve(context.effectiveWorkspace, configured), display: configured }
-  }
-  return {
-    path: join(context.effectiveWorkspace, '.ast', 'memory', 'ast.sqlite'),
-    display: '.ast/memory/ast.sqlite',
-  }
 }
 
 /** Read-only conductor facade so `ast memory review` exercises the Client API seam. */

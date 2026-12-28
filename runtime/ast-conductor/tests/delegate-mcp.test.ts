@@ -55,8 +55,8 @@ describe('ast_delegate MCP single source (delegate-mcp)', () => {
     expect(DELEGATE_MCP_PLUGIN_PACKAGE).toBe('@deepseek-ai/dsh-mcp-client')
     expect(DELEGATE_TOKEN_ENV).toBe('AST_DELEGATE_TOKEN')
     expect(DELEGATE_URL_ENV).toBe('AST_DELEGATE_URL')
-    expect(DEFAULT_DELEGATE_TOOL_CALL_TIMEOUT_MS).toBe(600_000)
-    // Must stay above the child run timeout (default delegation budget 300s).
+    expect(DEFAULT_DELEGATE_TOOL_CALL_TIMEOUT_MS).toBe(86_400_000)
+    // Safety ceiling, not a task budget: delegated child runs have no default timeout.
     expect(DEFAULT_DELEGATE_TOOL_CALL_TIMEOUT_MS).toBeGreaterThan(300_000)
   })
 
@@ -88,7 +88,7 @@ describe('ast_delegate MCP single source (delegate-mcp)', () => {
         url: 'http://127.0.0.1:43111/mcp',
         headers: { Authorization: 'Bearer ${credential:AST_DELEGATE_TOKEN}' },
         expandTemplates: true,
-        toolCallTimeoutMs: 600_000,
+        toolCallTimeoutMs: 86_400_000,
         failOnStartupError: true,
         reconnect: { enabled: false },
       },
@@ -155,7 +155,7 @@ describe('coordinator MCP launch patch', () => {
     expect(patch).toContain('url: "http://127.0.0.1:43111/mcp"')
     expect(patch).toContain('Authorization: "Bearer ${credential:AST_DELEGATE_TOKEN}"')
     expect(patch).toContain('expandTemplates: true')
-    expect(patch).toContain('toolCallTimeoutMs: 600000')
+    expect(patch).toContain('toolCallTimeoutMs: 86400000')
     expect(patch).toContain('failOnStartupError: true')
     expect(patch).toContain('reconnect:')
     expect(patch).toContain('enabled: false')

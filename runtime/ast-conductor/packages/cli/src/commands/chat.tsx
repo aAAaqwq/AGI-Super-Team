@@ -3,8 +3,6 @@ import { parseArgs } from 'node:util'
 import { render } from 'ink'
 import {
   createConductor,
-  DEFAULT_DELEGATE_CHILD_TIMEOUT_MS,
-  DEFAULT_DELEGATE_TOOL_TIMEOUT_MS,
   DEFAULT_IDLE_SESSION_TTL_MS,
   type Conductor,
 } from '@ast/conductor'
@@ -16,8 +14,17 @@ import { loadAstModelConfig } from '@ast/runtime-dsh/provider-config'
 import { loadMcpServers } from '@ast/runtime-dsh/mcp-config'
 import { ApprovalBroker, ApprovalScriptedExecutor, type ScriptedApprovalTrigger } from '../approval/bridge.js'
 import { CLI_ERROR_CODES } from '../codes.js'
-import { CliError, errorInfo, formatErrorLine, messageOf, parsePositiveIntOption } from '../errors.js'
+import {
+  CliError,
+  errorInfo,
+  formatErrorLine,
+  messageOf,
+  parseNonNegativeIntOption,
+  parsePositiveIntOption,
+} from '../errors.js'
 import { DEFAULT_PROFILE_NAME } from '../paths.js'
+import { openWorkspaceMemory } from '../memory-store.js'
+import { DEFAULT_DELEGATE_TOOL_TIMEOUT_MS, resolveDelegateTimeouts } from '../delegate-timeouts.js'
 import { buildMockDecision, buildMockScripts } from './run.js'
 import { loadWorkspaceContext, resolveRunRoot } from '../workspace.js'
 import { SessionStore, resolveSessionsRoot, type ChatMode, type ChatSession } from '../sessions/store.js'
@@ -46,6 +53,11 @@ Options:
   --mock-approval <action>    Mock only: request approval for <action> before the primary role runs
                               (comma-separated for multiple actions, e.g. deploy,payment)
   --approval-timeout-ms <ms>  Human approval timeout; timeout cancels as denied (default 300000)
+  --delegate-timeout-ms <ms>  Delegated agent (child run) timeout; 0 = no timeout
+                              (default: no timeout; env AST_DELEGATE_TIMEOUT_MS / config delegate.timeoutMs)
+  --delegate-tool-timeout-ms <ms>
+                              MCP ast_delegate call ceiling (default ${DEFAULT_DELEGATE_TOOL_TIMEOUT_MS};
+                              env AST_DELEGATE_TOOL_TIMEOUT_MS / config delegate.toolTimeoutMs)
   --timeout-ms <ms>           Per-turn timeout
   --manifest <path>           runtime-manifest path (default: generated/runtime-manifest.json)
   --runs-dir <dir>            Run store root (default: <effective workspace>/.ast/runs)
@@ -104,6 +116,8 @@ interface ChatFlags {
   readonly resume: string | undefined
   readonly timeoutMs: number | undefined
   readonly approvalTimeoutMs: number | undefined
+  readonly delegateTimeoutMs: number | undefined
+  readonly delegateToolTimeoutMs: number | undefined
   readonly manifest: string | undefined
   readonly runsDir: string | undefined
   readonly sessionsDir: string | undefined
@@ -122,6 +136,8 @@ export function parseChatArgs(argv: string[]): ChatFlags {
       resume: { type: 'string' },
       'timeout-ms': { type: 'string' },
       'approval-timeout-ms': { type: 'string' },
+      'delegate-timeout-ms': { type: 'string' },
+      'delegate-tool-timeout-ms': { type: 'string' },
       manifest: { type: 'string' },
       'runs-dir': { type: 'string' },
       'sessions-dir': { type: 'string' },
@@ -147,6 +163,11 @@ export function parseChatArgs(argv: string[]): ChatFlags {
     resume: parsed.values.resume,
     timeoutMs: parsePositiveIntOption('timeout-ms', parsed.values['timeout-ms']),
     approvalTimeoutMs: parsePositiveIntOption('approval-timeout-ms', parsed.values['approval-timeout-ms']),
+    delegateTimeoutMs: parseNonNegativeIntOption('delegate-timeout-ms', parsed.values['delegate-timeout-ms']),
+    delegateToolTimeoutMs: parsePositiveIntOption(
+      'delegate-tool-timeout-ms',
+      parsed.values['delegate-tool-timeout-ms'],
+    ),
     manifest: parsed.values.manifest,
     runsDir: parsed.values['runs-dir'],
     sessionsDir: parsed.values['sessions-dir'],
@@ -168,6 +189,8 @@ export interface ChatRuntime {
   readonly mode: ChatMode
   readonly model: string
   readonly activeAgent: string
+  /** Releases the workspace L3 memory SQLite handle opened for this chat. */
+  readonly closeMemory: () => void
 }
 
 function resolveRoleId(manifest: RuntimeManifest, raw: string, source: string): string {
@@ -225,14 +248,24 @@ export function buildChatRuntime(
     ...(flags.approvalTimeoutMs !== undefined ? { timeoutMs: flags.approvalTimeoutMs } : {}),
     runStore,
   })
+  const delegateTimeouts = resolveDelegateTimeouts({
+    cwd: context.workspace,
+    home,
+    env,
+    ...(flags.delegateTimeoutMs !== undefined ? { flagChildRunTimeoutMs: flags.delegateTimeoutMs } : {}),
+    ...(flags.delegateToolTimeoutMs !== undefined ? { flagToolCallTimeoutMs: flags.delegateToolTimeoutMs } : {}),
+  })
   const chatDefaults = {
     idleTtlMs: DEFAULT_IDLE_SESSION_TTL_MS,
-    toolCallTimeoutMs: DEFAULT_DELEGATE_TOOL_TIMEOUT_MS,
-    childRunTimeoutMs: DEFAULT_DELEGATE_CHILD_TIMEOUT_MS,
+    toolCallTimeoutMs: delegateTimeouts.toolCallTimeoutMs,
+    ...(delegateTimeouts.childRunTimeoutMs !== undefined
+      ? { childRunTimeoutMs: delegateTimeouts.childRunTimeoutMs }
+      : {}),
   } as const
 
   let conductor: Conductor
   let model = 'mock'
+  let closeMemory = (): void => {}
   if (flags.mock) {
     const templateDecision = buildMockDecision(context.manifest, 'chat')
     const inner = new MockExecutor({
@@ -289,10 +322,13 @@ export function buildChatRuntime(
       env,
       approvalHandler: broker.approvalHandler,
     })
+    const memoryHandle = openWorkspaceMemory(context)
+    closeMemory = () => memoryHandle.close()
     conductor = createConductor({
       manifest: context.manifest,
       executor,
       runStore,
+      memory: memoryHandle.service,
       workspace: context.effectiveWorkspace,
       model: modelConfig.defaultModel,
       chat: {
@@ -338,6 +374,7 @@ export function buildChatRuntime(
     mode,
     model,
     activeAgent,
+    closeMemory,
   }
 }
 
@@ -419,6 +456,7 @@ export async function runChat(argv: string[], deps: ChatDeps = {}, io: ChatIo = 
     shutdown.abort()
     process.removeListener('SIGINT', onSignal)
     process.removeListener('SIGTERM', onSignal)
+    runtime.closeMemory()
   }
   return 0
 }

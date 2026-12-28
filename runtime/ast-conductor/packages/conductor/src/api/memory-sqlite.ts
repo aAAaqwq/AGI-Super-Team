@@ -10,6 +10,8 @@ export interface SqliteMemoryReviewServiceOptions {
   dbPath: string
   /** Base directory for reading existing relative canonical/vault target files. */
   targetRoot?: string
+  /** Read-only AGI root for canonical `agents/<role>/MEMORY.md` recall. */
+  canonicalMemoryRoot?: string
   clock?: () => Date
   busyTimeoutMs?: number
   readExisting?: (targetPath: string) => string | null
@@ -29,6 +31,7 @@ export function createSqliteMemoryReviewService(options: SqliteMemoryReviewServi
   const service = createMemoryReviewService({
     store,
     ...(options.targetRoot !== undefined ? { targetRoot: options.targetRoot } : {}),
+    ...(options.canonicalMemoryRoot !== undefined ? { canonicalMemoryRoot: options.canonicalMemoryRoot } : {}),
     ...(options.clock !== undefined ? { clock: options.clock } : {}),
     ...(options.readExisting !== undefined ? { readExisting: options.readExisting } : {}),
   })
