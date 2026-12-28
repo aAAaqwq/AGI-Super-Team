@@ -91,6 +91,13 @@ function writePackageJson(rootPackage, dependencies) {
     type: 'module',
     bin: { ast: './dist/ast.mjs' },
     engines: { node: rootPackage.engines?.node ?? '^24.22.3 || >=26.13.1' },
+    repository: {
+      type: 'git',
+      url: 'git+https://github.com/aAAaqwq/AGI-Super-Team.git',
+      directory: 'runtime/ast-conductor',
+    },
+    homepage: 'https://github.com/aAAaqwq/AGI-Super-Team/tree/main/runtime/ast-conductor#readme',
+    bugs: { url: 'https://github.com/aAAaqwq/AGI-Super-Team/issues' },
     dependencies,
     files: FILE_LIST,
     scripts: {},
