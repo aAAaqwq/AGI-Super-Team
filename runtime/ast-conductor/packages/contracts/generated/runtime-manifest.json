@@ -8,12 +8,12 @@
   "contract": "runtime-manifest",
   "source": {
     "repo": "AGI-Super-Team",
-    "commit": "e1c967ee45499267025726e50fea2d60d32aced5"
+    "commit": "919be31913238ce0e53b7c60d04b641222156b8c"
   },
-  "contract_hash": "e56a10fef0c10c98007d743a984060c572d2d76902ad571c4c7f807780efe70f",
+  "contract_hash": "bf6acd4051a3f2d20a4fa74628d8ae507d6795a1f2b570ade779ea4c9c6645d0",
   "inventory": {
     "roles": 14,
-    "skills": 880,
+    "skills": 882,
     "managers": 11,
     "specialists": 92,
     "kits": 8
@@ -5251,6 +5251,24 @@
         "review_state": "reviewed",
         "spdx": "MIT"
       }
+    },
+    {
+      "id": "astock-mainline-forecast",
+      "name": "astock-mainline-forecast",
+      "description": "Use when 每交易日 08:20 给任意 Hermes agent 跑「A股主力板块·昨日证实/纠正 + 今日预测 + 入库回溯」cron。",
+      "path": "skills/astock-mainline-forecast/SKILL.md",
+      "sha256": "ff289e9f9779d30bcdb54fd3a5d7930b398ff5ab385f2b3582913180f21057a8",
+      "bytes": 8837,
+      "origin": "canonical"
+    },
+    {
+      "id": "astock-position-watch",
+      "name": "astock-position-watch",
+      "description": "Use when 给任意 Hermes agent 装/改「A股持仓盯盘·资金趋势卡」cron（no_agent，6 时点推送）。",
+      "path": "skills/astock-position-watch/SKILL.md",
+      "sha256": "950cf6e794accc7362011a37a101705b9abf1a11f934622e9a94aaccb640c588",
+      "bytes": 8001,
+      "origin": "canonical"
     },
     {
       "id": "atlas-video-gen",
@@ -13776,7 +13794,7 @@
       },
       {
         "path": "config/team-manifest.json",
-        "sha256": "ff5015c537437170a75c7c585bd17b421ebbc8f22c142f330be80ccbec354e63",
+        "sha256": "c07d747d41e557a9615ab9cc7bf9125b5b6d17f51fa30d45f45d5e94f870c0f5",
         "bytes": 30766
       },
       {
@@ -13785,7 +13803,7 @@
         "bytes": 5113
       }
     ],
-    "skills_hash": "65638ab6e827d26a37da0217cef6ef9a0586f34b4e3258f2aeee98af7aa190d6",
+    "skills_hash": "3e2c2f34d7a901aece301a7ec8480429d09bf49492672ec7ef9cc9b9d148efca",
     "policy_hash": "4c0e73b90c52fefa6703268747d9116c75b404034cb95dfe5190b871364d6c5b"
   }
 }
