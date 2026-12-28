@@ -5,6 +5,7 @@ import { AST_ERROR_CODES, AstError, type RuntimeManifest } from '@ast/contracts'
 import { DELEGATE_TOKEN_ENV } from '@ast/runtime-dsh/delegate-mcp'
 import { PROFILE_NAME, initProfile } from '@ast/runtime-dsh/profile'
 import type { AstModelConfig } from '@ast/runtime-dsh/provider-config'
+import type { McpServerConfig } from '@ast/runtime-dsh/mcp-config'
 import {
   DSH_SESSION_ERROR_CODES,
   DshSession,
@@ -45,6 +46,50 @@ export const DEFAULT_IDLE_SESSION_TTL_MS = 10 * 60 * 1000
 export const DEFAULT_DELEGATE_CHILD_TIMEOUT_MS = 300_000
 export const DEFAULT_DELEGATE_TOOL_TIMEOUT_MS = 600_000
 
+export interface ChatRoleUsage {
+  readonly inputTokens: number
+  readonly outputTokens: number
+  readonly cacheReadTokens: number
+  readonly cacheWriteTokens: number
+  readonly reasoningTokens: number
+  readonly totalTokens: number
+  readonly requests: number
+  /** Prompt tokens of the most recent model request (input + cache). */
+  readonly contextTokens: number
+  readonly contextWindow?: number
+  readonly provider?: string
+  readonly model?: string
+}
+
+export interface ChatUsageSnapshot {
+  readonly roles: Readonly<Record<string, ChatRoleUsage>>
+  readonly totals: ChatRoleUsage
+}
+
+const EMPTY_ROLE_USAGE: ChatRoleUsage = {
+  inputTokens: 0,
+  outputTokens: 0,
+  cacheReadTokens: 0,
+  cacheWriteTokens: 0,
+  reasoningTokens: 0,
+  totalTokens: 0,
+  requests: 0,
+  contextTokens: 0,
+}
+
+function requestTotal(usage: {
+  readonly inputTokens: number
+  readonly outputTokens: number
+  readonly cacheReadTokens?: number
+  readonly cacheWriteTokens?: number
+  readonly totalTokens?: number
+}): number {
+  return (
+    usage.totalTokens ??
+    usage.inputTokens + usage.outputTokens + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0)
+  )
+}
+
 export class ChatRuntimeError extends Error {
   readonly code: string
   readonly details: Readonly<Record<string, unknown>> | undefined
@@ -73,6 +118,8 @@ export interface ChatDshRuntimeOptions {
   readonly killTimeoutMs?: number
   /** Test seam: replace real DshSession construction with a fake driver. */
   readonly sessionFactory?: (options: DshSessionOptions) => DshSessionLike
+  /** User-configured MCP servers from ~/.ast/mcp.json + <workspace>/.ast/mcp.json. */
+  readonly mcpServers?: Readonly<Record<string, McpServerConfig>>
   /** Force/skip profile init (defaults to on for real dsh sessions, off with sessionFactory). */
   readonly initProfile?: boolean
 }
@@ -110,6 +157,11 @@ interface ChatState {
   profileInitialized: boolean
   readonly bindings: Map<string, RoleBinding>
   readonly live: Map<string, PooledRoleSession>
+}
+
+interface ChatRuntimeConfig {
+  readonly model?: string | undefined
+  readonly reasoningEffort?: string | undefined
 }
 
 export interface PooledSessionPromptOptions extends DshPromptOptions {
@@ -237,6 +289,7 @@ export class PooledRoleSession {
   private async forwardDriver(driver: DshSessionLike): Promise<void> {
     try {
       for await (const event of driver.events()) {
+        this.pool.recordUsage(this.state.chatId, this.roleId, event)
         for (const listener of [...this.listeners]) {
           try {
             listener(event)
@@ -390,6 +443,8 @@ export class SessionPool {
   private readonly states = new Map<string, ChatState>()
   private readonly pendingRestores = new Map<string, Record<string, string>>()
   private readonly acquiring = new Map<string, Promise<PooledRoleSession>>()
+  private readonly chatConfigs = new Map<string, ChatRuntimeConfig>()
+  private readonly chatUsage = new Map<string, Map<string, ChatRoleUsage>>()
   private closed = false
 
   constructor(options: SessionPoolOptions) {
@@ -466,6 +521,113 @@ export class SessionPool {
     this.pendingRestores.set(chatId, merged)
     const state = this.states.get(chatId)
     if (state !== undefined) this.applyRestores(state, clean)
+  }
+
+  /**
+   * Apply per-chat model/effort overrides. Changing either recycles live dsh
+   * processes while keeping persisted session ids so the next acquire resumes
+   * with the new route (dsh records the initialized route on session/resume).
+   */
+  async configureChat(
+    chatId: string,
+    config: { readonly model?: string | undefined; readonly reasoningEffort?: string | undefined },
+  ): Promise<void> {
+    this.assertChatId(chatId)
+    const normalize = (value: string | undefined): string | undefined => {
+      if (typeof value !== 'string') return undefined
+      const trimmed = value.trim()
+      return trimmed.length > 0 ? trimmed : undefined
+    }
+    const next: ChatRuntimeConfig = {
+      model: normalize(config.model),
+      reasoningEffort: normalize(config.reasoningEffort),
+    }
+    const previous = this.chatConfigs.get(chatId)
+    this.chatConfigs.set(chatId, next)
+    if (previous?.model === next.model && previous?.reasoningEffort === next.reasoningEffort) return
+    const state = this.states.get(chatId)
+    if (state === undefined) return
+    const live = [...state.live.values()]
+    state.live.clear()
+    await Promise.allSettled(live.map((session) => session.close()))
+  }
+
+  recordUsage(chatId: string, role: string, event: DshSessionEvent): void {
+    if (event.type === 'usage') {
+      const map = this.chatUsage.get(chatId) ?? new Map<string, ChatRoleUsage>()
+      this.chatUsage.set(chatId, map)
+      const current = map.get(role) ?? EMPTY_ROLE_USAGE
+      const usage = event.usage
+      const cacheReadTokens = usage.cacheReadTokens ?? 0
+      const cacheWriteTokens = usage.cacheWriteTokens ?? 0
+      map.set(role, {
+        ...current,
+        inputTokens: current.inputTokens + usage.inputTokens,
+        outputTokens: current.outputTokens + usage.outputTokens,
+        cacheReadTokens: current.cacheReadTokens + cacheReadTokens,
+        cacheWriteTokens: current.cacheWriteTokens + cacheWriteTokens,
+        reasoningTokens: current.reasoningTokens + (usage.reasoningTokens ?? 0),
+        totalTokens: current.totalTokens + requestTotal(usage),
+        requests: current.requests + 1,
+        contextTokens: usage.inputTokens + cacheReadTokens + cacheWriteTokens,
+      })
+      return
+    }
+    if (event.type === 'context') {
+      const map = this.chatUsage.get(chatId) ?? new Map<string, ChatRoleUsage>()
+      this.chatUsage.set(chatId, map)
+      const current = map.get(role) ?? EMPTY_ROLE_USAGE
+      map.set(role, {
+        ...current,
+        contextWindow: event.contextWindow,
+        ...(event.provider !== undefined ? { provider: event.provider } : {}),
+        ...(event.model !== undefined ? { model: event.model } : {}),
+      })
+    }
+  }
+
+  /** Current per-role and total token usage for a chat (in-memory for this process). */
+  usage(chatId: string): ChatUsageSnapshot {
+    this.assertChatId(chatId)
+    const map = this.chatUsage.get(chatId)
+    const roles: Record<string, ChatRoleUsage> = {}
+    const totals = {
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      reasoningTokens: 0,
+      totalTokens: 0,
+      requests: 0,
+      contextTokens: 0,
+    }
+    if (map !== undefined) {
+      for (const [role, usage] of [...map.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+        roles[role] = usage
+        totals.inputTokens += usage.inputTokens
+        totals.outputTokens += usage.outputTokens
+        totals.cacheReadTokens += usage.cacheReadTokens
+        totals.cacheWriteTokens += usage.cacheWriteTokens
+        totals.reasoningTokens += usage.reasoningTokens
+        totals.totalTokens += usage.totalTokens
+        totals.requests += usage.requests
+        totals.contextTokens += usage.contextTokens
+      }
+    }
+    return { roles, totals }
+  }
+
+  /** Drop a chat's in-memory bindings and live processes so the next turn starts fresh (rewind). */
+  async resetChat(chatId: string): Promise<void> {
+    this.assertChatId(chatId)
+    const state = this.states.get(chatId)
+    this.states.delete(chatId)
+    this.pendingRestores.delete(chatId)
+    this.chatUsage.delete(chatId)
+    if (state === undefined) return
+    const live = [...state.live.values()]
+    state.live.clear()
+    await Promise.allSettled(live.map((session) => session.close()))
   }
 
   private applyRestores(state: ChatState, sessions: Readonly<Record<string, string>>): void {
@@ -583,6 +745,7 @@ export class SessionPool {
             childRunTimeoutMs: this.childRunTimeoutMs,
             env: { [DELEGATE_TOKEN_ENV]: target.token },
           }
+    const chatConfig = this.chatConfigs.get(state.chatId)
     const options: DshSessionOptions = {
       profile: dsh.profile ?? PROFILE_NAME,
       roleId: role,
@@ -590,6 +753,8 @@ export class SessionPool {
       dshHome: state.dshHome,
       workspace: state.workspace,
       modelConfig: dsh.modelConfig as AstModelConfig,
+      ...(chatConfig?.model !== undefined ? { model: chatConfig.model } : {}),
+      ...(chatConfig?.reasoningEffort !== undefined ? { reasoningEffort: chatConfig.reasoningEffort } : {}),
       sessionId,
       resume,
       agentsHome: join(state.dshHome, 'agents-home', role),
@@ -604,6 +769,7 @@ export class SessionPool {
       ...(dsh.promptTimeoutMs !== undefined ? { promptTimeoutMs: dsh.promptTimeoutMs } : {}),
       ...(dsh.closeTimeoutMs !== undefined ? { closeTimeoutMs: dsh.closeTimeoutMs } : {}),
       ...(dsh.killTimeoutMs !== undefined ? { killTimeoutMs: dsh.killTimeoutMs } : {}),
+      ...(dsh.mcpServers !== undefined ? { mcpServers: dsh.mcpServers } : {}),
       ...(delegateMcp !== undefined ? { delegateMcp } : {}),
     }
     if (dsh.sessionFactory !== undefined) return dsh.sessionFactory(options)

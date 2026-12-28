@@ -111,6 +111,25 @@ export interface ChatSessionEvent {
   readonly message?: string
 }
 
+export interface ChatUsageRecord {
+  readonly inputTokens: number
+  readonly outputTokens: number
+  readonly cacheReadTokens: number
+  readonly cacheWriteTokens: number
+  readonly reasoningTokens: number
+  readonly totalTokens: number
+  readonly requests: number
+  readonly contextTokens: number
+  readonly contextWindow?: number
+  readonly provider?: string
+  readonly model?: string
+}
+
+export interface ChatUsageState {
+  readonly roles: Readonly<Record<string, ChatUsageRecord>>
+  readonly totals: ChatUsageRecord
+}
+
 export interface ChatSession {
   readonly schemaVersion: typeof CHAT_SESSION_SCHEMA_VERSION
   readonly id: string
@@ -127,6 +146,12 @@ export interface ChatSession {
   readonly agentSessions?: Readonly<Record<string, string>>
   /** Per-role count of visible conversation entries already injected/seen. */
   readonly agentSeen?: Readonly<Record<string, number>>
+  /** Session model override (absent = configured default/roleModels). */
+  readonly model?: string
+  /** Session reasoning effort override (absent = adapter default). */
+  readonly effort?: string
+  /** Last persisted per-role token/context snapshot for /cost and /context. */
+  readonly usage?: ChatUsageState
 }
 
 /**
@@ -463,6 +488,49 @@ function validateAgentSeen(value: unknown, id: string): Record<string, number> |
   return out
 }
 
+function validateUsageRecord(value: unknown, id: string, field: string): ChatUsageRecord {
+  if (!isRecord(value)) throw corrupt(id, `${field} 必须是对象`)
+  const counters = [
+    'inputTokens',
+    'outputTokens',
+    'cacheReadTokens',
+    'cacheWriteTokens',
+    'reasoningTokens',
+    'totalTokens',
+    'requests',
+    'contextTokens',
+  ] as const
+  for (const key of counters) {
+    const n = value[key]
+    if (typeof n !== 'number' || !Number.isFinite(n) || n < 0) throw corrupt(id, `${field}.${key} 无效`)
+  }
+  return {
+    inputTokens: value.inputTokens as number,
+    outputTokens: value.outputTokens as number,
+    cacheReadTokens: value.cacheReadTokens as number,
+    cacheWriteTokens: value.cacheWriteTokens as number,
+    reasoningTokens: value.reasoningTokens as number,
+    totalTokens: value.totalTokens as number,
+    requests: value.requests as number,
+    contextTokens: value.contextTokens as number,
+    ...(typeof value.contextWindow === 'number' && Number.isFinite(value.contextWindow) && value.contextWindow > 0
+      ? { contextWindow: value.contextWindow }
+      : {}),
+    ...(isString(value.provider) ? { provider: value.provider } : {}),
+    ...(isString(value.model) ? { model: value.model } : {}),
+  }
+}
+
+function validateUsageState(value: unknown, id: string): ChatUsageState | undefined {
+  if (value === undefined) return undefined
+  if (!isRecord(value) || !isRecord(value.roles)) throw corrupt(id, 'usage 必须是 { roles, totals } 对象')
+  const roles: Record<string, ChatUsageRecord> = {}
+  for (const [role, record] of Object.entries(value.roles)) {
+    roles[role] = validateUsageRecord(record, id, `usage.roles.${role}`)
+  }
+  return { roles, totals: validateUsageRecord(value.totals, id, 'usage.totals') }
+}
+
 export function validateChatSession(raw: unknown, expectedId?: string): ChatSession {
   if (!isRecord(raw)) throw corrupt(expectedId ?? '(unknown)', '根节点必须是 JSON 对象')
   const id = raw['id']
@@ -484,6 +552,13 @@ export function validateChatSession(raw: unknown, expectedId?: string): ChatSess
   }
   const agentSessions = validateAgentSessions(raw['agentSessions'], id)
   const agentSeen = validateAgentSeen(raw['agentSeen'], id)
+  for (const field of ['model', 'effort'] as const) {
+    const value = raw[field]
+    if (value !== undefined && (!isString(value) || value.trim().length === 0)) {
+      throw corrupt(id, `${field} 必须是非空字符串`)
+    }
+  }
+  const usage = validateUsageState(raw['usage'], id)
   return {
     schemaVersion: CHAT_SESSION_SCHEMA_VERSION,
     id,
@@ -497,6 +572,9 @@ export function validateChatSession(raw: unknown, expectedId?: string): ChatSess
     ...(activeAgentRaw !== undefined ? { activeAgent: activeAgentRaw } : {}),
     ...(agentSessions !== undefined ? { agentSessions } : {}),
     ...(agentSeen !== undefined ? { agentSeen } : {}),
+    ...(isString(raw['model']) ? { model: raw['model'].trim() } : {}),
+    ...(isString(raw['effort']) ? { effort: raw['effort'].trim() } : {}),
+    ...(usage !== undefined ? { usage } : {}),
   }
 }
 

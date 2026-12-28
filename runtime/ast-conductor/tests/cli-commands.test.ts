@@ -453,7 +453,9 @@ describe('ast chat help and preconditions', () => {
     expect(capture.stdout()).toContain('--mock')
     expect(capture.stdout()).toContain('--resume <session-id>')
     expect(capture.stdout()).toContain('--mock-approval <action>')
-    expect(capture.stdout()).toContain('/route /team /skills /memory /receipt /help /quit')
+    expect(capture.stdout()).toContain('/route /team /monitor /context /cost /skills /memory /receipt')
+    expect(capture.stdout()).toContain('/rewind [N]')
+    expect(capture.stdout()).toContain('/model [name] /effort [level]')
   })
 
   it('live mode without model config fails clearly without touching the network', async () => {

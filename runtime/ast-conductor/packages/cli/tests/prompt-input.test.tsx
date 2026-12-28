@@ -358,8 +358,8 @@ describe('PromptInput (Ink)', () => {
     expect(typed).toContain('› x')
   })
 
-  it('hides the cursor and keeps the draft editable while busy, ignoring Enter', async () => {
-    expect(promptCursorActive(true, 0, 0)).toBe(false)
+  it('keeps the cursor and submits Enter while busy so the message can queue', async () => {
+    expect(promptCursorActive(true, 0, 0)).toBe(true)
     expect(promptCursorActive(false, 0, 0)).toBe(true)
     expect(promptCursorActive(false, 1, 0)).toBe(false)
 
@@ -367,18 +367,15 @@ describe('PromptInput (Ink)', () => {
     await settle()
     const visible = cleanFrame(instance)
     expect(visible).toContain('待发送草稿')
-    // The old separate busy-hint row is gone; the App status line owns it.
     expect(visible).not.toContain('输入任务，/help 查看命令')
     expect(visible).not.toContain('回车暂不可提交')
 
     instance.stdin.type('\r')
     await settle()
-    const after = cleanFrame(instance)
-    expect(after).toContain('待发送草稿')
-    expect(after).not.toContain('SUBMITTED:待发送草稿')
+    expect(cleanFrame(instance)).toContain('SUBMITTED:待发送草稿')
   })
 
-  it('keeps the inline placeholder while busy with an empty draft and still ignores Enter', async () => {
+  it('keeps the inline placeholder while busy with an empty draft and submits empty Enter', async () => {
     const instance = mount(<InputHarness busy />, 60)
     await settle()
     const visible = cleanFrame(instance)

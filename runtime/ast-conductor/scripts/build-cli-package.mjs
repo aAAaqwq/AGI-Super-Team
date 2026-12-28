@@ -121,6 +121,7 @@ function copyRuntimeDsh() {
       './plugin': './src/plugin.mjs',
       './role-plugin': './src/role-plugin.mjs',
       './skill-provider': './src/skill-provider.mjs',
+      './web-search': './src/web-search-bing.mjs',
       './package.json': './package.json',
     },
     dsh: sourcePackage.dsh,
@@ -153,6 +154,7 @@ function copyRuntimeDsh() {
     'src/skill-provider.mjs',
     'src/hooks/guard.mjs',
     'src/hooks/evidence.mjs',
+    'src/web-search-bing.mjs',
     'profiles/bundle.patch.yml',
     'profiles/ast-conductor/package.json',
     'profiles/ast-conductor/cordis.patch.yml',
@@ -220,9 +222,15 @@ function verifySkills(manifest) {
 }
 
 function packageReadme(manifest) {
+  const img = (name) =>
+    `https://raw.githubusercontent.com/aAAaqwq/AGI-Super-Team/main/runtime/ast-conductor/docs/images/${name}`
   return `# ast-conductor
 
 AST Conductor 独立 CLI 包（命令：\`ast\`）：AGI-Super-Team 的 Agent-Team 控制面，dsh 作为子进程执行器。
+CEO 默认多轮会话（\`ast_delegate\` 委派 + Governor 结构化复核）、联网搜索、MCP 服务器、项目本地 skill，
+以及 Claude Code 风格的终端聊天前端。
+
+![AST Conductor 首屏](${img('cli-welcome.png')})
 
 ## 前置条件
 
@@ -233,70 +241,72 @@ AST Conductor 独立 CLI 包（命令：\`ast\`）：AGI-Super-Team 的 Agent-Te
   npm install -g @deepseek-ai/dsh@0.3.0-rc.4
   \`\`\`
 
-## 安装
+## 安装与配置
 
 \`\`\`bash
 npm install -g ast-conductor
-# 本地 tarball：
-# npm install -g ./ast-conductor-${PACKAGE_VERSION}.tgz
+ast version --json
+ast config                      # 引导式写入 ~/.ast/config.json
+export HANXAI_CN_API_KEY="<your-key>"
+ast doctor
+ast chat                        # 进入对话；/help 与 ? 查看命令/快捷键
 \`\`\`
 
-## 配置模型（\`~/.ast/config.json\`）
-
-密钥只放在环境变量里，配置只记录环境变量名（\`apiKeyEnv\`）：
+配置也可以手写（密钥只放环境变量，配置只记录环境变量名 \`apiKeyEnv\`）：
 
 \`\`\`json
 {
   "models": {
     "baseURL": "https://newapi.hanxai.cn/v1",
     "apiKeyEnv": "HANXAI_CN_API_KEY",
-    "defaultModel": "deepseek-v4-flash"
+    "defaultModel": "deepseek-flash"
   }
 }
 \`\`\`
 
-\`\`\`bash
-export HANXAI_CN_API_KEY="<your-key>"
-\`\`\`
-
 \`<workspace>/.ast/config.json\` 可覆盖 \`~/.ast/config.json\`；设置 \`AST_CONFIG\` 时只使用该文件。不要把密钥写进配置文件。
 
-\`\`\`bash
-ast config                      # 引导式 setup（= ast configure）
-ast config set models.baseURL https://newapi.hanxai.cn/v1
-ast config set models.apiKeyEnv HANXAI_CN_API_KEY
-ast config set models.defaultModel deepseek-v4-flash
-ast config list --json          # effective 配置 + 字段来源（home/project/env/default）
-ast config validate --json      # 配置 / 凭据 env（present/missing redacted）/ dsh 版本
-ast config schema --json        # models JSON Schema 与允许键
-\`\`\`
-
-写入为原子写、保留目标文件其他字段、拒绝明文密钥字段；项目文件为 ProjectConfig 时按 \`ProjectConfigSchema\` 校验。完整子命令：\`list\`、\`get\`、\`set\`、\`unset\`、\`patch\`、\`file\`、\`schema\`、\`validate\`（见 \`ast config --help\`）。
-
-## 快速开始
+## CLI 常用命令
 
 \`\`\`bash
-ast --help
-ast version --json
-ast config list --json
-ast config validate --json
-ast doctor --json
-ast skills list --json
-
-# 离线 mock（不联网、不启动 dsh）
-ast run "用一句话解释 REST 的核心约束" --mock --json --runs-dir /tmp/ast-runs
-
-# live（需要 dsh 0.3.0-rc.4、模型配置与环境变量）
-ast run "用一句话解释 REST 的核心约束" --json --runs-dir /tmp/ast-runs
-ast chat
+ast chat [--workspace <dir>] [--agent <id>] [--mock] [--resume <session-id>]
+ast run "<goal>" [--workspace <dir>] [--mock] [--json]
+ast mcp list | add <name> --transport stdio|streamable-http ... | remove <name>
+ast skills list | add <dir|SKILL.md> [--name <id>] | remove <id>
+ast config [list|get|set|unset|patch|validate] [--scope user|project]
+ast doctor [--json]
+ast version [--json]
 \`\`\`
+
+\`ast chat\` 斜杠命令：\`/help\`、\`/agent [id|序号]\`、\`/ceo\`、\`/ask <id|序号> <消息>\`、\`/team\`、\`/route\`、\`/skills\`、\`/memory\`、\`/receipt\`、
+\`/model [name]\`、\`/effort [off|low|high|max]\`、\`/context\`、\`/cost\`、\`/monitor\`、\`/rewind [N]\`、\`/mcp\`、\`/copy [N]\`、
+\`/clear\`、\`/new\`、\`/resume [id]\`、\`/history [n]\`、\`/export [path]\`、\`/config\`、\`/doctor\`、\`/shortcuts\`、\`/quit\`。
+运行中可继续输入并按 Enter 排队追加为下一轮；\`/model\`、\`/effort\`、\`/context\`、\`/cost\`、\`/monitor\` 等即时命令可立即执行。
+
+快捷键：\`shift+tab\` 切角色、\`ctrl+o\` 展开/收起工具与回执细节、\`ctrl+r\` 搜索历史、\`ctrl+y\` 复制最近回答、\`?\` 快捷键浮层、
+\`esc\` 取消当前回合/双击清空输入、\`ctrl+c\` 取消（空闲再按退出）、\`ctrl+d\` 退出。
+
+![命令总览](${img('cli-help.png')})
+
+![模型与思考强度](${img('cli-model-effort.png')})
+
+![联网搜索](${img('cli-web-search.png')})
+
+## 联网搜索、MCP 与本地 Skills
+
+- **联网搜索**：所有角色都挂载 \`web_search\` / \`web_fetch\`；默认搜索走免 Key 的 Bing 结果 provider（\`ast-bing\`），\`web_fetch\` 走匿名 HTTP。
+- **MCP 服务器**：\`ast mcp add\` 写入 \`~/.ast/mcp.json\` 或 \`<workspace>/.ast/mcp.json\`（默认 project scope）；
+  密钥使用 \`\${credential:ENV_NAME}\` 模板，明文密钥会被拒绝。工具以 \`mcp__<server>__<tool>\` 暴露，下一轮对话生效。
+  示例：\`ast mcp add files --transport stdio --command npx --arg=-y --arg=@modelcontextprotocol/server-filesystem --arg=.\`
+- **本地 skill**：\`ast skills add <dir>\` 复制到 \`<workspace>/.ast/skills/<id>/\` 并登记 \`.ast/skills.json\`，所有角色下一轮自动可加载；
+  \`ast skills list\` 同时列出角色白名单与本地 skills。
 
 ## 包内容
 
 - \`dist/ast.mjs\`：单文件 CLI（\`ink\` / \`react\` / \`zod\` 作为外部精确版本依赖安装）
 - \`packages/contracts/generated/runtime-manifest.json\`：AGI 快照 manifest（contract_hash=\`${manifest.contract_hash.slice(0, 12)}…\`，${manifest.inventory.roles} roles / ${manifest.inventory.skills} skills）
 - \`config/policy/default-policy.json\`、\`config/schemas/*.schema.json\`
-- \`packages/runtime-dsh/\`：dsh profile 模板、106 个 preset（14 canonical + 92 specialist）、Cordis host plugin、hooks 与 skill provider
+- \`packages/runtime-dsh/\`：dsh profile 模板、106 个 preset（14 canonical + 92 specialist，含 \`tool-web\`）、Cordis host plugin、hooks、skill provider、Bing 搜索 provider
 - \`skills/\`、\`agents/\`：来自 git 干净树的 AGI 快照（与 manifest sha256 一致）
 - \`README.md\`、\`LICENSE\`（MIT）
 
@@ -306,9 +316,10 @@ ast chat
 
 ## 状态与已知限制
 
-- 真实 OpenAI 兼容中转 live 已验证 \`ast run\` 与路由评测（\`newapi.hanxai.cn\` / \`deepseek-v4-flash\`）；canary live 待测（mock 已跑通）。
+- 真实 OpenAI 兼容中转 live 已验证 \`ast chat\`（CEO 直答、委派、\`web_search\`/\`web_fetch\`、MCP 工具）与 \`ast run\`；canary live 待测（mock 已跑通）。
 - \`ast run\` live 未接审批桥与 PolicyGuard（\`ask\` 按 fail-closed 处理）；\`ast chat\` live 已接 \`ApprovalBroker\`。策略下限由 manifest、SkillBinder 与 dsh hooks 执行。
-- \`ast doctor --init-profile\` 参数保留但未实现；真实 dsh session 会在临时隔离的 \`DSH_HOME\` 中自动初始化 profile。
+- \`ast doctor --init-profile\` 参数保留但未实现；真实 dsh session 会在隔离的 \`DSH_HOME\` 中自动初始化 profile。
+- 默认 Bing 搜索为免 Key 抓取，可能受引擎限流；可在 profile patch 将 \`web.searchProvider\` 切换为 DeepSeek 搜索并配置凭据。
 `
 }
 

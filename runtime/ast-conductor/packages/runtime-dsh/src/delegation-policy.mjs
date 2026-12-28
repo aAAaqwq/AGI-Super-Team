@@ -28,6 +28,12 @@ export const AST_PRESET_PREFIX = 'ast-'
 /** Reviewer role: independent by construction and never allowed to delegate. */
 export const GOVERNOR_ROLE_ID = 'governor'
 
+/** Structured Governor review protocol emitted by the governor-only tool. */
+export const GOVERNOR_REVIEW_TOOL_NAME = 'governor.review'
+/** OpenAI-compatible function names cannot contain dots; the wire tool uses an underscore. */
+export const GOVERNOR_REVIEW_WIRE_TOOL_NAME = 'governor_review'
+export const GOVERNOR_REVIEW_ARTIFACT_NAME = 'governor-review.json'
+
 /** dsh provider with `agentPreset` + `depthLimit` capabilities (ADR 0001 §Q5). */
 export const SUBAGENT_PROVIDER = 'spawn'
 export const SUBAGENT_TOOL_NAME = 'subagent'

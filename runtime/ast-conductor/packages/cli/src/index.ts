@@ -9,6 +9,7 @@ import { runReceipts } from './commands/receipts.js'
 import { runRun } from './commands/run.js'
 import { runSessions } from './commands/sessions.js'
 import { runSkills } from './commands/skills.js'
+import { runMcp } from './commands/mcp.js'
 import { runVersion } from './commands/version.js'
 import { CLI_ERROR_CODES } from './codes.js'
 import { formatErrorLine } from './errors.js'
@@ -25,7 +26,8 @@ Usage:
                    [--timeout-ms <ms>] [--manifest <path>] [--runs-dir <dir>]
   ast receipts show <run-id> [--workspace <dir>] [--runs-dir <dir>] [--json]
   ast memory review [--workspace <dir>] [--manifest <path>] [--json]
-  ast skills list [--workspace <dir>] [--role <id>] [--json]
+  ast skills list|add|remove ... [--workspace <dir>] [--json]
+  ast mcp list|add|remove ... [--workspace <dir>] [--json]
   ast config [<subcommand>] [--scope user|project] [--workspace <dir>] [--json]
   ast configure [--scope user|project] [--workspace <dir>] [--json]
   ast doctor [--json] [--strict] [--init-profile]
@@ -39,7 +41,8 @@ Commands:
   run        One-shot run: CEO chatTurn -> delegations -> receipt
   receipts   Show a persisted run receipt (ast receipts show <run-id>)
   memory     List candidate memories awaiting review (Phase E seam)
-  skills     List roles and allowed skill whitelists from the effective manifest
+  skills     List role skill whitelists; add/remove project-local skills
+  mcp        List/add/remove MCP servers (~/.ast/mcp.json or .ast/mcp.json)
   config     Model config: guided setup, list/show, get, set, unset, patch, file,
              schema, validate (writes ~/.ast/config.json or project .ast/config.json)
   configure  Guided model config setup (alias: ast config with no subcommand)
@@ -75,6 +78,9 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
   }
   if (first === 'skills') {
     return runSkills(argv.slice(1))
+  }
+  if (first === 'mcp') {
+    return runMcp(argv.slice(1))
   }
   if (first === 'config') {
     return runConfig(argv.slice(1))

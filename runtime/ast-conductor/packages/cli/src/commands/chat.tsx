@@ -13,6 +13,7 @@ import { DshExecutor } from '@ast/executors/dsh'
 import { MockExecutor } from '@ast/executors/mock'
 import { AST_ERROR_CODES, AstError, type RuntimeManifest } from '@ast/contracts'
 import { loadAstModelConfig } from '@ast/runtime-dsh/provider-config'
+import { loadMcpServers } from '@ast/runtime-dsh/mcp-config'
 import { ApprovalBroker, ApprovalScriptedExecutor, type ScriptedApprovalTrigger } from '../approval/bridge.js'
 import { CLI_ERROR_CODES } from '../codes.js'
 import { CliError, errorInfo, formatErrorLine, messageOf, parsePositiveIntOption } from '../errors.js'
@@ -52,9 +53,13 @@ Options:
   -h, --help                  Show this help
 
 Slash commands inside chat:
-  /route /team /skills /memory /receipt /help /quit
-  /clear /new /resume /history /export /model /config /doctor /cost
+  /route /team /monitor /context /cost /skills /memory /receipt
+  /clear /new /resume /history /export /rewind [N] /help /quit
+  /model [name] /effort [level] /config /doctor /mcp
   /agent [id|序号] /ceo /ask <id|序号> <消息> /copy [N] /shortcuts
+
+While a role is working you can keep typing: Enter queues the message as the
+next turn (or run /model, /effort, /context, /cost, /monitor immediately).
 
 Keyboard shortcuts (also press ? inside chat, or run /shortcuts):
 ${SHORTCUT_HELP_LINES}
@@ -65,8 +70,9 @@ defaultModel), the apiKeyEnv environment variable, and a dsh profile. Live
 mode never runs unless you omit --mock explicitly. Session files live under
 <workspace>/.ast/dsh-home/<chat-id>/ and survive Ctrl-C for --resume.
 Ctrl-C cancels the active turn (closing dsh subprocesses) and returns to the
-prompt; when idle, press Ctrl-C twice to exit (or press Ctrl-D). Esc cancels
-the active turn too, and clears a non-empty draft after a second press.
+prompt (queued messages still drain); when idle, press Ctrl-C twice to exit (or
+press Ctrl-D). Esc cancels the active turn too, and clears a non-empty draft
+after a second press.
 
 Examples:
   ast chat --workspace examples/project-overlay --mock
@@ -274,6 +280,7 @@ export function buildChatRuntime(
     })
     const modelConfig = loadedConfig.config
     model = modelConfig.defaultModel
+    const mcpServers = loadMcpServers({ workspace: context.effectiveWorkspace, home, env }).servers
     const profile = context.projectConfig?.execution.profile ?? DEFAULT_PROFILE_NAME
     const executor = new DshExecutor({
       manifest: context.manifest,
@@ -294,6 +301,7 @@ export function buildChatRuntime(
           env,
           profile,
           approvalHandler: broker.approvalHandler,
+          ...(Object.keys(mcpServers).length > 0 ? { mcpServers } : {}),
         },
         ...chatDefaults,
       },

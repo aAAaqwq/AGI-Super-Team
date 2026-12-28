@@ -20,10 +20,21 @@
 - id: creation-recommendations
   disabled: true
 
+# Keyless web search: dsh's web service already mounts the http fetch provider;
+# point search at AST's Bing provider so web_search works without DeepSeek keys.
+- id: web
+  config:
+    searchProvider: "ast-bing"
+    fetchProvider: "http"
+
 - insert:
+    - id: ast-web-search
+      name: '@ast/runtime-dsh/web-search'
     - id: ast-host
       name: '@ast/runtime-dsh/plugin'
       config:
         declaredTools:
           - skill
           - subagent
+          - web_search
+          - web_fetch

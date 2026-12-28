@@ -124,7 +124,7 @@ describe('footer layout by terminal width', () => {
 
   it('switches hints by context and drops unavailable idle shortcuts while busy or approving', () => {
     const busy = footerPlainText(footerInput(120, { context: 'busy' }))
-    expect(busy).toContain(`${mascotFace('waiting')} live · ceo · ${FOOTER_BUSY_CANCEL_HINT}`)
+    expect(busy).toContain(`${mascotFace('waiting')} live · ceo · enter 排队 · ${FOOTER_BUSY_CANCEL_HINT}`)
     expect(busy).not.toContain('shift+tab')
     expect(busy).not.toContain('ctrl+y')
     expect(busy).not.toContain('? 快捷键')
@@ -267,7 +267,8 @@ describe('composer chrome', () => {
     expect(elapsedSecondsSince(5000, 1000)).toBe(0)
     expect(runningStatusPlain({ phase: '流式输出', role: 'cto' }, 4)).toBe('✻ 流式输出… · cto · 4s (esc 取消)')
     expect(runningStatusPlain({ phase: '等待批准', role: 'ceo' }, 4)).toBe('✻ 等待批准… · ceo (esc 取消)')
-    expect(runningStatusPlain({ phase: '处理中', role: 'ceo' }, 4)).toBe('✻ 处理中… · ceo (esc 取消)')
+    expect(runningStatusPlain({ phase: '处理中', role: 'ceo' }, 4)).toBe('✻ 处理中… · ceo · 4s (esc 取消)')
+    expect(runningStatusPlain({ phase: '处理中', role: 'ceo' }, 4, 2)).toBe('✻ 处理中… · ceo · 4s · 排队 2 (esc 取消)')
 
     const startedAt = Date.now()
     const instance = renderInk(

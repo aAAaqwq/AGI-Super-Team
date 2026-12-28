@@ -64,6 +64,19 @@ export const DEFAULT_MAX_TOKENS = 8_192
 export const DEFAULT_TIMEOUT_MS = 60_000
 export const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 120_000
 export const DEFAULT_DSH_RETRY_MAX = 3
+/**
+ * Reasoning levels declared for every ast-relay model so `/effort` can select
+ * one via `initialize.reasoningEffort`. DeepSeek V4 behind an OpenAI-compatible
+ * gateway exposes low/high/max plus off (dsh providers guide).
+ */
+export const AST_REASONING_EFFORTS: Readonly<Record<string, string | null>> = Object.freeze({
+  off: null,
+  low: 'low',
+  high: 'high',
+  max: 'max',
+})
+export const AST_REASONING_EFFORT_LEVELS = ['off', 'low', 'high', 'max'] as const
+export type AstReasoningEffort = (typeof AST_REASONING_EFFORT_LEVELS)[number]
 
 /**
  * Config keys that look like raw secrets. Matched anywhere in a config object
@@ -530,12 +543,15 @@ export interface PiAiModelEntry {
   readonly name: string
   readonly contextWindow: number
   readonly maxTokens: number
+  readonly reasoningEfforts: Readonly<Record<string, string | null>>
 }
 
 export interface PiAiCompatConfig {
   readonly supportsDeveloperRole: boolean
   readonly supportsStore: boolean
   readonly supportsUsageInStreaming: boolean
+  /** DeepSeek V4 gateways: thinking disabled/enabled beside reasoning_effort. */
+  readonly thinkingFormat: 'deepseek'
 }
 
 export interface PiAiRetryPolicy {
@@ -587,6 +603,7 @@ function modelEntries(config: AstModelConfig): PiAiModelEntry[] {
       name: profile?.name ?? id,
       contextWindow: profile?.contextWindow ?? DEFAULT_CONTEXT_WINDOW,
       maxTokens: profile?.maxTokens ?? DEFAULT_MAX_TOKENS,
+      reasoningEfforts: AST_REASONING_EFFORTS,
     }
   })
 }
@@ -613,6 +630,7 @@ export function buildPiAiProviderPatch(
       supportsDeveloperRole: false,
       supportsStore: false,
       supportsUsageInStreaming: true,
+      thinkingFormat: 'deepseek',
     },
     models: modelEntries(validated),
     retryPolicy: {

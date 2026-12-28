@@ -46,6 +46,7 @@ import type {
   DecisionRunResult,
   ExecuteDecisionInput,
 } from '../chat/types.js'
+import type { ChatUsageSnapshot } from '../chat/session-pool.js'
 
 export type {
   ConductorMemoryAdapter,
@@ -115,6 +116,10 @@ export interface Conductor {
   restoreAgentSessions(chatId: string, agentSessions: Readonly<Record<string, string>>): void
   /** Close a chat's delegate server and live dsh processes; persisted sessions stay resumable. */
   closeChat(chatId: string): Promise<void>
+  /** In-memory per-role token usage for a chat. */
+  getChatUsage(chatId: string): ChatUsageSnapshot
+  /** Drop a chat's live processes and session bindings so the next turn starts fresh (rewind). */
+  resetChat(chatId: string): Promise<void>
   /** Close every chat's delegate server and live dsh processes. */
   shutdown(): Promise<void>
   events(runId: string): AsyncIterable<ConductorEvent>
@@ -260,6 +265,30 @@ class ConductorImpl implements Conductor {
   async closeChat(chatId: string): Promise<void> {
     if (this.chatController === undefined) return
     await this.chatController.closeChat(chatId)
+  }
+
+  getChatUsage(chatId: string): ChatUsageSnapshot {
+    if (this.chatController === undefined) {
+      return {
+        roles: {},
+        totals: {
+          inputTokens: 0,
+          outputTokens: 0,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0,
+          reasoningTokens: 0,
+          totalTokens: 0,
+          requests: 0,
+          contextTokens: 0,
+        },
+      }
+    }
+    return this.chatController.getChatUsage(chatId)
+  }
+
+  async resetChat(chatId: string): Promise<void> {
+    if (this.chatController === undefined) return
+    await this.chatController.resetChat(chatId)
   }
 
   async shutdown(): Promise<void> {

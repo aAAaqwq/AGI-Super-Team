@@ -97,8 +97,10 @@ describe('M4 slash commands', () => {
       expect(result?.text).toContain(command)
       expect(SLASH_COMMANDS as readonly string[]).toContain(command)
     }
-    expect(result?.text).not.toContain('/cost')
-    expect(SLASH_COMMANDS as readonly string[]).not.toContain('/cost')
+    for (const command of ['/rewind', '/effort', '/context', '/cost', '/monitor']) {
+      expect(result?.text).toContain(command)
+      expect(SLASH_COMMANDS as readonly string[]).toContain(command)
+    }
   })
 
   it('/clear returns the clear effect and keeps session persistence intact', async () => {
@@ -260,7 +262,7 @@ describe('M4 slash commands', () => {
     expect(fileParent?.text).not.toContain('删除该文件')
   })
 
-  it('/model shows effective models and writes defaultModel for the next start', async () => {
+  it('/model shows effective models and switches the current session model', async () => {
     const workspace = tempDir()
     const home = tempDir()
     writeConfig(home)
@@ -268,22 +270,48 @@ describe('M4 slash commands', () => {
     const shown = await executeSlashCommand('/model', context({ workspace, home, env, model: 'deepseek-v4-flash' }))
     expect(shown?.kind).toBe('info')
     expect(shown?.text).toContain('当前模型：deepseek-v4-flash')
-    expect(shown?.text).toContain('roleModels：cto=deepseek-v4-pro')
-    expect(shown?.text).toContain('apiKeyEnv：TEST_API_KEY（present (redacted)）')
+    expect(shown?.text).toContain('配置默认：deepseek-v4-flash')
+    expect(shown?.text).toContain('可用模型：deepseek-v4-flash, deepseek-v4-pro')
+    expect(shown?.text).toContain('思考强度：默认（模型默认）')
     expect(shown?.text).not.toContain('super-secret-value')
 
     const updated = await executeSlashCommand('/model deepseek-v5', context({ workspace, home, env }))
     expect(updated?.kind).toBe('info')
-    expect(updated?.text).toContain('defaultModel = deepseek-v5')
-    expect(updated?.text).toContain('下次启动生效')
+    expect(updated?.text).toContain('已切换当前会话模型：deepseek-v5')
+    expect(updated?.text).toContain('下一回合生效')
+    expect(updated?.effect).toEqual({ kind: 'set-session-options', model: 'deepseek-v5' })
+    // Session switching does not rewrite the user's default config.
     const saved = JSON.parse(readFileSync(join(home, '.ast', 'config.json'), 'utf8')) as {
       models: { defaultModel: string }
     }
-    expect(saved.models.defaultModel).toBe('deepseek-v5')
+    expect(saved.models.defaultModel).toBe('deepseek-v4-flash')
+
+    const cleared = await executeSlashCommand('/model default', context({ workspace, home, env, model: 'deepseek-v4-flash' }))
+    expect(cleared?.effect).toEqual({ kind: 'set-session-options', model: null })
+    expect(cleared?.text).toContain('已恢复默认模型')
 
     const missing = await executeSlashCommand('/model', context({ workspace, home: tempDir(), env: {} }))
-    expect(missing?.kind).toBe('error')
+    expect(missing?.kind).toBe('info')
     expect(missing?.text).toContain('ast config')
+  })
+
+  it('/effort sets, lists and clears the reasoning effort', async () => {
+    const listed = await executeSlashCommand('/effort', context())
+    expect(listed?.kind).toBe('info')
+    expect(listed?.text).toContain('默认（模型默认）')
+    expect(listed?.text).toContain('off / low / high / max')
+
+    const set = await executeSlashCommand('/effort high', context())
+    expect(set?.kind).toBe('info')
+    expect(set?.text).toContain('已设置思考强度：high')
+    expect(set?.effect).toEqual({ kind: 'set-session-options', effort: 'high' })
+
+    const cleared = await executeSlashCommand('/effort default', context())
+    expect(cleared?.effect).toEqual({ kind: 'set-session-options', effort: null })
+
+    const invalid = await executeSlashCommand('/effort turbo', context())
+    expect(invalid?.kind).toBe('error')
+    expect(invalid?.text).toContain('未知思考强度')
   })
 
   it('/config shows effective config with sources and an edit hint', async () => {
@@ -333,12 +361,120 @@ describe('M4 slash commands', () => {
     expect(result?.text).not.toContain('只读检查')
   })
 
-  it('/cost stays callable with an honest not-implemented message though it is hidden from help/menu', async () => {
-    const result = await executeSlashCommand('/cost', context())
-    expect(result?.kind).toBe('info')
-    expect(result?.text).toContain('不记录 token 用量与费用')
-    expect(result?.text).toContain(CLI_ERROR_CODES.AST_NOT_IMPLEMENTED)
+  it('/context and /cost report persisted live token usage and help lists them', async () => {
+    const empty = await executeSlashCommand('/cost', context())
+    expect(empty?.kind).toBe('info')
+    expect(empty?.text).toContain('尚无 token 用量')
+    const emptyContext = await executeSlashCommand('/context', context())
+    expect(emptyContext?.kind).toBe('info')
+    expect(emptyContext?.text).toContain('尚无上下文用量')
+
+    const usage = {
+      roles: {
+        ceo: {
+          inputTokens: 1651,
+          outputTokens: 768,
+          cacheReadTokens: 5248,
+          cacheWriteTokens: 0,
+          reasoningTokens: 0,
+          totalTokens: 7667,
+          requests: 1,
+          contextTokens: 6899,
+          contextWindow: 128000,
+          model: 'deepseek-v4-flash',
+        },
+      },
+      totals: {
+        inputTokens: 1651,
+        outputTokens: 768,
+        cacheReadTokens: 5248,
+        cacheWriteTokens: 0,
+        reasoningTokens: 0,
+        totalTokens: 7667,
+        requests: 1,
+        contextTokens: 6899,
+      },
+    }
+    const usageContext = context({ session: { ...makeSession({}), usage } })
+    const contextResult = await executeSlashCommand('/context', usageContext)
+    expect(contextResult?.kind).toBe('info')
+    expect(contextResult?.text).toContain('6,899 / 128,000（5.4%）')
+    expect(contextResult?.text).toContain('deepseek-v4-flash')
+    const costResult = await executeSlashCommand('/cost', usageContext)
+    expect(costResult?.kind).toBe('info')
+    expect(costResult?.text).toContain('合计 7,667（1 次请求）')
+    expect(costResult?.text).toContain('不估算')
+
     const help = await executeSlashCommand('/help', context())
-    expect(help?.text).not.toContain('/cost')
+    expect(help?.text).toContain('/cost')
+    expect(help?.text).toContain('/context')
+  })
+
+  it('/rewind lists user turns and rolls the conversation back to before turn N', async () => {
+    const base = tempDir()
+    const store = new SessionStore(join(base, 'sessions'))
+    const saved = store.save({
+      ...makeSession({}),
+      id: 'chat-rewind',
+      messages: [
+        { id: 'u1', role: 'user', text: '第一轮问题', at: '2026-12-23T00:00:00.000Z' },
+        { id: 'a1', role: 'assistant', text: '第一轮回答', at: '2026-12-23T00:00:04.000Z', agent: 'ceo' },
+        { id: 'u2', role: 'user', text: '第二轮问题', at: '2026-12-23T00:01:00.000Z' },
+        { id: 'a2', role: 'assistant', text: '第二轮回答', at: '2026-12-23T00:01:05.000Z', agent: 'cto' },
+      ],
+      runs: [
+        { runId: 'run-1', goal: '第一轮问题', mode: 'mock', startedAt: '2026-12-23T00:00:00.000Z', status: 'succeeded', agent: 'ceo' },
+        { runId: 'run-2', goal: '第二轮问题', mode: 'mock', startedAt: '2026-12-23T00:01:00.000Z', status: 'succeeded', agent: 'cto' },
+      ],
+      agentSessions: { ceo: 'session-1', cto: 'session-2' },
+      agentSeen: { ceo: 2, cto: 4 },
+    })
+    const listed = await executeSlashCommand('/rewind', context({ session: saved, sessionStore: store }))
+    expect(listed?.kind).toBe('info')
+    expect(listed?.text).toContain('第一轮问题')
+    expect(listed?.text).toContain('第二轮问题')
+    expect(listed?.text).toContain('/rewind <N>')
+
+    const beforeSecond = await executeSlashCommand('/rewind 2', context({ session: saved, sessionStore: store }))
+    expect(beforeSecond?.kind).toBe('info')
+    expect(beforeSecond?.text).toContain('已回到第 2 轮之前')
+    expect(beforeSecond?.text).toContain('工作区文件不会回退')
+    expect(beforeSecond?.effect?.kind).toBe('switch-session')
+    if (beforeSecond?.effect?.kind === 'switch-session') {
+      expect(beforeSecond.effect.resetChat).toBe(true)
+      expect(beforeSecond.effect.session.messages.map((message) => message.text)).toEqual(['第一轮问题', '第一轮回答'])
+      expect(beforeSecond.effect.session.runs.map((run) => run.runId)).toEqual(['run-1'])
+      expect(beforeSecond.effect.session.agentSessions).toEqual({})
+      expect(beforeSecond.effect.session.agentSeen).toEqual({})
+    }
+    const persisted = store.load('chat-rewind').session
+    expect(persisted.messages).toHaveLength(2)
+
+    const invalid = await executeSlashCommand('/rewind 9', context({ session: saved, sessionStore: store }))
+    expect(invalid?.kind).toBe('error')
+    expect(invalid?.text).toContain('未知轮次')
+  })
+
+  it('/monitor reports the active run and queued count', async () => {
+    const idle = await executeSlashCommand('/monitor', context())
+    expect(idle?.kind).toBe('info')
+    expect(idle?.text).toContain('当前没有运行中的任务')
+    const running = await executeSlashCommand(
+      '/monitor',
+      context({
+        runtime: {
+          busy: true,
+          runId: 'run-live',
+          agent: 'ceo',
+          startedAt: Date.now() - 12_000,
+          activity: '委派 · CEO → CTO',
+          queued: 2,
+        },
+      }),
+    )
+    expect(running?.kind).toBe('info')
+    expect(running?.text).toContain('● 运行中 · ceo')
+    expect(running?.text).toContain('活动：委派 · CEO → CTO')
+    expect(running?.text).toContain('排队：2 条')
   })
 })

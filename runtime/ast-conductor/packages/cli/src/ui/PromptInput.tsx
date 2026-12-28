@@ -46,9 +46,9 @@ const CANDIDATE_SEPARATOR_WIDTH = 2
 const ELLIPSIS = '…'
 const NO_MATCH_MESSAGE = '无匹配命令/角色'
 
-/** While a turn runs the draft stays editable, but no row shows the reverse-video cursor. */
-export function promptCursorActive(busy: boolean, rowIndex: number, cursorRow: number): boolean {
-  return !busy && rowIndex === cursorRow
+/** The draft stays editable while a turn runs (typed text queues as a follow-up). */
+export function promptCursorActive(_busy: boolean, rowIndex: number, cursorRow: number): boolean {
+  return rowIndex === cursorRow
 }
 
 interface CandidateWindowItem {
@@ -308,9 +308,8 @@ export function PromptInput({
       }
       const action = inputActionForKey(input, key, completion, wrapWidth)
       if (action === null) return
-      // Type-ahead stays editable while a turn runs, but Enter must not submit
-      // or clear the draft: App rejects busy submissions after the fact.
-      if (busy && action.type === 'enter') return
+      // Enter while busy submits the draft to App, which queues it behind the
+      // active turn instead of interrupting it.
       onAction(action)
     },
     { isActive: active },

@@ -23,6 +23,8 @@ import {
   type ChatMode,
   type ChatRunRecord,
   type ChatSession,
+  type ChatUsageRecord,
+  type ChatUsageState,
   type SessionStore,
 } from '../sessions/store.js'
 import {
@@ -32,6 +34,9 @@ import {
 } from './agent-index.js'
 import { renderEffectiveReport } from './config.js'
 import { loadEffectiveModelConfig, serializeEffectiveModels } from './config-inspect.js'
+import { AST_REASONING_EFFORT_LEVELS } from '@ast/runtime-dsh/provider-config'
+import { loadMcpServers } from '@ast/runtime-dsh/mcp-config'
+import { listLocalSkillIds } from '@ast/runtime-dsh/skill-provider'
 import { resolveConfigTarget, setModelConfigValue } from './config-store.js'
 import { buildDoctorReport, renderDoctorReport, type PartialDoctorDeps } from './doctor.js'
 import { copyAssistantReply } from './chat-copy.js'
@@ -71,18 +76,24 @@ export const COMMAND_METADATA = [
   { name: '/skills', args: '', description: '查看技能加载', compact: '技能加载', group: '查看' },
   { name: '/memory', args: '', description: '查看待审候选记忆', compact: '待审记忆', group: '查看' },
   { name: '/receipt', args: '', description: '查看最近一次运行回执', compact: '最近回执', group: '查看' },
-  { name: '/copy', args: '[N]', description: '复制倒数第 N 条回答（默认最近一条）', compact: '复制回答', group: '会话' },
+  { name: '/copy', args: '[N]', description: '复制倒数第 N 条回答', compact: '复制回答', group: '会话' },
   { name: '/clear', args: '', description: '清屏（保留记录）', compact: '清屏', group: '会话' },
   { name: '/new', args: '', description: '新建会话', compact: '新会话', group: '会话' },
   { name: '/resume', args: '[id]', description: '恢复会话', compact: '恢复', group: '会话' },
   { name: '/history', args: '[n]', description: '查看最近消息', compact: '最近消息', group: '会话' },
   { name: '/export', args: '[path]', description: '导出当前会话为 Markdown', compact: '导出 Markdown', group: '会话' },
-  { name: '/model', args: '[name]', description: '查看或设置模型（下次启动生效）', compact: '设模型', group: '配置' },
+  { name: '/model', args: '[name]', description: '查看或切换当前会话模型', compact: '切换模型', group: '配置' },
   { name: '/config', args: '', description: '查看生效配置', compact: '查看配置', group: '配置' },
   { name: '/doctor', args: '', description: '环境诊断', compact: '诊断', group: '配置' },
   { name: '/shortcuts', args: '', description: '查看快捷键', compact: '快捷键', group: '帮助' },
   { name: '/help', args: '', description: '帮助', compact: '帮助', group: '帮助' },
   { name: '/quit', args: '', description: '退出（有运行任务时先取消）', compact: '退出（先取消任务）', group: '帮助' },
+  { name: '/rewind', args: '[N]', description: '回到第 N 轮之前（不改文件）', compact: '回退对话', group: '会话' },
+  { name: '/effort', args: '[level]', description: '查看或设置思考强度', compact: '思考强度', group: '配置' },
+  { name: '/monitor', args: '', description: '查看当前运行状态', compact: '运行状态', group: '查看' },
+  { name: '/context', args: '', description: '查看上下文用量与窗口', compact: '上下文用量', group: '查看' },
+  { name: '/cost', args: '', description: '查看会话 token 用量', compact: 'token 用量', group: '查看' },
+  { name: '/mcp', args: '', description: '查看已配置 MCP 服务器', compact: 'MCP 服务器', group: '配置' },
 ] as const satisfies readonly CommandMetadata[]
 
 export type SlashCommandName = (typeof COMMAND_METADATA)[number]['name']
@@ -118,9 +129,17 @@ export type ChatCommandEffect =
       readonly resumed: boolean
       /** Session switches start from an empty viewport, like /clear. */
       readonly clear: true
+      /** Drop live dsh bindings before using the session (rewind). */
+      readonly resetChat?: true
     }
   | { readonly kind: 'set-agent'; readonly agent: string }
   | { readonly kind: 'start-turn'; readonly agent: string; readonly message: string }
+  | {
+      readonly kind: 'set-session-options'
+      /** `null` clears the override; undefined leaves it unchanged. */
+      readonly model?: string | null
+      readonly effort?: string | null
+    }
 
 export interface ChatCommandResult {
   readonly command: string
@@ -147,6 +166,19 @@ export interface ChatCommandContext {
   readonly columns?: number | undefined
   /** Clipboard writer override (tests inject a fake instead of spawning pbcopy/xclip). */
   readonly clipboard?: ClipboardFn | undefined
+  /** Live runtime snapshot for /monitor. */
+  readonly runtime?: ChatRuntimeSnapshot | undefined
+  /** In-memory token usage reader (falls back to session.usage). */
+  readonly getChatUsage?: (() => ChatUsageState | undefined) | undefined
+}
+
+export interface ChatRuntimeSnapshot {
+  readonly busy: boolean
+  readonly runId?: string | undefined
+  readonly agent?: string | undefined
+  readonly startedAt?: number | undefined
+  readonly activity?: string | undefined
+  readonly queued: number
 }
 
 /**
@@ -157,14 +189,14 @@ export interface ChatCommandContext {
 const HELP_ROW_GROUPS: readonly (readonly SlashCommandName[])[] = [
   ['/agent', '/ceo'],
   ['/ask'],
-  ['/route', '/team'],
-  ['/skills', '/memory'],
-  ['/receipt', '/copy'],
-  ['/clear', '/new'],
+  ['/route', '/team', '/monitor'],
+  ['/context', '/cost', '/skills'],
+  ['/memory', '/receipt'],
+  ['/copy', '/clear', '/new'],
   ['/resume', '/history'],
-  ['/export'],
-  ['/model', '/config'],
-  ['/doctor'],
+  ['/export', '/rewind'],
+  ['/model', '/effort'],
+  ['/config', '/doctor', '/mcp'],
   ['/shortcuts'],
   ['/help', '/quit'],
 ]
@@ -252,16 +284,27 @@ export function formatHelp(columns = HELP_DEFAULT_WIDTH): string {
   const width = Math.max(20, Math.floor(columns))
   const lines = [HELP_HEADING]
   if (width < HELP_STACK_BELOW_WIDTH) {
-    for (const row of HELP_ROWS) {
-      const commands = row.map((entry) => commandUsage(entry)).join(' · ')
-      const descriptions = row
-        .map((entry) => entry.compact)
-        .filter((part) => part.length > 0)
-      const content = descriptions.length > 0 ? `${commands} ${descriptions.join('、')}` : commands
-      const rowLines = wrapHelpText(content, width - 2, width - 4)
-      lines.push(`  ${rowLines[0] ?? ''}`)
-      for (const continuation of rowLines.slice(1)) lines.push(`    ${continuation}`)
+    // Narrow terminals get a compact packed command list (no descriptions) so
+    // the full table fits inside a small viewport without long continuations.
+    const budget = Math.max(8, width - 2)
+    const tokens = COMMAND_METADATA.map((entry) => commandUsage(entry))
+    let current = ''
+    for (const token of tokens) {
+      const candidate = current.length === 0 ? token : `${current} · ${token}`
+      if (displayWidth(candidate) <= budget) {
+        current = candidate
+        continue
+      }
+      if (current.length > 0) {
+        lines.push(`  ${current}`)
+        current = token
+        continue
+      }
+      const chunks = wrapDisplayLines(token, budget)
+      for (const chunk of chunks.slice(0, -1)) lines.push(`  ${chunk}`)
+      current = chunks[chunks.length - 1] ?? ''
     }
+    if (current.length > 0) lines.push(`  ${current}`)
   } else {
     const rendered = HELP_ROWS.map((row) => ({
       command: row.map((entry) => commandUsage(entry)).join(' · '),
@@ -446,7 +489,11 @@ function newSessionResult(command: string, context: ChatCommandContext): ChatCom
       mode: context.mode ?? context.session.mode,
       activeAgent: context.manifest.hierarchy.coordinator,
     })
-    const saved = store.save(created)
+    const saved = store.save({
+      ...created,
+      ...(context.session.model !== undefined ? { model: context.session.model } : {}),
+      ...(context.session.effort !== undefined ? { effort: context.session.effort } : {}),
+    })
     return {
       command,
       kind: 'info',
@@ -571,42 +618,250 @@ function exportResult(command: string, args: readonly string[], context: ChatCom
   }
 }
 
+function configDefaultModel(context: ChatCommandContext): string | undefined {
+  const report = loadEffectiveModelConfig({
+    cwd: configWorkspaceOf(context),
+    home: homeOf(context),
+    env: envOf(context),
+  })
+  return report.models?.defaultModel ?? context.model
+}
+
 function modelResult(command: string, args: readonly string[], context: ChatCommandContext): ChatCommandResult {
-  const env = envOf(context)
-  const home = homeOf(context)
-  const workspace = configWorkspaceOf(context)
+  const defaultModel = configDefaultModel(context)
+  const override = context.session.model
   if (args.length > 0) {
-    const model = args.join(' ')
-    try {
-      const target = resolveConfigTarget({ workspace, cwd: workspace, home, env })
-      const result = setModelConfigValue('models.defaultModel', model, { target, env })
+    const raw = args.join(' ').trim()
+    if (raw.length === 0) {
+      return { command, kind: 'error', text: `用法：/model <模型名> [${AST_ERROR_CODES.AST_SCHEMA_INVALID}]` }
+    }
+    const lowered = raw.toLowerCase()
+    if (['default', 'reset', 'auto', '默认'].includes(lowered)) {
       return {
         command,
         kind: 'info',
-        text: result.changed
-          ? `已写入 ${result.displayPath}：defaultModel = ${model}；下次启动生效`
-          : `defaultModel 已是 ${model}`,
+        text: `已恢复默认模型${defaultModel !== undefined ? `：${defaultModel}` : ''}（下一回合生效）`,
+        effect: { kind: 'set-session-options', model: null },
       }
-    } catch (error) {
-      return { command, kind: 'error', text: `写入模型失败：${formatErrorLine(error)}` }
+    }
+    return {
+      command,
+      kind: 'info',
+      text: `已切换当前会话模型：${raw}（下一回合生效）`,
+      effect: { kind: 'set-session-options', model: raw },
     }
   }
-  const report = loadEffectiveModelConfig({ cwd: workspace, home, env })
-  const serialized = serializeEffectiveModels(report)
   const lines: string[] = []
-  if (context.model !== undefined) lines.push(`当前模型：${context.model}`)
+  const current = override ?? defaultModel ?? context.model ?? '(未知)'
+  lines.push(`当前模型：${current}${override !== undefined ? '（会话覆盖）' : defaultModel !== undefined ? '（配置默认）' : ''}`)
+  const report = loadEffectiveModelConfig({
+    cwd: configWorkspaceOf(context),
+    home: homeOf(context),
+    env: envOf(context),
+  })
+  const serialized = serializeEffectiveModels(report)
   if (serialized !== null) {
-    if (serialized.defaultModel !== context.model) lines.push(`defaultModel：${serialized.defaultModel}`)
+    const names = [...new Set([serialized.defaultModel, ...Object.values(serialized.roleModels)])]
+    lines.push(`配置默认：${serialized.defaultModel}`)
+    if (names.length > 0) lines.push(`可用模型：${names.join(', ')}`)
     const roles = Object.entries(serialized.roleModels)
-    lines.push(`roleModels：${roles.length > 0 ? roles.map(([role, model]) => `${role}=${model}`).join(', ') : '(none)'}`)
-    lines.push(`配置来源：${report.displayPaths.length > 0 ? report.displayPaths.join(' + ') : '(none)'}`)
-    lines.push(`apiKeyEnv：${serialized.apiKeyEnv}（${serialized.apiKeyStatus}）`)
-  } else if (lines.length > 0) {
-    lines.push('模型配置：未找到；运行 ast config 配置')
+    if (roles.length > 0) lines.push(`角色模型：${roles.map(([role, model]) => `${role}=${model}`).join(', ')}`)
   } else {
-    return { command, kind: 'error', text: '未找到模型配置；运行 ast config 配置。' }
+    lines.push('模型配置：未找到；运行 ast config 配置。')
   }
+  lines.push(`思考强度：${context.session.effort ?? '默认（模型默认）'}`)
+  lines.push('用法：/model <模型名>；/model default 恢复配置默认')
   return { command, kind: 'info', text: lines.join('\n') }
+}
+
+function effortResult(command: string, args: readonly string[], context: ChatCommandContext): ChatCommandResult {
+  const levels = AST_REASONING_EFFORT_LEVELS
+  const current = context.session.effort
+  if (args.length > 1) {
+    return {
+      command,
+      kind: 'error',
+      text: `用法：/effort <level|default> [${AST_ERROR_CODES.AST_SCHEMA_INVALID}]`,
+    }
+  }
+  if (args.length === 1) {
+    const raw = (args[0] ?? '').trim().toLowerCase()
+    if (['default', 'auto', 'reset', '默认'].includes(raw)) {
+      return {
+        command,
+        kind: 'info',
+        text: '已恢复默认思考强度（模型默认，下一回合生效）',
+        effect: { kind: 'set-session-options', effort: null },
+      }
+    }
+    if (!(levels as readonly string[]).includes(raw)) {
+      return {
+        command,
+        kind: 'error',
+        text: `未知思考强度：${raw} [${AST_ERROR_CODES.AST_SCHEMA_INVALID}]；可选：${levels.join(' / ')}`,
+      }
+    }
+    return {
+      command,
+      kind: 'info',
+      text: `已设置思考强度：${raw}（下一回合生效）`,
+      effect: { kind: 'set-session-options', effort: raw },
+    }
+  }
+  return {
+    command,
+    kind: 'info',
+    text: [
+      `思考强度：${current ?? '默认（模型默认）'}`,
+      `可选：${levels.join(' / ')}`,
+      '用法：/effort <level>；/effort default 恢复模型默认',
+    ].join('\n'),
+  }
+}
+
+function formatTokenCount(value: number): string {
+  return Math.round(value).toLocaleString('en-US')
+}
+
+function formatUsageLine(role: string, usage: ChatUsageRecord): string {
+  const windowText = usage.contextWindow !== undefined ? ` / ${formatTokenCount(usage.contextWindow)}` : ''
+  const percent =
+    usage.contextWindow !== undefined && usage.contextWindow > 0
+      ? `（${((usage.contextTokens / usage.contextWindow) * 100).toFixed(1)}%）`
+      : ''
+  const model = usage.model !== undefined ? ` · ${usage.model}` : ''
+  return `${role}：上下文 ${formatTokenCount(usage.contextTokens)}${windowText}${percent} · 累计输入 ${formatTokenCount(usage.inputTokens)} · 输出 ${formatTokenCount(usage.outputTokens)}${model}`
+}
+
+function usageOf(context: ChatCommandContext): ChatUsageState | undefined {
+  const live = context.getChatUsage?.()
+  if (live !== undefined && (live.totals.requests > 0 || Object.keys(live.roles).length > 0)) return live
+  return context.session.usage
+}
+
+function contextResult(command: string, context: ChatCommandContext): ChatCommandResult {
+  const usage = usageOf(context)
+  const entries = usage === undefined ? [] : Object.entries(usage.roles)
+  if (usage === undefined || entries.length === 0) {
+    return { command, kind: 'info', text: '尚无上下文用量；先发送一条消息。' }
+  }
+  const active = context.session.activeAgent
+  entries.sort(([left], [right]) => (left === active ? -1 : right === active ? 1 : left.localeCompare(right)))
+  return {
+    command,
+    kind: 'info',
+    text: ['上下文用量（最近一次请求的输入 token）：', ...entries.map(([role, record]) => `- ${formatUsageLine(role, record)}`)].join('\n'),
+  }
+}
+
+function costResult(command: string, context: ChatCommandContext): ChatCommandResult {
+  const usage = usageOf(context)
+  if (usage === undefined || usage.totals.requests === 0) {
+    return { command, kind: 'info', text: '尚无 token 用量；先发送一条消息。' }
+  }
+  const t = usage.totals
+  const lines = [
+    `本会话 token：输入 ${formatTokenCount(t.inputTokens)} · 输出 ${formatTokenCount(t.outputTokens)} · 缓存读 ${formatTokenCount(t.cacheReadTokens)} · 缓存写 ${formatTokenCount(t.cacheWriteTokens)} · 推理 ${formatTokenCount(t.reasoningTokens)} · 合计 ${formatTokenCount(t.totalTokens)}（${t.requests} 次请求）`,
+  ]
+  const entries = Object.entries(usage.roles)
+  if (entries.length > 1) {
+    lines.push('按角色：')
+    for (const [role, record] of entries) {
+      lines.push(
+        `- ${role}：输入 ${formatTokenCount(record.inputTokens)} · 输出 ${formatTokenCount(record.outputTokens)} · 合计 ${formatTokenCount(record.totalTokens)}（${record.requests} 次）`,
+      )
+    }
+  }
+  lines.push('费用取决于模型定价，当前不估算。')
+  return { command, kind: 'info', text: lines.join('\n') }
+}
+
+function formatElapsed(ms: number): string {
+  const totalSeconds = Math.max(0, Math.floor(ms / 1000))
+  const minutes = Math.floor(totalSeconds / 60)
+  const seconds = totalSeconds % 60
+  return minutes > 0 ? `${minutes}m${String(seconds).padStart(2, '0')}s` : `${seconds}s`
+}
+
+function monitorResult(command: string, context: ChatCommandContext): ChatCommandResult {
+  const runtime = context.runtime
+  if (runtime === undefined || !runtime.busy) {
+    return { command, kind: 'info', text: '当前没有运行中的任务。' }
+  }
+  const startedAt = runtime.startedAt ?? Date.now()
+  const lines = [
+    `● 运行中 · ${runtime.agent ?? context.session.activeAgent ?? 'ceo'} · ${formatElapsed(Date.now() - startedAt)}`,
+  ]
+  if (runtime.activity !== undefined && runtime.activity.trim().length > 0) lines.push(`活动：${runtime.activity}`)
+  if (runtime.queued > 0) lines.push(`排队：${runtime.queued} 条`)
+  if (runtime.runId !== undefined) lines.push(`运行：${runtime.runId}`)
+  return { command, kind: 'info', text: lines.join('\n') }
+}
+
+function userTurnMessages(session: ChatSession): readonly { readonly index: number; readonly text: string; readonly at: string }[] {
+  const turns: { index: number; text: string; at: string }[] = []
+  for (let index = 0; index < session.messages.length; index += 1) {
+    const message = session.messages[index]
+    if (message !== undefined && message.role === 'user') {
+      turns.push({ index, text: message.text, at: message.at })
+    }
+  }
+  return turns
+}
+
+function rewindResult(command: string, args: readonly string[], context: ChatCommandContext): ChatCommandResult {
+  const turns = userTurnMessages(context.session)
+  if (turns.length === 0) {
+    return { command, kind: 'info', text: '当前会话没有可回退的对话。' }
+  }
+  if (args.length > 1) {
+    return { command, kind: 'error', text: `用法：/rewind [N] [${AST_ERROR_CODES.AST_SCHEMA_INVALID}]` }
+  }
+  if (args.length === 0) {
+    const lines = [`可回退对话（共 ${turns.length} 轮）：`]
+    turns.forEach((turn, offset) => {
+      const oneLine = turn.text.replace(/\s+/g, ' ').trim()
+      lines.push(`${offset + 1}. ${formatTimestamp(turn.at)} · ${truncate(oneLine, 80)}`)
+    })
+    lines.push('用法：/rewind <N> 回到第 N 轮之前（保留前 N-1 轮）；工作区文件不会回退。')
+    return { command, kind: 'info', text: lines.join('\n') }
+  }
+  if (context.sessionStore === undefined) {
+    return unsupported(command, '当前上下文不支持回退会话')
+  }
+  const raw = args[0] ?? ''
+  if (!/^\d+$/.test(raw) || Number(raw) < 1 || Number(raw) > turns.length) {
+    return {
+      command,
+      kind: 'error',
+      text: `未知轮次：${raw} [${AST_ERROR_CODES.AST_SCHEMA_INVALID}]；用 /rewind 查看可回退轮次`,
+    }
+  }
+  const turnNumber = Number(raw)
+  const cut = turns[turnNumber - 1]!
+  const cutAt = cut.at
+  const next: ChatSession = {
+    ...context.session,
+    messages: context.session.messages.slice(0, cut.index),
+    runs: context.session.runs.filter((run) => run.startedAt < cutAt),
+    approvals: context.session.approvals.filter((approval) => approval.at < cutAt),
+    events: context.session.events.filter((event) => event.at < cutAt),
+    agentSessions: {},
+    agentSeen: {},
+    updatedAt: new Date().toISOString(),
+  }
+  let saved: ChatSession
+  try {
+    saved = context.sessionStore.save(next)
+  } catch (error) {
+    return { command, kind: 'error', text: `保存会话失败：${formatErrorLine(error)}` }
+  }
+  return {
+    command,
+    kind: 'info',
+    text: `已回到第 ${turnNumber} 轮之前（保留 ${turnNumber - 1} 轮、${saved.messages.length} 条消息）；后续对话使用新会话上下文，工作区文件不会回退。`,
+    effect: { kind: 'switch-session', session: saved, resumed: false, clear: true, resetChat: true },
+  }
 }
 
 function configResult(command: string, context: ChatCommandContext): ChatCommandResult {
@@ -626,10 +881,15 @@ function configResult(command: string, context: ChatCommandContext): ChatCommand
     const detail = issues.map((issue) => `${issue.source}：${issue.message}`).join('；')
     return { command, kind: 'error', text: `模型配置无效：${detail} [${firstCode}]` }
   }
+  const sessionLine = [
+    `当前会话：模型=${context.session.model ?? serialized.defaultModel}${context.session.model !== undefined ? '（会话覆盖）' : '（配置默认）'}`,
+    `思考强度=${context.session.effort ?? '默认（模型默认）'}`,
+    `角色=${currentAgentOf(context)}`,
+  ].join(' · ')
   return {
     command,
     kind: 'info',
-    text: `${renderEffectiveReport(report, serialized)}\n修改：ast config set <key> <value>`,
+    text: `${renderEffectiveReport(report, serialized)}\n${sessionLine}\n修改：ast config set <key> <value>`,
   }
 }
 
@@ -796,13 +1056,43 @@ export async function executeSlashCommand(
     case 'skills': {
       const run = lastRun(context.session)
       const tasks = run?.tasks ?? []
+      const local = listLocalSkillIds(workspaceOf(context))
+      const localLine = local.length > 0 ? [`本地 skills：${local.join(', ')}`] : []
       if (tasks.length === 0) {
-        return { command: '/skills', kind: 'info', text: formatSkillsUsageLines(tasks).join('\n') }
+        return { command: '/skills', kind: 'info', text: [...formatSkillsUsageLines(tasks), ...localLine].join('\n') }
       }
       return {
         command: '/skills',
         kind: 'info',
-        text: [`技能加载（${run?.runId ?? ''}）：`, ...formatSkillsUsageLines(tasks)].join('\n'),
+        text: [`技能加载（${run?.runId ?? ''}）：`, ...formatSkillsUsageLines(tasks), ...localLine].join('\n'),
+      }
+    }
+    case 'mcp': {
+      try {
+        const loaded = loadMcpServers({
+          workspace: configWorkspaceOf(context),
+          home: homeOf(context),
+          env: envOf(context),
+        })
+        const entries = Object.entries(loaded.servers).sort(([a], [b]) => a.localeCompare(b))
+        if (entries.length === 0) {
+          return {
+            command: '/mcp',
+            kind: 'info',
+            text: '尚未配置 MCP 服务器；用 ast mcp add <name> ... 添加（详见 ast mcp --help）。',
+          }
+        }
+        const lines = [`MCP 服务器（${entries.length}）：`]
+        for (const [name, server] of entries) {
+          const detail =
+            server.transport === 'stdio'
+              ? `stdio · ${server.command}${server.args?.length ? ` ${server.args.join(' ')}` : ''}`
+              : `streamable-http · ${server.url}`
+          lines.push(`- ${name} · ${detail} · ${loaded.origins[name] ?? ''}`)
+        }
+        return { command: '/mcp', kind: 'info', text: lines.join('\n') }
+      } catch (error) {
+        return { command: '/mcp', kind: 'error', text: `读取 MCP 配置失败：${formatErrorLine(error)}` }
       }
     }
     case 'memory': {
@@ -876,18 +1166,22 @@ export async function executeSlashCommand(
       return historyResult('/history', context.session, parsed.args)
     case 'export':
       return exportResult('/export', parsed.args, context)
+    case 'rewind':
+      return rewindResult('/rewind', parsed.args, context)
     case 'model':
       return modelResult('/model', parsed.args, context)
+    case 'effort':
+      return effortResult('/effort', parsed.args, context)
+    case 'context':
+      return contextResult('/context', context)
+    case 'cost':
+      return costResult('/cost', context)
+    case 'monitor':
+      return monitorResult('/monitor', context)
     case 'config':
       return configResult('/config', context)
     case 'doctor':
       return doctorResult('/doctor', context)
-    case 'cost':
-      return {
-        command: '/cost',
-        kind: 'info',
-        text: `当前版本不记录 token 用量与费用，无法提供 /cost。[${CLI_ERROR_CODES.AST_NOT_IMPLEMENTED}]`,
-      }
     default:
       return unknownCommand(parsed.name)
   }

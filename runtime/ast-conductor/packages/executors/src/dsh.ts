@@ -130,7 +130,7 @@ interface DshExecutorSessionState {
   forwarder: Promise<void> | undefined
 }
 
-function mapSessionEvent(event: DshSessionEvent): ExecutorEventPayload {
+function mapSessionEvent(event: DshSessionEvent): ExecutorEventPayload | undefined {
   switch (event.type) {
     case 'status':
       return {
@@ -172,6 +172,9 @@ function mapSessionEvent(event: DshSessionEvent): ExecutorEventPayload {
         ...(event.retryable !== undefined ? { retryable: event.retryable } : {}),
         ...(event.details !== undefined ? { details: event.details } : {}),
       }
+    case 'usage':
+    case 'context':
+      return undefined
   }
 }
 
@@ -438,6 +441,7 @@ export class DshExecutor implements ExecutorAdapter {
     try {
       for await (const event of state.dsh.events()) {
         const payload = mapSessionEvent(event)
+        if (payload === undefined) continue
         const envelope: ExecutorEvent = {
           ...payload,
           sessionId: state.session.id,

@@ -20,8 +20,10 @@
     "./package.json": "./package.json",
     "./plugin": "./src/plugin.mjs",
     "./provider-config": "./src/provider-config.ts",
+    "./mcp-config": "./src/mcp-config.ts",
     "./session": "./src/session.ts",
-    "./skill-provider": "./src/skill-provider.ts"
+    "./skill-provider": "./src/skill-provider.ts",
+    "./web-search": "./src/web-search-bing.mjs"
   },
   "dsh": {
     "manifestVersion": 1,

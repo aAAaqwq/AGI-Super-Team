@@ -98,8 +98,10 @@ describe('COMMAND_METADATA single source', () => {
     expect(wide?.text).toContain('Ctrl-C 取消当前回合')
     expect(wide?.text).not.toContain('直接输入任务')
     expect(wide?.text).not.toContain('/shortcuts 查看快捷键')
-    expect(wide?.text).not.toContain('/cost')
-    expect(SLASH_COMMANDS as readonly string[]).not.toContain('/cost')
+    expect(SLASH_COMMANDS as readonly string[]).toContain('/cost')
+    expect(SLASH_COMMANDS as readonly string[]).toContain('/context')
+    expect(SLASH_COMMANDS as readonly string[]).toContain('/rewind')
+    expect(SLASH_COMMANDS as readonly string[]).toContain('/effort')
     expect(wide?.text).toBe(formatHelp(100))
 
     const narrow = formatHelp(46)

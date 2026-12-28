@@ -646,13 +646,15 @@ function ItemRow({
       )
     case 'user': {
       const marker = '› '
+      const markerColor = item.queued === true ? UI_COLORS.secondary : UI_COLORS.brand
+      const textColor = item.queued === true ? UI_COLORS.secondary : UI_COLORS.text
       if (compact) {
         const shown = truncateDisplay(oneLine(item.text), Math.max(1, width - displayWidth(marker)))
         return (
           <Row spaced={spaced}>
             <Text>
-              <Text color={UI_COLORS.brand}>{marker}</Text>
-              <Text color={UI_COLORS.text}>{shown}</Text>
+              <Text color={markerColor}>{marker}</Text>
+              <Text color={textColor} dimColor={item.queued === true}>{shown}</Text>
             </Text>
           </Row>
         )
@@ -664,8 +666,8 @@ function ItemRow({
           <Box flexDirection="column">
             {lines.map((line, index) => (
               <Text key={`${item.id}:${index}`}>
-                <Text color={UI_COLORS.brand}>{index === 0 ? marker : continuation}</Text>
-                <Text color={UI_COLORS.text}>{line}</Text>
+                <Text color={markerColor}>{index === 0 ? marker : continuation}</Text>
+                <Text color={textColor} dimColor={item.queued === true}>{line}</Text>
               </Text>
             ))}
           </Box>

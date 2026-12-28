@@ -47,6 +47,8 @@ export interface DelegateServerOptions {
   readonly path?: string
   readonly tool?: DelegateToolDefinition
   readonly clock?: () => Date
+  /** Whitespace keep-alive interval while a slow tools/call response is open. */
+  readonly keepAliveMs?: number
 }
 
 export interface DelegateHttpRecord {
@@ -70,6 +72,7 @@ const DEFAULT_PROTOCOL_VERSION = '2025-06-18'
 const SERVER_NAME = 'ast-delegate'
 const SERVER_VERSION = '0.1.0'
 const MAX_BODY_BYTES = 4 * 1024 * 1024
+const DEFAULT_KEEP_ALIVE_MS = 20_000
 const INSTRUCTIONS =
   'AST Conductor delegation MCP server. Call ast_delegate to hand specialist work to C-suite roles; answer simple questions directly without delegating.'
 
@@ -152,6 +155,7 @@ export class DelegateServer {
   private readonly tool: DelegateToolDefinition
   private readonly clock: () => Date
   private readonly handlerImpl: DelegateToolHandler
+  private readonly keepAliveMs: number
   private closed = false
   private readonly inFlight = new Set<Promise<void>>()
 
@@ -171,6 +175,10 @@ export class DelegateServer {
     this.tool = tool
     this.clock = options.clock ?? (() => new Date())
     this.handlerImpl = options.handler
+    this.keepAliveMs =
+      typeof options.keepAliveMs === 'number' && Number.isFinite(options.keepAliveMs) && options.keepAliveMs > 0
+        ? options.keepAliveMs
+        : DEFAULT_KEEP_ALIVE_MS
     this.server = server
   }
 
@@ -280,41 +288,94 @@ export class DelegateServer {
     const rpcMethods: string[] = []
     const responses: unknown[] = []
     let hadRequest = false
+    // A tools/call can legitimately run for many minutes (delegated child
+    // runs). undici's default fetch headersTimeout is 300s, so send response
+    // headers immediately and keep the chunked body alive with whitespace
+    // (valid JSON padding) until the real JSON-RPC response is ready.
+    const awaitsToolCall = messages.some(
+      (entry) =>
+        isRecord(entry) &&
+        entry['method'] === 'tools/call' &&
+        (typeof entry['id'] === 'string' || typeof entry['id'] === 'number'),
+    )
+    let keepAlive: ReturnType<typeof setInterval> | undefined
+    let streamOpen = false
+    if (awaitsToolCall) {
+      response.writeHead(200, {
+        'content-type': 'application/json',
+        'cache-control': 'no-store',
+        'transfer-encoding': 'chunked',
+      })
+      response.flushHeaders?.()
+      streamOpen = true
+      keepAlive = setInterval(() => {
+        if (!streamOpen || response.writableEnded) return
+        try {
+          response.write(' ')
+        } catch {
+          // Client disconnected; the handler result will be discarded.
+        }
+      }, this.keepAliveMs)
+      keepAlive.unref?.()
+    }
 
-    for (const entry of messages) {
-      if (!isRecord(entry)) continue
-      const rpcMethod = entry['method']
-      if (typeof rpcMethod !== 'string') continue
-      rpcMethods.push(rpcMethod)
-      const id = entry['id']
-      if (typeof id !== 'string' && typeof id !== 'number') continue
-      hadRequest = true
-      const params = isRecord(entry['params']) ? entry['params'] : {}
-      try {
-        const handled = await this.handleRpc(rpcMethod, params, id)
-        responses.push(handled.response)
-      } catch (error) {
-        const result = unexpectedDelegateError(error)
-        responses.push({
-          jsonrpc: '2.0',
-          id,
-          result: toolResultPayload(result),
-        })
+    try {
+      for (const entry of messages) {
+        if (!isRecord(entry)) continue
+        const rpcMethod = entry['method']
+        if (typeof rpcMethod !== 'string') continue
+        rpcMethods.push(rpcMethod)
+        const id = entry['id']
+        if (typeof id !== 'string' && typeof id !== 'number') continue
+        hadRequest = true
+        const params = isRecord(entry['params']) ? entry['params'] : {}
+        try {
+          const handled = await this.handleRpc(rpcMethod, params, id)
+          responses.push(handled.response)
+        } catch (error) {
+          const result = unexpectedDelegateError(error)
+          responses.push({
+            jsonrpc: '2.0',
+            id,
+            result: toolResultPayload(result),
+          })
+        }
+      }
+
+      this.requests.push({
+        method,
+        path: requestUrl.pathname,
+        authorized,
+        rpcMethods,
+        status: hadRequest && responses.length > 0 ? 200 : 202,
+      })
+      if (!hadRequest || responses.length === 0) {
+        if (streamOpen) {
+          if (keepAlive !== undefined) clearInterval(keepAlive)
+          streamOpen = false
+          response.end()
+        } else {
+          emptyAccepted(response)
+        }
+        return
+      }
+      if (streamOpen) {
+        if (keepAlive !== undefined) clearInterval(keepAlive)
+        streamOpen = false
+        response.end(JSON.stringify(responses.length === 1 ? responses[0] : responses))
+      } else {
+        jsonResponse(response, 200, responses.length === 1 ? responses[0] : responses)
+      }
+    } finally {
+      if (keepAlive !== undefined) clearInterval(keepAlive)
+      if (streamOpen && !response.writableEnded) {
+        try {
+          response.end()
+        } catch {
+          // Best-effort close.
+        }
       }
     }
-
-    this.requests.push({
-      method,
-      path: requestUrl.pathname,
-      authorized,
-      rpcMethods,
-      status: hadRequest && responses.length > 0 ? 200 : 202,
-    })
-    if (!hadRequest || responses.length === 0) {
-      emptyAccepted(response)
-      return
-    }
-    jsonResponse(response, 200, responses.length === 1 ? responses[0] : responses)
   }
 
   private async handleRpc(

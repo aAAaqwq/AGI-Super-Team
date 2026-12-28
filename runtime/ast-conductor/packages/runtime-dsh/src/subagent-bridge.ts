@@ -22,6 +22,11 @@ export const AST_PRESET_PREFIX: string = core.AST_PRESET_PREFIX
 /** Reviewer role: independent by construction and never allowed to delegate. */
 export const GOVERNOR_ROLE_ID: string = core.GOVERNOR_ROLE_ID
 
+/** Structured Governor review protocol identifiers shared with the dsh plugin. */
+export const GOVERNOR_REVIEW_TOOL_NAME: string = core.GOVERNOR_REVIEW_TOOL_NAME
+export const GOVERNOR_REVIEW_WIRE_TOOL_NAME: string = core.GOVERNOR_REVIEW_WIRE_TOOL_NAME
+export const GOVERNOR_REVIEW_ARTIFACT_NAME: string = core.GOVERNOR_REVIEW_ARTIFACT_NAME
+
 /** dsh provider with `agentPreset` + `depthLimit` capabilities (ADR 0001 §Q5). */
 export const SUBAGENT_PROVIDER: 'spawn' = core.SUBAGENT_PROVIDER
 export const SUBAGENT_TOOL_NAME: 'subagent' = core.SUBAGENT_TOOL_NAME

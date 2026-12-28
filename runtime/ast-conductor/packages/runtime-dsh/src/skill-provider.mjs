@@ -18,7 +18,7 @@
  */
 
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -64,6 +64,49 @@ const SAFE_RELATIVE_PATH_RE =
   /^(?!\/)(?!~)(?![A-Za-z]:)(?!.*\\)(?!.*(?:^|\/)\.\.(?:\/|$))(?!.*(?:^|\/)\.(?:\/|$))[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*$/
 const NAMESPACED_SKILL_ID_RE = /^(project|local):([a-z0-9]+(?:[-_][a-z0-9]+)*)$/
 const LOCAL_SKILL_DIR = '.ast/skills'
+
+/**
+ * Namespaced ids for user-added project skills under `<projectRoot>/.ast/skills/<name>/SKILL.md`.
+ * Every role may load them; they supplement the manifest whitelist (additive only).
+ */
+export function localSkillsConfigPath(projectRoot) {
+  return join(projectRoot, '.ast', 'skills.json')
+}
+
+/** Read the enabled project-local skill ids recorded in `.ast/skills.json`. */
+export function enabledLocalSkillIds(projectRoot) {
+  if (typeof projectRoot !== 'string' || projectRoot.length === 0) return []
+  let raw
+  try {
+    raw = JSON.parse(readFileSync(localSkillsConfigPath(projectRoot), 'utf8'))
+  } catch {
+    return []
+  }
+  const enabled = Array.isArray(raw?.enabled) ? raw.enabled : []
+  return [...new Set(
+    enabled
+      .filter((id) => typeof id === 'string' && id.trim().length > 0)
+      .map((id) => (id.startsWith('local:') ? id : `local:${id.trim()}`)),
+  )]
+}
+
+/**
+ * Enabled project-local skill ids that exist under `<projectRoot>/.ast/skills/<name>/SKILL.md`.
+ * Only skills registered via `ast skills add` (`.ast/skills.json`) are auto-exposed to roles.
+ */
+export function listLocalSkillIds(projectRoot) {
+  if (typeof projectRoot !== 'string' || projectRoot.length === 0) return []
+  const base = join(projectRoot, LOCAL_SKILL_DIR)
+  const ids = []
+  for (const id of enabledLocalSkillIds(projectRoot)) {
+    const bare = id.slice('local:'.length)
+    if (!/^[a-z0-9]+(?:[-_][a-z0-9]+)*$/.test(bare)) continue
+    if (!existsSync(join(base, bare, 'SKILL.md'))) continue
+    ids.push(id)
+  }
+  ids.sort()
+  return ids
+}
 
 /** Fail-loud error carrying a stable AST error code (same shape as @ast/contracts AstError). */
 export class SkillProviderError extends Error {
@@ -511,6 +554,12 @@ export function buildAllowedSkills(input) {
       })
     }
     config = normalizeRoleSkills(roleEntry.skills)
+  }
+  const localSkillIds = listLocalSkillIds(projectRoot).filter(
+    (id) => !config.required.includes(id) && !config.optional.includes(id) && !config.harness_specific.includes(id),
+  )
+  if (localSkillIds.length > 0) {
+    config = { ...config, optional: [...config.optional, ...localSkillIds] }
   }
   assertRoleSkillConfigMatchesManifest(roleEntry, config, roleId, new Set(byId.keys()))
 
