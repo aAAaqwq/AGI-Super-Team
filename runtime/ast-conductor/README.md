@@ -2,22 +2,64 @@
 
 AGI-Super-Team 的 Agent-Team 编排运行时：**AST 主导控制面，dsh 作为子进程执行器**（stdio JSON-RPC，锁定 `@deepseek-ai/dsh@0.3.0-rc.4`）。
 
-- 控制面（路由、选人、组队、skill 白名单、策略下限、调度、记忆、回执、CLI 展示）全部由 AST Conductor 拥有。
+- 控制面（CEO 默认会话与委派决策、选人组队、skill 白名单、策略下限、调度、记忆、回执、CLI 展示）全部由 AST Conductor 拥有。
 - dsh 只是 `ExecutorAdapter` 的默认实现，按角色运行在独立 profile 子进程中；conductor 不 import dsh 内部。
 - 本目录是 AGI-Super-Team 仓内的独立包 / 独立 workspace 根 / 独立 CI job。运行时对 AGI canonical `config/*.json` 与 `skills/*/SKILL.md` **只读消费**。
-- 当前状态（2026-12-24）：contracts、conductor、runtime-dsh、executors、memory、CLI 与离线 mock 端到端链路均已落地；结构化 Governor 复核可推导 `verified` 回执，canary（`pnpm canary --mock`）离线跑通；`pnpm build` 产出可 `npm pack` / `npm install -g` 的独立 `ast-conductor` 包。真实 OpenAI 兼容中转 live 已验证 `ast run` 与路由评测（`newapi.hanxai.cn` / `deepseek-v4-flash`），canary live 待测；前端与 `lint` 尚未完成（见下文「边界与已知限制」）。
+- 当前状态（2026-12-27）：CEO 默认多轮会话（`chatTurn`）、`ast_delegate` MCP 委派、Governor 结构化复核与上游交付物注入、联网搜索 `web_search`/`web_fetch`、MCP 服务器管理与项目本地 skill 均已落地；`ast chat` 已升级为 Claude Code 风格终端前端（底部输入区、快捷键、命令面板、队列追加消息、`/rewind`、`/model`、`/effort`、`/context`、`/cost`、`/monitor` 等）。独立包已发布到 npm：`npm install -g ast-conductor`（当前 `0.1.1`）。`pnpm build` 可离线复现同款安装包。
+
+## 安装与快速开始（npm）
+
+```bash
+npm install -g ast-conductor          # npm 包名 ast-conductor，命令名 ast
+ast version --json                    # 确认版本（当前 0.1.1）
+
+# 真实模型/对话的前置条件
+npm install -g @deepseek-ai/dsh@0.3.0-rc.4   # 锁定版本；Node ^24.22.3 || >=26.13.1
+ast config                            # 引导式写入 ~/.ast/config.json（baseURL / apiKeyEnv / defaultModel）
+export HANXAI_CN_API_KEY="<your-key>" # apiKeyEnv 指向的环境变量
+ast doctor                            # 配置/凭据/dsh/profile 只读诊断
+ast chat                              # 进入对话；/help、? 查看全部命令与快捷键
+```
+
+离线体验不需要模型密钥与 dsh：`ast chat --mock`。
+
+### 界面预览
+
+首屏（Claude Code 风格：紧凑欢迎块 + 底部横线输入区 + 状态页脚）：
+
+![AST Conductor 首屏](docs/images/cli-welcome.png)
+
+`/help` 命令总览（`/model`、`/effort`、`/context`、`/cost`、`/monitor`、`/rewind`、`/mcp` 等）：
+
+![AST Conductor /help](docs/images/cli-help.png)
+
+会话内即时切换模型与思考强度（下一回合生效，自动复用并 resume dsh 会话）：
+
+![model 与 effort 切换](docs/images/cli-model-effort.png)
+
+快捷键浮层（`?` 打开；`shift+tab` 切角色、`ctrl+o` 展开细节、`ctrl+r` 搜索历史、`ctrl+y` 复制回答）：
+
+![快捷键浮层](docs/images/cli-shortcuts.png)
+
+实时联网搜索（`web_search` 返回来源链接；`web_fetch` 抓取页面正文，均来自 dsh 的 web 工具，免额外 API Key）：
+
+![联网搜索 web_search](docs/images/cli-web-search.png)
+
+MCP 服务器扩展（`ast mcp add` 添加后，模型可直接调用 `mcp__<server>__<tool>`）：
+
+![MCP echo 工具](docs/images/cli-mcp.png)
 
 ## 当前状态
 
 | 能力 | 状态 |
 |---|---|
 | `@ast/contracts`：Zod schemas、runtime-manifest 编译、sha256 哈希、`.ast/` overlay（命名空间、策略只收紧） | 已落地 |
-| `@ast/conductor`：模型路由 + 保守回退、团队/ wave 组装、SkillBinder、PolicyGuard、ApprovalGate、调度器、RunStore/回执、OpenAI 兼容 ChatClient、记忆复核 API | 已落地 |
-| `@ast/runtime-dsh`：`ast-conductor` profile、14 个 canonical 角色 + 92 个 specialist 叶子 preset（共 106 个）、Cordis host plugin（5 个 hooks）、角色作用域 skill provider、subagent bridge、DshSession JSON-RPC 客户端 | 已落地 |
+| `@ast/conductor`：CEO 默认 `chatTurn`（SessionPool 持久/恢复会话）、`ast_delegate` 委派、上游结果注入、Governor 结构化合规复核、团队/波次组装、SkillBinder、PolicyGuard、ApprovalGate、调度器、RunStore/回执、token/上下文用量、OpenAI 兼容 ChatClient、记忆复核 API | 已落地（旧低置信路由/保守回退/综合器已退役） |
+| `@ast/runtime-dsh`：`ast-conductor` profile、106 个角色 preset（含 `tool-web` 与 `governor.review` 工具）、Cordis host plugin、角色作用域 skill provider（含 `ast skills add` 本地 skill）、subagent bridge、免 Key Bing 搜索 provider、MCP 配置与 dsh-mcp-manager patch、DshSession JSON-RPC 客户端（reasoningEffort/usage/context/resume） | 已落地 |
 | `@ast/executors`：`ExecutorAdapter` 接口、MockExecutor、DshExecutor（每角色独立进程、隔离 DSH_HOME） | 已落地 |
 | `@ast/memory`：SQLite WAL+FTS5 存储、迁移、候选抽取、脱敏/风险分类、低风险自动晋升、canonical/vault 待审 diff | 已落地 |
-| `@ast/cli`：`ast chat`（Ink 8 + React 19）、`ast run`、`config`/`configure`（模型配置向导与子命令）、`doctor`、`sessions`、`receipts`、`memory review`、`skills list`、`version` | 已落地 |
-| 真实 dsh + OpenAI 兼容中转 live run | `ast run` 与路由评测（41 条 fixture）已用 `newapi.hanxai.cn` / `deepseek-v4-flash` 验证；canary live **待测**（mock 已跑通） |
+| `@ast/cli`：`ast chat`（Ink 8 + React 19，Claude Code 风格前端、队列消息、/rewind /model /effort /context /cost /monitor /mcp）、`ast run`、`config`/`configure`、`mcp`、`skills`（list/add/remove 本地 skill）、`doctor`、`sessions`、`receipts`、`memory review`、`version` | 已落地 |
+| 真实 dsh + OpenAI 兼容中转 live | `ast chat` 已用 `newapi.hanxai.cn` / `deepseek-flash` 实际验证：CEO 直答、委派、`web_search`/`web_fetch`、MCP 工具调用；`ast run` live 可用；canary live **待测**（mock 已跑通） |
 | 回执 `verified` 推导 | 已落地：仅当 plan 含 Governor 复核任务、Governor 结构化 `governor.review` 裁决为 approve + `governor-review.json` 产物 + 全部 verification checks 通过时推导 `verified`；否则 `pending`（无 Governor 任务时保持原 pending 形状） |
 | canary（`ast-ceo → manager-output → ast-governor → ast-ceo-synthesis`） | mock 离线已跑通（`pnpm canary --mock` 产出 `verified` 回执）；live 未验证 |
 | `pnpm build` | 产出独立安装包 `dist-package/`（`ast-conductor` 0.1.1，esbuild 单文件 CLI + 快照 manifest/skills/agents，`npm pack` 16.8 MB） |
@@ -75,7 +117,7 @@ pnpm install --frozen-lockfile
 pnpm typecheck                    # tsc --noEmit
 pnpm validate:contracts           # manifest schema/hash/freshness + schema 漂移 + 默认策略
 pnpm build:presets --check        # 106 个生成式 preset（14 canonical + 92 specialist）是否最新
-pnpm test                         # Vitest 全部（当前 36 files / 428 tests，含 canary e2e 与 config CLI）
+pnpm test                         # Vitest 全部（当前 76 files / 789 tests，含 canary e2e 与 config CLI）
 ```
 
 说明：
@@ -122,10 +164,10 @@ npm install -g --prefix /tmp/ast-prefix /tmp/ast-pack-test/ast-conductor-0.1.1.t
 /tmp/ast-prefix/bin/ast doctor --json
 ```
 
-发布后可直接安装（当前需要先 `npm login`；未登录时 token 会 401）：
+发布后可直接安装：
 
 ```bash
-npm install -g ast-conductor
+npm install -g ast-conductor          # 或升级：npm install -g ast-conductor@latest
 # 或本地 tarball
 npm install -g ./ast-conductor-0.1.1.tgz
 ```
@@ -176,7 +218,58 @@ ast skills list --json
 
 - 打包后 CLI 以包根目录作为 `RUNTIME_ROOT` 与 AGI 快照根（`DEFAULT_AGI_ROOT`）；可用 `AST_AGI_ROOT` 覆盖。`packages/cli/src/paths.ts`、`packages/contracts/src/manifest.ts`、`runtime-dsh` 的 profile/presets/session 均按 dev/打包双模解析路径；dsh 子进程 env 会补 `AST_AGI_ROOT` / `AST_MANIFEST_PATH`。
 - `ast doctor` 在打包快照（`agiRoot == RUNTIME_ROOT` 且无 `.git`）识别为 snapshot 模式：只做 manifest schema/hash 自检并标注 `snapshot`，不做与 AGI HEAD 的新鲜度比对；开发仓库行为不变。
-- 真实中转 live 已验证到 `ast run` 与路由评测；canary live 待测（`pnpm canary --mock` 已通过）。`ast run` live 仍未接审批桥/PolicyGuard（`ask` fail-closed），`ast chat` live 已接 `ApprovalBroker`。
+- 真实中转 live 已验证 `ast chat`（CEO 直答、委派、`web_search`/`web_fetch`、MCP 工具）与 `ast run`；canary live 待测（`pnpm canary --mock` 已通过）。`ast run` live 仍未接审批桥/PolicyGuard（`ask` fail-closed），`ast chat` live 已接 `ApprovalBroker`。
+
+## 联网搜索、MCP 与本地 Skills
+
+### 联网搜索（`web_search` / `web_fetch`）
+
+每个角色 preset 都挂载 `@deepseek-ai/dsh-tool-web`，guard 允许 `web_search`、`web_fetch`：
+
+- `web_search`：走 AST 自带免 Key 的 Bing 结果 provider（`ast-bing`，RSS 优先、HTML 回退），返回标题/链接/摘要；结果带外部不可信内容标记，模型会给出可引用 URL。若配置了 DeepSeek Key/账号，也可在 `cordis.patch.yml` 把 `web.searchProvider` 切回 `deepseek-search-api` / `deepseek-official`。
+- `web_fetch`：走 dsh 的 `http` fetch provider（无需凭据），返回页面正文（自动 HTML→Markdown、截断保护）。
+- 以上能力在 `ast chat` 中直接可用；实测 prompt：`用 web_search 查 DeepSeek Harness，给我 3 条来源链接`。
+
+### MCP 服务器（`ast mcp` / `/mcp`）
+
+配置文件：`~/.ast/mcp.json`（`--scope user`）与 `<workspace>/.ast/mcp.json`（`--scope project`，默认；项目覆盖同名条目）。也支持 `AST_MCP_CONFIG` 指向显式文件。
+
+```bash
+# stdio 服务器（参数以 --arg= 形式传可避免以 - 开头的值被当作选项）
+ast mcp add files --transport stdio --command npx \
+  --arg=-y --arg=@modelcontextprotocol/server-filesystem --arg=.
+
+# streamable-http 服务器；密钥用 ${credential:ENV_NAME} 模板，不落明文
+ast mcp add docs --transport streamable-http --url https://mcp.example.com/mcp \
+  --header 'Authorization=Bearer ${credential:DOCS_TOKEN}'
+
+ast mcp list [--json]
+ast mcp remove docs
+```
+
+- 配置在启动 dsh 时渲染为 `mcp-manager` launch patch，工具以 `mcp__<server>__<tool>` 注册；guard 只放行已配置 server 的 MCP 工具（`ast_delegate` 仍只归 CEO）。
+- `env`/`headers` 中疑似密钥字段必须使用 `${credential:NAME}` 模板（值从启动进程环境变量读取），明文密钥会被拒绝写入。
+- 会话内 `/mcp` 查看当前配置；修改后下一轮对话生效。实测：`ast mcp add echo ...` 后模型可调用 `mcp__echo__echo`。
+
+### 项目本地 Skill（`ast skills add`）
+
+```bash
+ast skills add path/to/my-skill            # 目录需包含 SKILL.md（或直接传 SKILL.md），--name 可指定 id
+ast skills add path/to/my-skill --force    # 覆盖已有同名 skill
+ast skills list                           # 同时列出角色白名单与本地 skills
+ast skills remove my-skill
+```
+
+本地 skill 复制到 `<workspace>/.ast/skills/<id>/` 并登记在 `.ast/skills.json`；所有角色自动可加载（命名空间 `local:<id>`，dsh 侧名为 `local-<id>`），guard 同步放行；不会修改 AGI canonical `skills/` 与 manifest 计数。
+
+## 终端交互与斜杠命令
+
+- 输入框在任务运行中仍可编辑：`Enter` 会把消息排队为下一轮（灰色用户行 + 状态行显示 `排队 N`，当前回合结束/取消后自动按序发送）；`/model`、`/effort`、`/context`、`/cost`、`/monitor` 等只读/即时命令可立即执行。
+- `/model [name]` 切换当前会话模型（`/model default` 恢复配置默认）；`/effort [off|low|high|max]` 设置思考强度（`/effort default` 清除）。两者持久化当前会话并在下一回合回收 dsh 进程、以新路由 `session/resume`，保留上下文。
+- `/context` 查看各角色最近一次请求的上下文 token / 窗口占比；`/cost` 查看本会话按角色与总计的输入/输出/缓存/推理 token（不臆造费用）。
+- `/monitor` 查看运行中回合的代理、耗时、当前活动与排队数；状态行也会显示处理中耗时和排队数。
+- `/rewind` 列出可回退的用户轮次，`/rewind <N>` 回到第 N 轮之前（截断消息/运行/审批/事件，清空 `agentSessions`/`agentSeen` 并关闭旧 dsh 会话，下回合以剩余可见对话交接重建）；**不回退工作区文件**。
+- 保留：`/agent`、`/ceo`、`/ask`、`/team`、`/route`、`/skills`、`/memory`、`/receipt`、`/copy [N]`、`/clear`、`/new`、`/resume`、`/history`、`/export`、`/config`、`/doctor`、`/shortcuts`、`/help`、`/quit`。
 
 ## CLI 命令
 
@@ -191,6 +284,9 @@ ast run "<goal>" [--workspace <dir>] [--kit <id>] [--mock] [--json]
 ast receipts show <run-id> [--workspace <dir>] [--runs-dir <dir>] [--json]
 ast memory review [--workspace <dir>] [--manifest <path>] [--json]
 ast skills list [--workspace <dir>] [--role <id>] [--json]
+ast skills add <dir|SKILL.md> [--name <id>] [--workspace <dir>] [--force] [--json]
+ast skills remove <id> [--workspace <dir>] [--json]
+ast mcp list|add|remove ... [--workspace <dir>] [--json]
 ast config [<subcommand>] [--scope user|project] [--workspace <dir>] [--json]
 ast configure [--scope user|project] [--workspace <dir>] [--json]
 ast doctor [--workspace <dir>] [--json] [--strict] [--init-profile]
@@ -241,8 +337,11 @@ pnpm ast config validate --json
 # 环境/配置诊断（overlay effective、字段来源、diff、模型配置、dsh、profile）
 pnpm ast doctor --workspace examples/project-overlay --json
 
-# 技能白名单与待审记忆
+# 技能白名单、本地 skill 与待审记忆
 pnpm ast skills list --workspace examples/project-overlay --role ceo --json
+pnpm ast skills add ./my-skill --workspace /path/to/workspace
+pnpm ast mcp list --json
+pnpm ast mcp add echo --transport stdio --command node --arg=/path/to/server.mjs
 pnpm ast memory review --workspace examples/project-overlay
 pnpm ast memory review --workspace examples/project-overlay --diff <memory-id>
 pnpm ast memory review --workspace examples/project-overlay --approve <memory-id> --reason "…"
@@ -282,13 +381,15 @@ CI：仓库根 `.github/workflows/runtime-ci.yml` 提供独立 `runtime` job（N
 
 ## 边界与已知限制
 
-- **真实中转 live 状态**：`ast run` 与路由评测已用 `newapi.hanxai.cn` / `deepseek-v4-flash` 验证；canary live 待测。`ast run` / `ast chat` 不带 `--mock` 需要模型配置（`~/.ast/config.json`、`<workspace>/.ast/config.json` 或 `AST_CONFIG` 的 `models.baseURL/apiKeyEnv/defaultModel`）、对应环境变量与 dsh 0.3.0-rc.4；真实调用涉及模型成本（见 ADR 0002）。
+- **真实中转 live 状态**：`ast chat` 已用 `newapi.hanxai.cn` / `deepseek-flash` 验证 CEO 直答、委派、`web_search`/`web_fetch` 与 MCP 工具调用；`ast run` live 可用；canary live 待测。`ast run` / `ast chat` 不带 `--mock` 需要模型配置（`~/.ast/config.json`、`<workspace>/.ast/config.json` 或 `AST_CONFIG` 的 `models.baseURL/apiKeyEnv/defaultModel`）、对应环境变量与 dsh 0.3.0-rc.4；真实调用涉及模型成本（见 ADR 0002）。
 - **`ast run` live 未接审批桥与 PolicyGuard**：live `ast run` 直接构造 `DshExecutor`（无 `approvalHandler`，`ask` 会 fail-closed），也未向 conductor 注入 `PolicyGuard`；策略下限仍由 manifest、SkillBinder、TaskPacket 校验与 dsh hooks 执行。`ast chat` live 已通过 `ApprovalBroker` 接审批桥；`--mock --mock-approval` 可离线演练审批门。
-- **回执状态**：成功路径默认 `pending`；仅当 plan 含可调度 Governor 复核任务且满足结构化 approve 裁决、产物、全部 verification checks（task 成功、skill 白名单、审批下限、契约绑定）时才为 `verified`。演示 `ast run --mock`（ceo+cto，无 Governor 任务）仍为 `pending`；`pnpm canary --mock` 走四阶段流程产出 `verified`。`validateReceipt` 会拒绝不完整的 `verified`。
+- **回执状态**：成功路径默认 `pending`；仅当 plan 含可调度 Governor 复核任务且满足结构化 approve 裁决、产物、全部 verification checks（task 成功、skill 白名单、审批下限、契约绑定）时才为 `verified`。真实 Governor 会话已提供专属 `governor.review` 工具（仅 governor 作用域注册），依赖任务会把上游任务输出与产物名注入 prompt；工具成功结束会自动记录 `governor-review.json` 产物事件。演示 `ast run --mock`（ceo+cto，无 Governor 任务）仍为 `pending`；`pnpm canary --mock` 走四阶段流程产出 `verified`。`validateReceipt` 会拒绝不完整的 `verified`。
 - **dsh 版本**：当前锁定 `0.3.0-rc.4`；本机若只有其他版本，`ast doctor` / `ast config validate` 报 `AST_DSH_VERSION_MISMATCH`（config validate 记为 warn，不阻止配置本身成功），真实执行会被拒绝（不会自动安装或修改 dsh）。`ast doctor --init-profile` 参数保留但未实现（不写文件）；真实 dsh session 会在临时隔离 `DSH_HOME` 内自动 `initProfile`。
 - **specialist preset 边界**：92 个 specialist 现有 `ast-<id>` 叶子 preset，manager 可通过 `tool-subagent` 拉起直属 specialist；但 specialist 的 skill 白名单为空（`ast-role` 四列表均为空，skill 调用按 `AST_SKILL_NOT_ALLOWED` 拒绝），persona 仅来自 manifest 字段（不含 AGI 源文件全文），且不能继续委派。specialist 仍不进入 `manifest.roles` / `roster`（团队段 A 段保持 14 个 canonical 角色）。
 - **`.ast/` 部分字段未消费**：`.ast/overrides/cordis.patch.yml` 不被读取；`skills.extraRoots` 仅声明（实际扫描 `.ast/skills/<id>/SKILL.md`）；`memory.knowledgeRoots` / L4 检索器未实现；`ui.panels` 仅占位。
 - **本地角色无 dsh preset**：`.ast/roles` 角色可进入 manifest/计划/白名单与 mock 链路，但不能作为独立 `ast-<role>` dsh preset 进程执行。
 - **`ast run`/`ast chat` 不会自动抽取记忆**：候选抽取与晋升需通过 `@ast/memory` API / `promoteLowRisk` 显式调用；`ast memory review` 负责审阅与审计。
-- **构建 / lint**：`pnpm build` 已实现（生成 `dist-package/`，可 `npm pack` / `npm install -g`；`npm publish` 仍需登录 npm，当前 token 会 401）；`pnpm lint` 仍是 exit 1 占位。
+- **构建 / lint / npm 发布**：`pnpm build` 生成 `dist-package/`；GitHub Actions 在推送 `ast-v<version>` tag 时自动测试、打包并 `npm publish --provenance`（npm 新版本 staged publishing 需在 npmjs.com 批准后进入 `latest`）；当前线上最新为 `0.1.1`。`pnpm lint` 仍是 exit 1 占位。
+- **联网搜索**：默认 `ast-bing` 为免 Key 的 Bing RSS/HTML 抓取；结果摘要可能受引擎限流或无结果影响，需要更高稳定性时可在 profile patch 改 `web.searchProvider` 为 DeepSeek 搜索并提供凭据。`web_fetch` 为匿名 HTTP，不支持需要 JS/登录的页面与 PDF。
+- **MCP / 本地 skill**：MCP 工具与本地 skill 对所有角色可用（用户显式配置即授权）；MCP 服务器生命周期由每次 dsh 进程启动加载，配置变更下一轮对话生效；本地 skill 目前只加载 `SKILL.md` 主体，复制整个目录但引用资源按现有 skill-provider 规则处理。
 - **前端**：v1 无 Web/Electron/Tauri；仅保留 `docs/frontend.md` 规划。

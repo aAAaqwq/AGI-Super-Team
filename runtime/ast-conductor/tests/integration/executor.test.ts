@@ -556,12 +556,14 @@ describe('provider-config (T3.6)', () => {
       name: 'CFO Model',
       contextWindow: 200_000,
       maxTokens: 16_384,
+      reasoningEfforts: { off: null, low: 'low', high: 'high', max: 'max' },
     })
     expect(provider?.models.find((model) => model.id === 'default-model')).toEqual({
       id: 'default-model',
       name: 'default-model',
       contextWindow: 128_000,
       maxTokens: 8_192,
+      reasoningEfforts: { off: null, low: 'low', high: 'high', max: 'max' },
     })
     expect(JSON.stringify(patch)).not.toContain(SECRET_KEY)
     expect(JSON.stringify(patch)).not.toMatch(/"apiKey"\s*:/)
@@ -752,6 +754,103 @@ describe('dsh session (T3.6)', () => {
         expect(typeof parsed.method).toBe('string')
       }
     }
+  })
+
+  it('passes reasoningEffort on initialize and emits usage/context plus governor.review artifact events', async () => {
+    const root = tempRoot()
+    let initializeParams: Record<string, unknown> | undefined
+    const fake = makeFakeSpawn((message, child) => {
+      if (message.method === 'initialize') {
+        initializeParams = message.params as Record<string, unknown>
+        child.sendResponse(message.id as string | number, {
+          serverInfo: { name: 'deepseek-harness-sdk-runtime', version: '0.0.1' },
+        })
+        return
+      }
+      if (message.method === 'session/prompt') {
+        const sessionId = String(message.params?.sessionId ?? '')
+        child.sendResponse(message.id as string | number, { messageId: 'msg-1' })
+        child.sendSessionEvent(sessionId, {
+          type: 'request/context',
+          seq: 1,
+          time: 1,
+          data: { provider: 'ast-relay', model: 'cfo-model', contextWindow: 200000 },
+        })
+        child.sendSessionEvent(sessionId, {
+          type: 'assistant/message',
+          seq: 2,
+          time: 2,
+          data: {
+            turn: 1,
+            step: 1,
+            message: { role: 'assistant', content: [{ type: 'text', text: '工作完成' }] },
+            usage: { inputTokens: 100, outputTokens: 50, cacheReadTokens: 1000, totalTokens: 1150 },
+            stream: [],
+          },
+        })
+        child.sendSessionEvent(sessionId, {
+          type: 'tool/call',
+          seq: 3,
+          time: 3,
+          data: { turn: 1, step: 1, callId: 'call-g', name: 'governor_review', arguments: '{}' },
+        })
+        child.sendSessionEvent(sessionId, {
+          type: 'tool/result',
+          seq: 4,
+          time: 4,
+          data: {
+            turn: 1,
+            step: 1,
+            message: {
+              role: 'tool',
+              toolCallId: 'call-g',
+              content: [{ type: 'text', text: '{"decision":"approve"}' }],
+            },
+          },
+        })
+        child.sendSessionEvent(sessionId, {
+          type: 'turn/end',
+          seq: 5,
+          time: 5,
+          data: { turn: 1, reason: { kind: 'completed' } },
+        })
+        return
+      }
+      if (message.method === 'session/wait') {
+        child.sendResponse(message.id as string | number, {})
+        return
+      }
+      if (message.method === 'shutdown') {
+        child.sendResponse(message.id as string | number, {})
+        setTimeout(() => child.emitExit(0, null), 0)
+      }
+    })
+    const session = new DshSession(
+      baseSessionOptions(root, fake.spawnImpl, { reasoningEffort: 'high' }),
+    )
+    const events: DshSessionEvent[] = []
+    const pump = (async () => {
+      for await (const event of session.events()) events.push(event)
+    })()
+    await session.start()
+    expect(initializeParams).toMatchObject({
+      provider: 'ast-relay',
+      model: 'cfo-model',
+      reasoningEffort: 'high',
+    })
+    await session.prompt('复核', { timeoutMs: 5000 })
+    await session.close()
+    await pump
+    expect(events).toEqual(
+      expect.arrayContaining([
+        { type: 'context', contextWindow: 200000, provider: 'ast-relay', model: 'cfo-model' },
+        {
+          type: 'usage',
+          usage: { inputTokens: 100, outputTokens: 50, totalTokens: 1150, cacheReadTokens: 1000 },
+        },
+        expect.objectContaining({ type: 'artifact', name: 'governor-review.json' }),
+      ]),
+    )
   })
 
   it('resumes a persisted session in initialize -> session/resume -> session/prompt order and keeps dshHome', async () => {

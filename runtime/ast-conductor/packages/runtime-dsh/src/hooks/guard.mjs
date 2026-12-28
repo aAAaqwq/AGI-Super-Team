@@ -14,7 +14,13 @@ import {
   delegateMcpToolsForRole,
   isDelegateMcpToolForRole,
 } from '../delegate-mcp.mjs'
-import { specialistIds } from '../delegation-policy.mjs'
+import {
+  GOVERNOR_REVIEW_TOOL_NAME,
+  GOVERNOR_REVIEW_WIRE_TOOL_NAME,
+  GOVERNOR_ROLE_ID,
+  specialistIds,
+} from '../delegation-policy.mjs'
+import { listLocalSkillIds } from '../skill-provider.mjs'
 
 const POLICY_ACTIONS = new Set(['tool', 'skill', 'subagent', 'model', 'file'])
 const DEFAULT_SKILL_TOOLS = ['skill']
@@ -130,7 +136,7 @@ function assertManifestShape(manifest) {
 /**
  * Build an immutable policy evaluator from a runtime manifest.
  * @param {Record<string, any>} manifest loaded runtime-manifest.json
- * @param {{ declaredTools?: string[] | Record<string, string[]>, skillTools?: string[], subagentTools?: string[], policyPreset?: 'standard' | 'strict', extraApprovalRequired?: string[] }} [options]
+ * @param {{ declaredTools?: string[] | Record<string, string[]>, skillTools?: string[], subagentTools?: string[], policyPreset?: 'standard' | 'strict', extraApprovalRequired?: string[], mcpServers?: string[], localSkills?: string[], projectRoot?: string }} [options]
  */
 export function createPolicyEvaluator(manifest, options = {}) {
   assertManifestShape(manifest)
@@ -178,6 +184,17 @@ export function createPolicyEvaluator(manifest, options = {}) {
     )
   }
   const manifestSkills = new Set(manifest.skills.map((skill) => (isRecord(skill) ? skill.id : undefined)).filter(Boolean))
+  const localSkills = new Set()
+  for (const id of [...(Array.isArray(options.localSkills) ? options.localSkills : []), ...listLocalSkillIds(options.projectRoot ?? process.env.AST_PROJECT_ROOT ?? process.cwd())]) {
+    if (typeof id !== 'string' || id.length === 0) continue
+    localSkills.add(id)
+    if (id.startsWith('local:')) localSkills.add(id.replace(':', '-'))
+  }
+  const mcpServers = new Set(
+    (Array.isArray(options.mcpServers) ? options.mcpServers : []).filter(
+      (name) => typeof name === 'string' && name.length > 0,
+    ),
+  )
   const hierarchy = manifest.hierarchy
 
   const maxDepth = Math.min(
@@ -198,6 +215,15 @@ export function createPolicyEvaluator(manifest, options = {}) {
     // accidentally declares the names globally.
     if (DELEGATE_MCP_TOOLS.includes(toolName)) {
       return isDelegateMcpToolForRole(manifest, role, toolName)
+    }
+    if (toolName === GOVERNOR_REVIEW_TOOL_NAME || toolName === GOVERNOR_REVIEW_WIRE_TOOL_NAME) {
+      return role === GOVERNOR_ROLE_ID
+    }
+    if (typeof toolName === 'string' && toolName.startsWith('mcp__')) {
+      const rest = toolName.slice('mcp__'.length)
+      const separator = rest.indexOf('__')
+      const server = separator > 0 ? rest.slice(0, separator) : ''
+      if (server.length > 0 && mcpServers.has(server)) return true
     }
     return scopedContains(declaredTools, role, toolName)
   }
@@ -270,10 +296,11 @@ export function createPolicyEvaluator(manifest, options = {}) {
       const skillId = nonEmptyString(request, 'skillId')
       if (skillId === undefined) return deny('AST_POLICY_DENIED', 'Skill request requires skillId')
       const allowed = roleSkills.get(role)
-      if (allowed === undefined || !allowed.has(skillId)) {
+      const local = localSkills.has(skillId)
+      if (!local && (allowed === undefined || !allowed.has(skillId))) {
         return deny('AST_SKILL_NOT_ALLOWED', `Skill ${skillId} is not allowed for role ${role}`)
       }
-      if (!manifestSkills.has(skillId)) {
+      if (!local && !manifestSkills.has(skillId)) {
         return deny('AST_SKILL_MISSING', `Skill ${skillId} is not present in the manifest skill index`)
       }
     } else if (action === 'subagent') {
@@ -323,10 +350,11 @@ export function createPolicyEvaluator(manifest, options = {}) {
       if (skillId === undefined) return deny('AST_POLICY_DENIED', 'Skill tool call requires a skill name')
       target = skillId
       const allowed = roleSkills.get(role)
-      if (allowed === undefined || !allowed.has(skillId)) {
+      const local = localSkills.has(skillId)
+      if (!local && (allowed === undefined || !allowed.has(skillId))) {
         return deny('AST_SKILL_NOT_ALLOWED', `Skill ${skillId} is not allowed for role ${role}`)
       }
-      if (!manifestSkills.has(skillId)) {
+      if (!local && !manifestSkills.has(skillId)) {
         return deny('AST_SKILL_MISSING', `Skill ${skillId} is not present in the manifest skill index`)
       }
     } else if (subagentTools.has(toolName)) {
@@ -367,12 +395,25 @@ export function createPolicyEvaluator(manifest, options = {}) {
 
   function allowedSkillsFor(role) {
     const skills = roleSkills.get(role)
-    return skills === undefined ? [] : [...skills]
+    const out = skills === undefined ? [] : [...skills]
+    for (const id of localSkills) {
+      if (!id.startsWith('local:')) continue
+      if (!out.includes(id)) out.push(id)
+    }
+    return out
   }
 
   function declaredToolsFor(role) {
     const roleTools = declaredTools.byRole.get(role)
-    return [...new Set([...declaredTools.global, ...(roleTools ?? []), ...delegateMcpToolsForRole(manifest, role)])]
+    const base = [...new Set([...declaredTools.global, ...(roleTools ?? []), ...delegateMcpToolsForRole(manifest, role)])]
+    for (const server of mcpServers) {
+      const pattern = `mcp__${server}__*`
+      if (!base.includes(pattern)) base.push(pattern)
+    }
+    if (role === GOVERNOR_ROLE_ID && !base.includes(GOVERNOR_REVIEW_WIRE_TOOL_NAME)) {
+      base.push(GOVERNOR_REVIEW_WIRE_TOOL_NAME)
+    }
+    return base
   }
 
   return {
@@ -394,6 +435,8 @@ export function createPolicyEvaluator(manifest, options = {}) {
       subagentTools: [...subagentTools],
       declaredTools: [...declaredTools.global],
       roleDeclaredTools: [...declaredTools.byRole.entries()].map(([role, set]) => [role, [...set]]),
+      mcpServers: [...mcpServers],
+      localSkills: [...localSkills],
     }),
   }
 }

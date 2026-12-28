@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import { request as httpRequest } from 'node:http'
 import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { validateRuntimeManifest, type RuntimeManifest } from '@ast/contracts'
@@ -298,5 +299,67 @@ describe('validateAstDelegateArguments', () => {
     expect(validateAstDelegateArguments(manifest, { brief: 'x', primary: 'cto', supporting: 'cfo' }).ok).toBe(false)
     expect(validateAstDelegateArguments(manifest, { brief: 'x', primary: 'cto', intent: '' }).ok).toBe(false)
     expect(validateAstDelegateArguments(manifest, { brief: 'x', primary: 'cto', assumption: '' }).ok).toBe(false)
+  })
+
+  it('sends headers immediately and keeps a slow tools/call body alive', async () => {
+    let release!: () => void
+    let releasedAt = 0
+    const gate = new Promise<void>((resolve) => {
+      release = () => {
+        releasedAt = Date.now()
+        resolve()
+      }
+    })
+    const server = await DelegateServer.start({
+      chatId: 'chat-slow',
+      port: 0,
+      keepAliveMs: 15,
+      handler: async () => {
+        await gate
+        return { isError: false, summary: 'late result', structured: { ok: true } }
+      },
+    })
+    servers.push(server)
+
+    const outcome = await new Promise<{ headersAt: number; body: string; chunks: string[] }>((resolve, reject) => {
+      const req = httpRequest(
+        server.url,
+        {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            authorization: `Bearer ${server.token}`,
+          },
+        },
+        (res) => {
+          const headersAt = Date.now()
+          let body = ''
+          const chunks: string[] = []
+          res.setEncoding('utf8')
+          res.on('data', (chunk: string) => {
+            chunks.push(chunk)
+            body += chunk
+          })
+          res.on('end', () => resolve({ headersAt, body, chunks }))
+        },
+      )
+      req.on('error', reject)
+      req.end(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: 7,
+          method: 'tools/call',
+          params: { name: AST_DELEGATE_TOOL_NAME, arguments: { brief: 'x', primary: 'cto' } },
+        }),
+      )
+      setTimeout(release, 120)
+    })
+
+    expect(releasedAt).toBeGreaterThan(0)
+    expect(outcome.headersAt).toBeLessThan(releasedAt)
+    expect(outcome.chunks.length).toBeGreaterThan(1)
+    const parsed = JSON.parse(outcome.body) as { result?: { content?: unknown[]; isError?: boolean } }
+    expect(parsed.result?.isError).toBe(false)
+    expect(JSON.stringify(parsed)).toContain('late result')
   })
 })

@@ -44,7 +44,34 @@ describe('slash menu filtering and grouping', () => {
   it('starts with every metadata command in group order and windows the first six rows', () => {
     const model = buildSlashMenu(stateOf('/'), config)
     expect(model.visible).toBe(true)
-    expect(model.entries.map((entry) => entry.name)).toEqual(COMMAND_METADATA.map((entry) => entry.name))
+    expect(model.entries.map((entry) => entry.name)).toEqual([
+      '/agent',
+      '/ceo',
+      '/ask',
+      '/route',
+      '/team',
+      '/skills',
+      '/memory',
+      '/receipt',
+      '/monitor',
+      '/context',
+      '/cost',
+      '/copy',
+      '/clear',
+      '/new',
+      '/resume',
+      '/history',
+      '/export',
+      '/rewind',
+      '/model',
+      '/config',
+      '/doctor',
+      '/effort',
+      '/mcp',
+      '/shortcuts',
+      '/help',
+      '/quit',
+    ])
     expect(model.entries[0]?.group).toBe('角色')
     expect(model.entries[0]?.usage).toBe('/agent [id|序号]')
 
@@ -83,7 +110,7 @@ describe('slash menu filtering and grouping', () => {
     expect(agent.entries.map((entry) => entry.name)).toEqual(['/agent'])
 
     const c = buildSlashMenu(stateOf('/C'), config)
-    expect(c.entries.map((entry) => entry.name)).toEqual(['/ceo', '/copy', '/clear', '/config'])
+    expect(c.entries.map((entry) => entry.name)).toEqual(['/ceo', '/context', '/cost', '/copy', '/clear', '/config'])
 
     const none = buildSlashMenu(stateOf('/zz'), config)
     expect(none.visible).toBe(true)

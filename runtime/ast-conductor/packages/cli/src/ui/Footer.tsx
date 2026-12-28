@@ -28,6 +28,7 @@ export const FOOTER_RIGHT_MIN_WIDTH = 8
 export type FooterContextKind = 'idle' | 'busy' | 'approval' | 'slash-menu' | 'history-search'
 
 export const FOOTER_BUSY_CANCEL_HINT = 'esc 取消'
+export const FOOTER_BUSY_QUEUE_HINT = 'enter 排队'
 export const FOOTER_SLASH_MENU_HINT = '↑↓ 选择 · Tab 补全 · Enter 执行 · esc 关闭'
 export const FOOTER_HISTORY_SEARCH_HINT = 'enter 接受 · esc 取消 · ctrl+r 下一个'
 
@@ -153,6 +154,9 @@ function idleLeftSegments(input: FooterInput, kind: FooterKind): FooterSegment[]
 function busyLeftSegments(input: FooterInput): FooterSegment[] {
   return [
     ...baseSegments(input),
+    { text: ' · ', color: UI_COLORS.secondary },
+    { text: 'enter', color: UI_COLORS.brand, bold: true },
+    { text: ' 排队', color: UI_COLORS.secondary },
     { text: ' · ', color: UI_COLORS.secondary },
     { text: 'esc', color: UI_COLORS.brand, bold: true },
     { text: ' 取消', color: UI_COLORS.secondary },

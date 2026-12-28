@@ -563,6 +563,8 @@ export interface ChatUserItem {
   readonly id: string
   readonly text: string
   readonly at: string
+  /** Queued behind an active turn (rendered dimmed until the turn starts). */
+  readonly queued?: boolean
 }
 
 export interface ChatAssistantItem {
@@ -968,6 +970,7 @@ function governorVerdictLine(governor: ChatDelegationGovernor | null | undefined
 function latestDelegationGovernor(
   items: readonly ChatItem[],
   runId: string,
+  childRunId?: string,
 ): ChatDelegationGovernor | null | undefined {
   for (let index = items.length - 1; index >= 0; index -= 1) {
     const candidate = items[index]
@@ -975,6 +978,7 @@ function latestDelegationGovernor(
       candidate !== undefined &&
       candidate.kind === 'process' &&
       candidate.runId === runId &&
+      (childRunId === undefined || candidate.childRunId === childRunId) &&
       (candidate.delegationKey?.startsWith('delegation:') === true ||
         candidate.toolKey?.startsWith('delegation:') === true) &&
       candidate.governor !== undefined
@@ -1015,6 +1019,37 @@ function findDelegationItemIndex(items: readonly ChatItem[], runId: string, chil
   return -1
 }
 
+/**
+ * Insert a child-run row into the delegation block that owns it (matching
+ * childRunId), not at the transcript tail: concurrent ast_delegate calls emit
+ * interleaved child events, and tail insertion made an earlier delegation's
+ * late task rows appear under a later delegation row.
+ */
+function insertDelegationChild(
+  items: readonly ChatItem[],
+  runId: string,
+  childRunId: string | undefined,
+  item: ChatProcessItem,
+): ChatItem[] {
+  if (childRunId === undefined) return [...items, item]
+  const rowIndex = findDelegationItemIndex(items, runId, childRunId)
+  if (rowIndex === -1) return [...items, item]
+  let insertAfter = rowIndex
+  for (let index = rowIndex + 1; index < items.length; index += 1) {
+    const candidate = items[index]
+    if (
+      candidate !== undefined &&
+      candidate.kind === 'process' &&
+      candidate.childRunId === childRunId
+    ) {
+      insertAfter = index
+      continue
+    }
+    break
+  }
+  return [...items.slice(0, insertAfter + 1), item, ...items.slice(insertAfter + 1)]
+}
+
 function withGovernorTaskStatus(
   items: readonly ChatItem[],
   event: Extract<ChatTurnEvent, { type: 'delegation.finished' }>,
@@ -1026,6 +1061,7 @@ function withGovernorTaskStatus(
       candidate !== undefined &&
       candidate.kind === 'process' &&
       candidate.runId === event.runId &&
+      (candidate.childRunId === undefined || candidate.childRunId === event.childRunId) &&
       candidate.role === 'governor' &&
       candidate.toolKey === undefined &&
       candidate.text.includes('复核')
@@ -1104,6 +1140,7 @@ function findRunningTaskStart(
       candidate.runId === event.runId &&
       candidate.role === event.role &&
       candidate.taskId === event.taskId &&
+      candidate.childRunId === event.childRunId &&
       candidate.toolKey === undefined &&
       candidate.text.includes('开始执行')
     ) {
@@ -1333,7 +1370,7 @@ export function applyConductorEvent(items: readonly ChatItem[], event: ChatTurnE
           tree: 'child',
           detail,
         }
-        return [...items, item]
+        return insertDelegationChild(items, event.runId, event.childRunId, item)
       }
       const fallback = toolStartRow(event.role, displayName, undefined)
       if (event.phase === 'end') {
@@ -1391,26 +1428,23 @@ export function applyConductorEvent(items: readonly ChatItem[], event: ChatTurnE
           }
           return [...items.slice(0, openIndex), replaced, ...items.slice(openIndex + 1)]
         }
-        return [
-          ...items,
-          {
-            kind: 'process',
-            id: `${base.id}:tool`,
-            runId: event.runId,
-            role: event.role,
-            taskId: event.taskId,
-            text: launched ? `  ⎿ ▸ ${fallback.label} 已启动` : `  ⎿ ✓ ${fallback.label} 完成`,
-            at: event.at,
-            tone: launched ? 'info' : 'success',
-            toolKey,
-            toolPhase: 'end',
-            toolLabel: fallback.label,
-            toolName: displayName,
-            childRunId: event.childRunId,
-            tree: 'child',
-            detail: endDetail,
-          },
-        ]
+        return insertDelegationChild(items, event.runId, event.childRunId, {
+          kind: 'process',
+          id: `${base.id}:tool`,
+          runId: event.runId,
+          role: event.role,
+          taskId: event.taskId,
+          text: launched ? `  ⎿ ▸ ${fallback.label} 已启动` : `  ⎿ ✓ ${fallback.label} 完成`,
+          at: event.at,
+          tone: launched ? 'info' : 'success',
+          toolKey,
+          toolPhase: 'end',
+          toolLabel: fallback.label,
+          toolName: displayName,
+          childRunId: event.childRunId,
+          tree: 'child',
+          detail: endDetail,
+        })
       }
       const detail = toolErrorDetail(event.error)
       const suffix = detail !== undefined ? `：${detail}` : ''
@@ -1473,26 +1507,23 @@ export function applyConductorEvent(items: readonly ChatItem[], event: ChatTurnE
         }
         return [...items.slice(0, openIndex), replaced, ...items.slice(openIndex + 1)]
       }
-      return [
-        ...items,
-        {
-          kind: 'process',
-          id: `${base.id}:tool`,
-          runId: event.runId,
-          role: event.role,
-          taskId: event.taskId,
-          text: `  ⎿ ✗ ${fallback.label} 失败${suffix}`,
-          at: event.at,
-          tone: 'error',
-          toolKey,
-          toolPhase: 'end',
-          toolLabel: fallback.label,
-          toolName: displayName,
-          childRunId: event.childRunId,
-          tree: 'child',
-          detail: errorDetail,
-        },
-      ]
+      return insertDelegationChild(items, event.runId, event.childRunId, {
+        kind: 'process',
+        id: `${base.id}:tool`,
+        runId: event.runId,
+        role: event.role,
+        taskId: event.taskId,
+        text: `  ⎿ ✗ ${fallback.label} 失败${suffix}`,
+        at: event.at,
+        tone: 'error',
+        toolKey,
+        toolPhase: 'end',
+        toolLabel: fallback.label,
+        toolName: displayName,
+        childRunId: event.childRunId,
+        tree: 'child',
+        detail: errorDetail,
+      })
     }
     case 'delegation': {
       const summary = event.summary !== undefined ? `：${truncate(userEventText(event.summary), 120)}` : ''
@@ -1542,39 +1573,33 @@ export function applyConductorEvent(items: readonly ChatItem[], event: ChatTurnE
     }
     case 'task.status': {
       if (event.status === 'running') {
-        return [
-          ...items,
-          {
-            kind: 'process',
-            id: `${base.id}:task`,
-            runId: event.runId,
-            role: event.role,
-            taskId: event.taskId,
-            text: `  ⎿ ▸ ${event.role} 开始执行`,
-            at: event.at,
-            tone: 'info',
-            tree: 'child',
-            childRunId: event.childRunId,
-          },
-        ]
+        return insertDelegationChild(items, event.runId, event.childRunId, {
+          kind: 'process',
+          id: `${base.id}:task`,
+          runId: event.runId,
+          role: event.role,
+          taskId: event.taskId,
+          text: `  ⎿ ▸ ${event.role} 开始执行`,
+          at: event.at,
+          tone: 'info',
+          tree: 'child',
+          childRunId: event.childRunId,
+        })
       }
       if (event.role === 'governor' && event.status === 'succeeded') {
-        const verdict = governorVerdictLine(latestDelegationGovernor(items, event.runId))
-        return [
-          ...items,
-          {
-            kind: 'process',
-            id: `${base.id}:task`,
-            runId: event.runId,
-            role: event.role,
-            taskId: event.taskId,
-            text: verdict.text,
-            at: event.at,
-            tone: verdict.tone,
-            tree: 'child',
-            childRunId: event.childRunId,
-          },
-        ]
+        const verdict = governorVerdictLine(latestDelegationGovernor(items, event.runId, event.childRunId))
+        return insertDelegationChild(items, event.runId, event.childRunId, {
+          kind: 'process',
+          id: `${base.id}:task`,
+          runId: event.runId,
+          role: event.role,
+          taskId: event.taskId,
+          text: verdict.text,
+          at: event.at,
+          tone: verdict.tone,
+          tree: 'child',
+          childRunId: event.childRunId,
+        })
       }
       const failed = event.status === 'failed' || event.status === 'timed_out'
       const tone: ChatTone = failed
@@ -1605,22 +1630,19 @@ export function applyConductorEvent(items: readonly ChatItem[], event: ChatTurnE
         ? taskDurationSuffix(findRunningTaskStart(items, event)?.at, event.at)
         : ''
       const glyph = ok ? '✓' : failed ? '✗' : '◇'
-      return [
-        ...items,
-        {
-          kind: 'process',
-          id: `${base.id}:task`,
-          runId: event.runId,
-          role: event.role,
-          taskId: event.taskId,
-          text: `  ⎿ ${glyph} ${event.role} ${statusLabel}${duration}${errorDetail}`,
-          at: event.at,
-          tone,
-          tree: 'child',
-          childRunId: event.childRunId,
-          detail: taskDetailLines(event),
-        },
-      ]
+      return insertDelegationChild(items, event.runId, event.childRunId, {
+        kind: 'process',
+        id: `${base.id}:task`,
+        runId: event.runId,
+        role: event.role,
+        taskId: event.taskId,
+        text: `  ⎿ ${glyph} ${event.role} ${statusLabel}${duration}${errorDetail}`,
+        at: event.at,
+        tone,
+        tree: 'child',
+        childRunId: event.childRunId,
+        detail: taskDetailLines(event),
+      })
     }
     case 'receipt': {
       const finished = items.map((item) =>

@@ -46,6 +46,8 @@ export const COMPACTION_GROUP_ID = 'compaction'
 export const COMPACTION_BASIC_PACKAGE = '@deepseek-ai/dsh-compaction-basic'
 export const COMMAND_COMPACT_PACKAGE = '@deepseek-ai/dsh-command-compact'
 export const TOOL_RESULT_PRUNER_PACKAGE = '@deepseek-ai/dsh-compaction-tool-result-pruner'
+export const TOOL_WEB_PACKAGE = '@deepseek-ai/dsh-tool-web'
+export const TOOL_WEB_CONFIG = Object.freeze({ fetch: true, searchTimeoutMs: 60_000 })
 export const TOOL_RESULT_PRUNER_CONFIG = Object.freeze({
   thresholdChars: 8192,
   headChars: 4096,
@@ -372,6 +374,11 @@ export function buildRolePresetConfig(manifest: RuntimeManifest, role: Role, ind
       id: 'tool-skill',
       name: '@deepseek-ai/dsh-tool-skill',
     },
+    {
+      id: 'tool-web',
+      name: TOOL_WEB_PACKAGE,
+      config: TOOL_WEB_CONFIG,
+    },
   ]
 
   if (delegation.mountsSubagentTool) {
@@ -496,6 +503,11 @@ function buildSpecialistPresetConfig(
     {
       id: 'tool-skill',
       name: '@deepseek-ai/dsh-tool-skill',
+    },
+    {
+      id: 'tool-web',
+      name: TOOL_WEB_PACKAGE,
+      config: TOOL_WEB_CONFIG,
     },
     buildCompactionGroup(),
   ]

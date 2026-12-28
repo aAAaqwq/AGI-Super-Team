@@ -345,7 +345,11 @@ describe('slash menu (AC13)', () => {
     instance.stdin.type('/c')
     await waitForFrame(instance, (frame) => frame.includes('▸ /ceo') && frame.includes('/copy'))
     instance.stdin.type('\x1b[B')
-    await waitForFrame(instance, (frame) => frame.includes('▸ /copy') && !frame.includes('▸ /ceo'))
+    await waitForFrame(instance, (frame) => frame.includes('▸ /context') && !frame.includes('▸ /ceo'))
+    instance.stdin.type('\x1b[B')
+    await waitForFrame(instance, (frame) => frame.includes('▸ /cost') && !frame.includes('▸ /context'))
+    instance.stdin.type('\x1b[B')
+    await waitForFrame(instance, (frame) => frame.includes('▸ /copy') && !frame.includes('▸ /cost'))
     instance.stdin.type('\r')
     const completed = await waitForFrame(
       instance,

@@ -8,6 +8,7 @@ import type { RunPlan } from '../assembler/assembler.js'
 import type { ChatTurnEvent, ConductorEvent } from '../api/events.js'
 import type { ConductorReceipt, ReceiptGovernor } from '../run/receipt.js'
 import type { RunSummary as SchedulerRunSummary, TaskExecutionStatus } from '../scheduler/scheduler.js'
+import type { ChatUsageSnapshot } from './session-pool.js'
 
 /** Per-task outcome exposed by executeDecision and ast_delegate tool results. */
 export interface DecisionTaskOutcome {
@@ -70,6 +71,10 @@ export interface ChatTurnInput {
   readonly timeoutMs?: number
   /** Persisted role -> dsh sessionId mapping restored from the chat session file. */
   readonly agentSessions?: ChatAgentSessions
+  /** Per-chat model override (absent = configured default/roleModels). */
+  readonly model?: string
+  /** Per-chat reasoning effort override (absent = adapter default). */
+  readonly reasoningEffort?: string
 }
 
 export interface ChatTurnDelegation {
@@ -94,6 +99,8 @@ export interface ChatTurnResult {
   readonly children: readonly string[]
   readonly delegations: readonly ChatTurnDelegation[]
   readonly agentSessions: ChatAgentSessions
+  /** In-memory per-role token usage snapshot at turn completion. */
+  readonly usage?: ChatUsageSnapshot
 }
 
 export interface ChatTurnHandle {

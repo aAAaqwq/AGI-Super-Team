@@ -275,6 +275,31 @@ describe('Scheduler', () => {
     expect(result?.error).toBeNull()
   })
 
+  it('injects upstream task results and artifact names into dependent task prompts', async () => {
+    const mock = new MockExecutor({
+      scripts: {
+        upstream: { text: '上游交付正文：证据 A' },
+        review: { text: '复核完成' },
+      },
+    })
+    const scheduler = new Scheduler({ workspace: '/tmp/ast-workspace' })
+    const upstream = makeTask('upstream', {
+      wave: 0,
+      artifacts: [{ name: 'upstream-report.md', required: true }],
+    })
+    const review = makeTask('review', {
+      wave: 1,
+      role: 'governor',
+      dependencies: ['upstream'],
+      artifacts: [{ name: 'review.json', required: true }],
+    })
+    const summary = await scheduler.runPlan({ runId: 'run-1', tasks: [upstream, review] }, mock)
+    expect(summary.status).toBe('succeeded')
+    const promptCall = mock.calls.find((call) => call.method === 'prompt' && call.taskId === 'review')
+    expect(promptCall?.text).toContain('上游交付正文：证据 A')
+    expect(promptCall?.text).toContain('上游任务 upstream（ast-cto）的结果；产物：upstream-report.md')
+  })
+
   it('rejects duplicate ids, unknown dependencies, forward-wave dependencies, and cycles', async () => {
     const mock = new MockExecutor()
     const scheduler = new Scheduler({ workspace: '/tmp/ast-workspace' })

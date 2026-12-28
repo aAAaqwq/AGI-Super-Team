@@ -214,8 +214,21 @@ function findReviewEvent(result: TaskResult): ExecutorEvent | undefined {
   return found
 }
 
-function artifactNamesOfOtherTasks(summary: SchedulerRunSummary, governorTaskId: string): Set<string> {
+function artifactNamesOfOtherTasks(
+  plan: RunPlan,
+  summary: SchedulerRunSummary,
+  governorTaskId: string,
+): Set<string> {
   const names = new Set<string>()
+  // Declared task outputs count as artifacts even when the executor emitted no
+  // artifact event (role sessions return text; their outputs are the artifact).
+  for (const planned of plan.tasks) {
+    if (planned.task.task_id === governorTaskId) continue
+    for (const artifact of planned.task.artifacts) {
+      const name = artifact.name.trim()
+      if (name.length > 0) names.add(name)
+    }
+  }
   for (const task of summary.tasks) {
     if (task.taskId === governorTaskId) continue
     for (const artifact of task.artifacts) {
@@ -357,7 +370,7 @@ export function evaluateGovernorReview(plan: RunPlan, summary: SchedulerRunSumma
       reason: `Governor approve verdict contains failed checks: ${failedChecks.map((check) => check.name).join(', ')}`,
     }
   }
-  const otherArtifacts = artifactNamesOfOtherTasks(summary, governorTask.task.task_id)
+  const otherArtifacts = artifactNamesOfOtherTasks(plan, summary, governorTask.task.task_id)
   const unknownReviewed = verdict.reviewedArtifacts.filter((name) => !otherArtifacts.has(name))
   if (unknownReviewed.length > 0) {
     return {

@@ -34,6 +34,12 @@ import {
 import { presetIdForRole, renderCeoDelegateMcpPatch } from './presets.js'
 import { DELEGATE_TOKEN_ENV, type DelegateMcpLaunchOptions } from './delegate-mcp.js'
 import { RUNTIME_DHS_LAYOUT, defaultAgiRootForSnapshot } from './package-root.js'
+import {
+  GOVERNOR_REVIEW_ARTIFACT_NAME,
+  GOVERNOR_REVIEW_TOOL_NAME,
+  GOVERNOR_REVIEW_WIRE_TOOL_NAME,
+} from './subagent-bridge.js'
+import { renderMcpServersPatch, type McpServerConfig } from './mcp-config.js'
 
 export const DSH_SESSION_ERROR_CODES = {
   AST_DSH_CONFIG_INVALID: 'AST_DSH_CONFIG_INVALID',
@@ -137,6 +143,10 @@ export interface DshSessionOptions {
   readonly workspace: string
   readonly modelConfig: AstModelConfig
   readonly model?: string
+  /** Adapter-owned reasoning effort id passed through `initialize.reasoningEffort`. */
+  readonly reasoningEffort?: string
+  /** User-configured MCP servers (rendered into a host mcp-manager launch patch). */
+  readonly mcpServers?: Readonly<Record<string, McpServerConfig>>
   readonly routeName?: string
   readonly approvalHandler?: DshApprovalHandler
   readonly spawnImpl?: DshSpawnImpl
@@ -176,7 +186,24 @@ export interface DshSessionOptions {
 export type DshSessionState = 'queued' | 'running' | 'waiting_approval' | 'completed' | 'failed' | 'cancelled'
 export type DshToolPhase = 'start' | 'end' | 'error'
 
+/** Token accounting reported by dsh on each committed assistant message. */
+export interface DshTokenUsage {
+  readonly inputTokens: number
+  readonly outputTokens: number
+  readonly totalTokens?: number
+  readonly cacheReadTokens?: number
+  readonly cacheWriteTokens?: number
+  readonly reasoningTokens?: number
+}
+
 export type DshSessionEvent =
+  | { readonly type: 'usage'; readonly usage: DshTokenUsage }
+  | {
+      readonly type: 'context'
+      readonly contextWindow: number
+      readonly provider?: string
+      readonly model?: string
+    }
   | { readonly type: 'status'; readonly state: DshSessionState; readonly message?: string }
   | { readonly type: 'text'; readonly text: string }
   | {
@@ -309,12 +336,39 @@ function extractTextFromBlocks(blocks: unknown): string {
   return parts.join('')
 }
 
+function mapToolName(name: string): string {
+  return name === GOVERNOR_REVIEW_WIRE_TOOL_NAME ? GOVERNOR_REVIEW_TOOL_NAME : name
+}
+
 function parseArguments(raw: unknown): unknown {
   if (typeof raw !== 'string') return raw
   try {
     return JSON.parse(raw)
   } catch {
     return raw
+  }
+}
+
+function asNonNegativeNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined
+}
+
+function parseTokenUsage(raw: unknown): DshTokenUsage | undefined {
+  if (!isRecord(raw)) return undefined
+  const inputTokens = asNonNegativeNumber(raw.inputTokens)
+  const outputTokens = asNonNegativeNumber(raw.outputTokens)
+  if (inputTokens === undefined || outputTokens === undefined) return undefined
+  const totalTokens = asNonNegativeNumber(raw.totalTokens)
+  const cacheReadTokens = asNonNegativeNumber(raw.cacheReadTokens)
+  const cacheWriteTokens = asNonNegativeNumber(raw.cacheWriteTokens)
+  const reasoningTokens = asNonNegativeNumber(raw.reasoningTokens)
+  return {
+    inputTokens,
+    outputTokens,
+    ...(totalTokens !== undefined ? { totalTokens } : {}),
+    ...(cacheReadTokens !== undefined ? { cacheReadTokens } : {}),
+    ...(cacheWriteTokens !== undefined ? { cacheWriteTokens } : {}),
+    ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
   }
 }
 
@@ -607,6 +661,13 @@ export function spawnDshRoleProcess(options: DshSessionOptions): DshRoleProcessH
       writeFileSync(delegatePatchPath, delegateMcpPatchText, { encoding: 'utf8', mode: 0o600 })
       patchPaths.push(delegatePatchPath)
     }
+    const mcpServersPatchText =
+      options.mcpServers !== undefined ? renderMcpServersPatch(options.mcpServers) : ''
+    if (mcpServersPatchText.trim().length > 0) {
+      const mcpPatchPath = join(tempDir, 'mcp-servers.patch.yml')
+      writeFileSync(mcpPatchPath, mcpServersPatchText, { encoding: 'utf8', mode: 0o600 })
+      patchPaths.push(mcpPatchPath)
+    }
     patchPaths.push(...extraPatchFiles)
     for (const [index, patch] of (options.extraPatches ?? []).entries()) {
       const extraPath = join(tempDir, `extra-${index + 1}.patch.yml`)
@@ -634,6 +695,12 @@ export function spawnDshRoleProcess(options: DshSessionOptions): DshRoleProcessH
     )
     if ((env.AST_MANIFEST_PATH === undefined || env.AST_MANIFEST_PATH.trim().length === 0) && existsSync(defaultManifestPath)) {
       env.AST_MANIFEST_PATH = defaultManifestPath
+    }
+    if (env.AST_PROJECT_ROOT === undefined || env.AST_PROJECT_ROOT.trim().length === 0) {
+      env.AST_PROJECT_ROOT = resolve(workspace)
+    }
+    if (options.mcpServers !== undefined) {
+      env.AST_MCP_SERVERS = Object.keys(options.mcpServers).sort().join(',')
     }
     const args = ['--profile', options.profile]
     for (const patch of patchPaths) args.push('--patch', patch)
@@ -847,6 +914,9 @@ export class DshSession implements DshSessionLike {
           cwd: resolve(this.options.workspace),
           provider: this.routeName,
           model: this.model,
+          ...(typeof this.options.reasoningEffort === 'string' && this.options.reasoningEffort.trim().length > 0
+            ? { reasoningEffort: this.options.reasoningEffort.trim() }
+            : {}),
           approvalRequests: this.approvalHandler !== undefined,
           capabilities: { userQuestions: false },
         },
@@ -1314,6 +1384,8 @@ export class DshSession implements DshSessionLike {
     const data = isRecord(event.data) ? event.data : {}
     switch (type) {
       case 'assistant/message': {
+        const usage = parseTokenUsage(data.usage)
+        if (usage !== undefined) this.emit({ type: 'usage', usage })
         const message = isRecord(data.message) ? data.message : {}
         const text = extractTextFromBlocks(message.content)
         if (text.length > 0) {
@@ -1323,9 +1395,21 @@ export class DshSession implements DshSessionLike {
         }
         return
       }
+      case 'request/context': {
+        if (typeof data.contextWindow !== 'number' || !Number.isFinite(data.contextWindow) || data.contextWindow <= 0) {
+          return
+        }
+        this.emit({
+          type: 'context',
+          contextWindow: data.contextWindow,
+          ...(typeof data.provider === 'string' && data.provider.length > 0 ? { provider: data.provider } : {}),
+          ...(typeof data.model === 'string' && data.model.length > 0 ? { model: data.model } : {}),
+        })
+        return
+      }
       case 'tool/call': {
         const callId = typeof data.callId === 'string' ? data.callId : undefined
-        const name = typeof data.name === 'string' ? data.name : 'tool'
+        const name = mapToolName(typeof data.name === 'string' ? data.name : 'tool')
         if (callId !== undefined) this.callNames.set(callId, name)
         this.emit({
           type: 'tool',
@@ -1339,9 +1423,10 @@ export class DshSession implements DshSessionLike {
       case 'tool/result': {
         const message = isRecord(data.message) ? data.message : {}
         const callId = typeof message.toolCallId === 'string' ? message.toolCallId : undefined
-        const name =
+        const name = mapToolName(
           (callId !== undefined ? this.callNames.get(callId) : undefined) ??
-          (typeof data.name === 'string' ? data.name : 'tool')
+            (typeof data.name === 'string' ? data.name : 'tool'),
+        )
         const output = extractTextFromBlocks(message.content)
         const isError = message.isError === true
         if (isError) {
@@ -1361,13 +1446,30 @@ export class DshSession implements DshSessionLike {
             error: errorText,
           })
         } else {
+          let toolOutput: unknown = output
+          if (name === GOVERNOR_REVIEW_TOOL_NAME) {
+            try {
+              const parsed = JSON.parse(output) as unknown
+              if (typeof parsed === 'object' && parsed !== null) toolOutput = parsed
+            } catch {
+              // Keep the raw text; receipt verification will report an invalid verdict.
+            }
+          }
           this.emit({
             type: 'tool',
             name,
             phase: 'end',
             ...(callId !== undefined ? { callId } : {}),
-            output,
+            output: toolOutput,
           })
+          if (name === GOVERNOR_REVIEW_TOOL_NAME) {
+            const artifact: DshArtifact = {
+              name: GOVERNOR_REVIEW_ARTIFACT_NAME,
+              description: 'Governor 结构化复核记录',
+            }
+            this.promptActive?.artifacts.push(artifact)
+            this.emit({ type: 'artifact', ...artifact })
+          }
         }
         if (callId !== undefined) this.callNames.delete(callId)
         return

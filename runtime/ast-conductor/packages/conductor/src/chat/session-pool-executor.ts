@@ -78,7 +78,7 @@ interface TaskSessionState {
   closed: boolean
 }
 
-function mapSessionEvent(event: DshSessionEvent): ExecutorEventPayload {
+function mapSessionEvent(event: DshSessionEvent): ExecutorEventPayload | undefined {
   switch (event.type) {
     case 'status':
       return {
@@ -120,6 +120,9 @@ function mapSessionEvent(event: DshSessionEvent): ExecutorEventPayload {
         ...(event.retryable !== undefined ? { retryable: event.retryable } : {}),
         ...(event.details !== undefined ? { details: event.details } : {}),
       }
+    case 'usage':
+    case 'context':
+      return undefined
   }
 }
 
@@ -264,6 +267,7 @@ export class SessionPoolExecutor implements ExecutorAdapter {
     const emit = (dshEvent: DshSessionEvent): void => {
       if (state.closed) return
       const payload = mapSessionEvent(dshEvent)
+      if (payload === undefined) return
       const envelope = {
         ...payload,
         sessionId: session.id,

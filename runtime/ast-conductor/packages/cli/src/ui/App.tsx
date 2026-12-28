@@ -3,7 +3,7 @@ import { Box, Text, useApp, useInput, useStdout, useWindowSize } from 'ink'
 import type { ChatTurnDelegation, ChatTurnEvent, ChatTurnHandle, ChatTurnResult, Conductor } from '@ast/conductor'
 import type { ApprovalPromptResult, ApprovalPromptView } from '@ast/conductor/approval'
 import type { Receipt, RuntimeManifest } from '@ast/contracts'
-import type { ChatRunRecord, ChatRunStatus, ChatSession, ChatSessionEvent, SessionStore } from '../sessions/store.js'
+import type { ChatRunRecord, ChatRunStatus, ChatSession, ChatSessionEvent, ChatUsageState, SessionStore } from '../sessions/store.js'
 import type { ApprovalBroker } from '../approval/bridge.js'
 import { errorInfo } from '../errors.js'
 import {
@@ -244,6 +244,43 @@ function restoreItemsFor(
   return [welcome, ...updated]
 }
 
+/** Slash commands that can run without waiting for the active turn to finish. */
+export const BUSY_IMMEDIATE_COMMANDS: ReadonlySet<string> = new Set([
+  '/help',
+  '/shortcuts',
+  '/model',
+  '/effort',
+  '/context',
+  '/cost',
+  '/monitor',
+  '/config',
+  '/copy',
+  '/team',
+  '/skills',
+  '/memory',
+  '/receipt',
+  '/route',
+  '/agent',
+  '/ceo',
+])
+
+function safeGetChatUsage(conductor: Conductor, chatId: string): ChatUsageState | undefined {
+  if (typeof conductor.getChatUsage !== 'function') return undefined
+  try {
+    const snapshot = conductor.getChatUsage(chatId)
+    return snapshot !== undefined && snapshot.totals.requests > 0 ? snapshot : undefined
+  } catch {
+    return undefined
+  }
+}
+
+interface QueuedTurn {
+  readonly message: string
+  readonly display: string
+  readonly agent?: string | undefined
+  readonly itemId: string
+}
+
 interface PendingApprovalState {
   readonly view: ApprovalPromptView
   readonly settle: (result: ApprovalPromptResult) => void
@@ -256,6 +293,13 @@ interface ActiveRun {
   readonly agent: string
 }
 
+interface StartRunOptions {
+  readonly agent?: string
+  readonly userDisplay?: string
+  readonly queued?: boolean
+  readonly itemId?: string
+}
+
 export function App(props: ChatAppProps): ReactElement {
   const { conductor, broker, sessionStore, manifest, workspace, mode, session: initialSession } = props
   const { exit } = useApp()
@@ -266,17 +310,20 @@ export function App(props: ChatAppProps): ReactElement {
   const windowRows = windowSize.rows > 0 ? windowSize.rows : 24
   const inputMaxRows = Math.max(1, Math.min(8, windowRows - 14))
 
-  const modelLabel = props.model ?? (mode === 'mock' ? 'mock' : '未知模型')
+  const defaultModelLabel = props.model ?? (mode === 'mock' ? 'mock' : '未知模型')
+  const [sessionModel, setSessionModel] = useState<string | undefined>(initialSession.model)
+  const [sessionEffort, setSessionEffort] = useState<string | undefined>(initialSession.effort)
+  const initialModelLabel = initialSession.model ?? defaultModelLabel
   const initialAgent = resolveSessionAgent(initialSession, manifest, props.activeAgent)
   const normalizedInitialSession = normalizeSession(initialSession, initialAgent)
   const welcomeChrome = useMemo<WelcomeChrome>(
     () => ({
-      model: modelLabel,
+      model: initialModelLabel,
       agent: initialAgent,
       workspace,
       ...(props.home !== undefined ? { home: props.home } : {}),
     }),
-    [initialAgent, modelLabel, props.home, workspace],
+    [initialAgent, initialModelLabel, props.home, workspace],
   )
   const sessionRef = useRef<ChatSession>(normalizedInitialSession)
   const [items, setItems] = useState<ChatItem[]>(() =>
@@ -315,6 +362,9 @@ export function App(props: ChatAppProps): ReactElement {
   const activeRef = useRef<ActiveRun | undefined>(undefined)
   const activeAgentRef = useRef(initialAgent)
   const runPromiseRef = useRef<Promise<void> | undefined>(undefined)
+  const queuedRef = useRef<QueuedTurn[]>([])
+  const [queuedCount, setQueuedCount] = useState(0)
+  const startRunRef = useRef<((message: string, options?: StartRunOptions) => Promise<void>) | undefined>(undefined)
   const shutdownRef = useRef(false)
   const mountedRef = useRef(true)
 
@@ -632,7 +682,7 @@ export function App(props: ChatAppProps): ReactElement {
   }, [gracefulShutdown, shutdownSignal])
 
   const startRun = useCallback(
-    async (message: string, turnOptions?: { readonly agent?: string; readonly userDisplay?: string }) => {
+    async (message: string, turnOptions?: StartRunOptions) => {
       const chatId = sessionRef.current.id
       const activeAgentAtStart = activeAgentRef.current
       // /ask overrides the role for this turn only; activeAgentRef stays put.
@@ -640,12 +690,20 @@ export function App(props: ChatAppProps): ReactElement {
       const persistedAgentSessions = { ...(sessionRef.current.agentSessions ?? {}) }
       const handover = buildHandoverBlock(sessionRef.current, agent)
       const userAt = new Date().toISOString()
-      appendItem({
-        kind: 'user',
-        id: `user-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        text: turnOptions?.userDisplay ?? message,
-        at: userAt,
-      })
+      if (turnOptions?.itemId !== undefined) {
+        setItemsSafe(
+          itemsRef.current.map((item) =>
+            item.kind === 'user' && item.id === turnOptions.itemId ? { ...item, queued: false } : item,
+          ),
+        )
+      } else {
+        appendItem({
+          kind: 'user',
+          id: `user-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          text: turnOptions?.userDisplay ?? message,
+          at: userAt,
+        })
+      }
 
       let handle: ChatTurnHandle
       try {
@@ -656,6 +714,8 @@ export function App(props: ChatAppProps): ReactElement {
           ...(handover.text.length > 0 ? { handover: handover.text } : {}),
           workspace,
           agentSessions: persistedAgentSessions,
+          ...(sessionRef.current.model !== undefined ? { model: sessionRef.current.model } : {}),
+          ...(sessionRef.current.effort !== undefined ? { reasoningEffort: sessionRef.current.effort } : {}),
           ...(props.timeoutMs !== undefined ? { timeoutMs: props.timeoutMs } : {}),
         })
       } catch (error) {
@@ -921,6 +981,7 @@ export function App(props: ChatAppProps): ReactElement {
             runStatus === 'succeeded'
               ? { ...(session.agentSeen ?? {}), [agent]: countVisibleMessages(finalMessages) }
               : (session.agentSeen ?? {})
+          const usage = turnResult?.usage ?? safeGetChatUsage(conductor, chatId)
           const next: ChatSession = {
             ...withRunPatch(session, runId, {
               status: runStatus,
@@ -942,6 +1003,7 @@ export function App(props: ChatAppProps): ReactElement {
             agentSessions,
             agentSeen,
             messages: finalMessages,
+            ...(usage !== undefined ? { usage } : {}),
           }
           const statusText = failure !== undefined ? `${runStatus} · ${failure.message} [${failure.code}]` : runStatus
           return withEvent(next, { type: 'run.finished', runId, message: statusText }, finishedAt)
@@ -954,9 +1016,51 @@ export function App(props: ChatAppProps): ReactElement {
           setTurnStartedAt(undefined)
           setActivity(undefined)
         }
+        const nextQueued = queuedRef.current.shift()
+        if (nextQueued !== undefined) {
+          if (mountedRef.current) setQueuedCount(queuedRef.current.length)
+          if (!shutdownRef.current) {
+            setTimeout(() => {
+              if (!mountedRef.current || shutdownRef.current) return
+              const promise = startRunRef.current?.(nextQueued.message, {
+                ...(nextQueued.agent !== undefined ? { agent: nextQueued.agent } : {}),
+                userDisplay: nextQueued.display,
+                itemId: nextQueued.itemId,
+                queued: true,
+              })
+              if (promise !== undefined) runPromiseRef.current = promise
+            }, 0)
+          }
+        } else if (mountedRef.current) {
+          setQueuedCount(0)
+        }
       }
     },
     [appendItem, appendSystem, broker, conductor, mode, mutateSession, props.timeoutMs, setItemsSafe, workspace],
+  )
+
+  startRunRef.current = startRun
+
+  const enqueueTurn = useCallback(
+    (message: string, options?: { readonly agent?: string; readonly userDisplay?: string }) => {
+      const itemId = `user-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+      const display = options?.userDisplay ?? message
+      appendItem({
+        kind: 'user',
+        id: itemId,
+        text: display,
+        at: new Date().toISOString(),
+        queued: true,
+      })
+      queuedRef.current.push({
+        message,
+        display,
+        ...(options?.agent !== undefined ? { agent: options.agent } : {}),
+        itemId,
+      })
+      setQueuedCount(queuedRef.current.length)
+    },
+    [appendItem],
   )
 
   const resetInputState = useCallback((target: ChatSession) => {
@@ -994,7 +1098,7 @@ export function App(props: ChatAppProps): ReactElement {
       }
       if (isSlash) {
         const parsed = parseSlashCommand(line)
-        if (activeRef.current !== undefined && parsed !== null && ['clear', 'new', 'resume'].includes(parsed.name)) {
+        if (activeRef.current !== undefined && parsed !== null && ['clear', 'new', 'resume', 'rewind'].includes(parsed.name)) {
           echoCommand()
           appendSystem('当前任务仍在执行；完成后或按 Ctrl-C 取消。', 'warn')
           return
@@ -1011,6 +1115,22 @@ export function App(props: ChatAppProps): ReactElement {
           ...(props.home !== undefined ? { home: props.home } : {}),
           ...(props.model !== undefined ? { model: props.model } : {}),
           ...(props.clipboard !== undefined ? { clipboard: props.clipboard } : {}),
+          getChatUsage: () => {
+            try {
+              if (typeof conductor.getChatUsage === 'function') return conductor.getChatUsage(sessionRef.current.id)
+            } catch {
+              // Fall back to the persisted session snapshot.
+            }
+            return sessionRef.current.usage
+          },
+          runtime: {
+            busy: activeRef.current !== undefined || pendingRef.current !== undefined,
+            ...(activeRunId !== undefined ? { runId: activeRunId } : {}),
+            agent: activeRef.current?.agent ?? activeAgentRef.current,
+            ...(turnStartedAt !== undefined ? { startedAt: turnStartedAt } : {}),
+            ...(activity !== undefined ? { activity } : {}),
+            queued: queuedRef.current.length,
+          },
         })
         if (result === null) return
         if (result.effect?.kind === 'switch-session') {
@@ -1018,17 +1138,31 @@ export function App(props: ChatAppProps): ReactElement {
           const target = result.effect.session
           const targetAgent = resolveSessionAgent(target, manifest)
           const normalizedTarget = normalizeSession(target, targetAgent)
-          if (previousChatId !== normalizedTarget.id) closeChatSafe(conductor, previousChatId)
+          if (result.effect.resetChat === true) {
+            try {
+              if (typeof conductor.resetChat === 'function') await conductor.resetChat(previousChatId)
+              else closeChatSafe(conductor, previousChatId)
+            } catch {
+              // Rewind already persisted the session; a reset failure falls back
+              // to a fresh session id mapping on the next turn.
+            }
+          } else if (previousChatId !== normalizedTarget.id) {
+            closeChatSafe(conductor, previousChatId)
+          }
           sessionRef.current = normalizedTarget
           activeAgentRef.current = targetAgent
           setActiveAgent(targetAgent)
+          setSessionModel(normalizedTarget.model)
+          setSessionEffort(normalizedTarget.effort)
+          queuedRef.current = []
+          setQueuedCount(0)
           const switched = result.effect
           if (switched.clear) clearTerminal()
           // Session switches render the target's history from scratch; the
           // welcome block sits at the top and the command's confirmation line
           // is appended as the last item so it is never swallowed below.
           const targetChrome: WelcomeChrome = {
-            model: modelLabel,
+            model: normalizedTarget.model ?? defaultModelLabel,
             agent: targetAgent,
             workspace,
             ...(props.home !== undefined ? { home: props.home } : {}),
@@ -1048,6 +1182,27 @@ export function App(props: ChatAppProps): ReactElement {
           }
           return
         }
+        if (result.effect?.kind === 'set-session-options') {
+          echoCommand()
+          const effect = result.effect
+          const at = new Date().toISOString()
+          const nextSession = mutateSession((session) => {
+            let patched: ChatSession = session
+            if (effect.model !== undefined) {
+              const { model: _previousModel, ...rest } = patched
+              patched = effect.model === null ? rest : { ...rest, model: effect.model }
+            }
+            if (effect.effort !== undefined) {
+              const { effort: _previousEffort, ...rest } = patched
+              patched = effect.effort === null ? rest : { ...rest, effort: effect.effort }
+            }
+            return withEvent(patched, { type: 'command', message: result.command }, at)
+          })
+          setSessionModel(nextSession.model)
+          setSessionEffort(nextSession.effort)
+          if (result.text.length > 0) appendSystem(result.text, 'info')
+          return
+        }
         if (result.effect?.kind === 'set-agent') {
           const agent = result.effect.agent
           echoCommand()
@@ -1056,8 +1211,7 @@ export function App(props: ChatAppProps): ReactElement {
         }
         if (result.effect?.kind === 'start-turn') {
           if (activeRef.current !== undefined) {
-            echoCommand()
-            appendSystem('当前任务仍在执行；完成后或按 Ctrl-C 取消。', 'warn')
+            enqueueTurn(result.effect.message, { agent: result.effect.agent, userDisplay: line })
             return
           }
           // The slash invocation is the user-visible row for `/ask`, while the
@@ -1106,7 +1260,7 @@ export function App(props: ChatAppProps): ReactElement {
         return
       }
       if (activeRef.current !== undefined) {
-        appendSystem('当前任务仍在执行；完成后或按 Ctrl-C 取消。', 'warn')
+        enqueueTurn(line)
         return
       }
       const promise = startRun(line)
@@ -1118,6 +1272,8 @@ export function App(props: ChatAppProps): ReactElement {
       }
     },
     [
+      activeRunId,
+      activity,
       appendItem,
       appendSystem,
       clearNotice,
@@ -1125,19 +1281,20 @@ export function App(props: ChatAppProps): ReactElement {
       columns,
       commitAgentSwitch,
       conductor,
+      defaultModelLabel,
+      enqueueTurn,
       gracefulShutdown,
       manifest,
       mode,
-      modelLabel,
       mutateSession,
       props.clipboard,
       props.configWorkspace,
       props.home,
-      props.model,
       resetInputState,
       sessionStore,
       setItemsSafe,
       startRun,
+      turnStartedAt,
       workspace,
     ],
   )
@@ -1206,16 +1363,17 @@ export function App(props: ChatAppProps): ReactElement {
 
   const submitSlashMenu = useCallback(
     (model: SlashMenuModel, selectedIndex: number) => {
-      // Enter must not submit (or run a command) while a turn is active; the
-      // draft stays editable as type-ahead and App's busy guard owns feedback.
-      if (activeRef.current !== undefined || pendingRef.current !== undefined) return
       const entry = model.entries[selectedIndex]
+      const busyNow = activeRef.current !== undefined || pendingRef.current !== undefined
+      const exact = entry !== undefined && inputStateRef.current.value.toLowerCase() === entry.name.toLowerCase()
+      // While a turn runs only an exact, immediately-safe slash command may
+      // execute; partial prefixes stay editable for the queued message.
+      if (busyNow && (entry === undefined || !exact || !BUSY_IMMEDIATE_COMMANDS.has(entry.name))) return
       if (entry === undefined) {
         // No candidate: fall through to the normal submit path (unknown command).
         applyInputAction({ type: 'enter' })
         return
       }
-      const exact = inputStateRef.current.value.toLowerCase() === entry.name.toLowerCase()
       if (entry.metadata.args.length === 0 || exact) {
         applyInputAction({ type: 'submit-value', value: entry.name })
         return
@@ -1572,11 +1730,13 @@ export function App(props: ChatAppProps): ReactElement {
           : slashMenuVisible
             ? 'slash-menu'
             : 'idle'
+  const currentModel = sessionModel ?? defaultModelLabel
+  const modelDisplay = sessionEffort !== undefined ? `${currentModel} · effort ${sessionEffort}` : currentModel
   const footer = {
     state: mascotState,
     mode,
     agent: agentLabel,
-    model: modelLabel,
+    model: modelDisplay,
     workspace,
     ...(props.home !== undefined ? { home: props.home } : {}),
     columns,
@@ -1607,6 +1767,7 @@ export function App(props: ChatAppProps): ReactElement {
                   phase={runningParts.phase}
                   role={runningParts.role}
                   startedAt={turnStartedAt}
+                  queued={queuedCount}
                 />
               ),
             }

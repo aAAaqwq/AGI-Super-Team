@@ -27,7 +27,14 @@
 import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { AST_PRESET_PREFIX, buildRoleDelegationPolicy, presetIdForRoleId } from './delegation-policy.mjs'
+import {
+  AST_PRESET_PREFIX,
+  GOVERNOR_REVIEW_TOOL_NAME,
+  GOVERNOR_REVIEW_WIRE_TOOL_NAME,
+  GOVERNOR_ROLE_ID,
+  buildRoleDelegationPolicy,
+  presetIdForRoleId,
+} from './delegation-policy.mjs'
 import { createPolicyEvaluator } from './hooks/guard.mjs'
 import { createEvidenceCollector } from './hooks/evidence.mjs'
 
@@ -337,7 +344,14 @@ export function buildRolePrompt(manifest, roleId, evaluator) {
   // Single source of truth: the same policy drives generated preset rows and
   // the runtime delegation guard, so prompt markers cannot drift from policy.
   const delegation = buildRoleDelegationPolicy(manifest, role.id)
-  const declaredTools = evaluator?.declaredToolsFor?.(roleId) ?? summary.declaredTools
+  const rawDeclaredTools = [...(evaluator?.declaredToolsFor?.(roleId) ?? summary.declaredTools)]
+  // The prompt must list only tools this role actually has: managers mount the
+  // native subagent tool, other roles do not (a hallucinated subagent call from
+  // Governor was denied by the guard and wasted a review step).
+  const declaredTools = rawDeclaredTools.filter((tool) => tool !== 'subagent' || delegation.mountsSubagentTool)
+  if (roleId === GOVERNOR_ROLE_ID && !declaredTools.includes(GOVERNOR_REVIEW_WIRE_TOOL_NAME)) {
+    declaredTools.push(GOVERNOR_REVIEW_WIRE_TOOL_NAME)
+  }
 
   const stable = [
     `# AST 角色边界（${role.id}）`,
@@ -394,17 +408,82 @@ function denyResult(code, message) {
   return { kind: 'deny', reason, info: { name: 'AstPolicyGuard', code } }
 }
 
+/** Raw JSON-Schema ToolDefinition for the governor-only `governor.review` tool. */
+export function buildGovernorReviewTool() {
+  return {
+    name: GOVERNOR_REVIEW_WIRE_TOOL_NAME,
+    description:
+      '提交 Governor 的结构化复核结论（governor_review，schemaVersion=1）。复核结束时必须调用一次。' +
+      'approve 必须写明 schemaVersion=1、rationale、reviewedArtifacts（只列上游产物名，来自输入中的“产物”清单）、' +
+      '非空且全部 passed=true 的 checks、非空 evidence；证据不足用 pending，确认问题用 reject。',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        schemaVersion: { type: 'number', enum: [1] },
+        decision: { type: 'string', enum: ['approve', 'reject', 'pending'] },
+        rationale: { type: 'string' },
+        reviewedArtifacts: { type: 'array', items: { type: 'string' } },
+        checks: {
+          type: 'array',
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              name: { type: 'string' },
+              passed: { type: 'boolean' },
+              detail: { type: 'string' },
+            },
+            required: ['name', 'passed'],
+          },
+        },
+        evidence: {
+          type: 'array',
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              kind: { type: 'string' },
+              description: { type: 'string' },
+              ref: { type: 'string' },
+            },
+            required: ['kind', 'description'],
+          },
+        },
+      },
+      required: ['schemaVersion', 'decision', 'rationale', 'reviewedArtifacts', 'checks', 'evidence'],
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render(_args, value) {
+        return [{ type: 'text', text: JSON.stringify(value) }]
+      },
+    },
+    async execute(args) {
+      return args
+    },
+  }
+}
+
 /**
  * Build testable hook handlers without touching a real Cordis context.
  */
 export function createAstHooks({ manifest, config = {}, ctx, env = process.env, collector, clock } = {}) {
   if (!isRecord(manifest)) throw manifestError('createAstHooks requires a manifest object')
+  const mcpServers = String(env.AST_MCP_SERVERS ?? '')
+    .split(',')
+    .map((name) => name.trim())
+    .filter((name) => name.length > 0)
   const evaluator = createPolicyEvaluator(manifest, {
     ...(config.declaredTools !== undefined ? { declaredTools: config.declaredTools } : {}),
     ...(config.skillTools !== undefined ? { skillTools: config.skillTools } : {}),
     ...(config.subagentTools !== undefined ? { subagentTools: config.subagentTools } : {}),
     ...(config.policyPreset !== undefined ? { policyPreset: config.policyPreset } : {}),
     ...(config.extraApprovalRequired !== undefined ? { extraApprovalRequired: config.extraApprovalRequired } : {}),
+    ...(mcpServers.length > 0 ? { mcpServers } : {}),
+    ...(typeof env.AST_PROJECT_ROOT === 'string' && env.AST_PROJECT_ROOT.trim().length > 0
+      ? { projectRoot: env.AST_PROJECT_ROOT }
+      : {}),
   })
   const evidence =
     collector ??
@@ -481,6 +560,23 @@ export function createAstHooks({ manifest, config = {}, ctx, env = process.env, 
       return
     }
     registerAgentPrompt(agent, role)
+    if (role === GOVERNOR_ROLE_ID) registerGovernorReviewTool(agent)
+  }
+
+  function registerGovernorReviewTool(agent) {
+    const scopedTools = getService(agent?.ctx, 'tools')
+    if (scopedTools === undefined || typeof scopedTools.register !== 'function') return
+    try {
+      scopedTools.register(buildGovernorReviewTool())
+    } catch (error) {
+      evidence.recordHookError({
+        hook: 'agent/created',
+        agentId: agent?.id,
+        role: GOVERNOR_ROLE_ID,
+        code: 'AST_GOVERNOR_TOOL_FAILED',
+        message: `cannot register governor.review tool: ${error instanceof Error ? error.message : String(error)}`,
+      })
+    }
   }
 
   async function onPreStep(payload, next) {
@@ -645,6 +741,7 @@ export function createAstHooks({ manifest, config = {}, ctx, env = process.env, 
     onPostExecute,
     onTurnStopping,
     roleFor,
+    registerGovernorReviewTool,
   }
 }
 

@@ -381,6 +381,120 @@ describe('chat turn event reducer (M1c)', () => {
     expect(standalone[0]?.kind === 'process' ? standalone[0].toolPhase : '').toBe('end')
   })
 
+  it('attaches late child rows and governor verdicts to their own delegation block', () => {
+    let items: ChatItem[] = []
+    const startDelegation = (seq: number, childRunId: string, primary: string) =>
+      applyConductorEvent(items, {
+        ...base(seq),
+        type: 'delegation.started',
+        childRunId,
+        fromRole: 'ceo',
+        primary,
+        supporting: [],
+        children: [primary],
+        brief: primary,
+        intent: primary,
+        assumption: null,
+        teamSize: 1,
+      })
+    const assign = (next: ChatItem[]) => {
+      items = next
+    }
+    assign(startDelegation(1, 'run-a', 'cro'))
+    assign(startDelegation(2, 'run-b', 'cpo'))
+    // Late child rows from run-a arrive after run-b started.
+    assign(
+      applyConductorEvent(items, {
+        ...base(3),
+        type: 'task.status',
+        taskId: 'task-1-cro',
+        role: 'cro',
+        status: 'running',
+        childRunId: 'run-a',
+      }),
+    )
+    assign(
+      applyConductorEvent(items, {
+        ...base(4),
+        type: 'task.status',
+        taskId: 'task-1-cro',
+        role: 'cro',
+        status: 'succeeded',
+        childRunId: 'run-a',
+      }),
+    )
+    assign(
+      applyConductorEvent(items, {
+        ...base(5),
+        type: 'task.status',
+        taskId: 'task-2-governor',
+        role: 'governor',
+        status: 'running',
+        childRunId: 'run-a',
+      }),
+    )
+    // run-b finishes first with a reject; it must not rewrite run-a's rows.
+    assign(
+      applyConductorEvent(items, {
+        ...base(6),
+        type: 'delegation.finished',
+        childRunId: 'run-b',
+        fromRole: 'ceo',
+        primary: 'cpo',
+        supporting: [],
+        children: ['cpo', 'governor'],
+        status: 'succeeded',
+        receiptStatus: 'pending',
+        governor: { decision: 'reject', reviewer: 'governor', rationale: '缺证据' },
+        error: null,
+      }),
+    )
+    assign(
+      applyConductorEvent(items, {
+        ...base(7),
+        type: 'task.status',
+        taskId: 'task-2-governor',
+        role: 'governor',
+        status: 'succeeded',
+        childRunId: 'run-a',
+      }),
+    )
+    assign(
+      applyConductorEvent(items, {
+        ...base(8),
+        type: 'delegation.finished',
+        childRunId: 'run-a',
+        fromRole: 'ceo',
+        primary: 'cro',
+        supporting: [],
+        children: ['cro', 'governor'],
+        status: 'succeeded',
+        receiptStatus: 'pending',
+        governor: { decision: 'pending', reviewer: 'governor', rationale: '尚未收到复核结论' },
+        error: null,
+      }),
+    )
+
+    const texts = processTexts(items)
+    const indexOf = (predicate: (text: string) => boolean): number => texts.findIndex(predicate)
+    const rowA = indexOf((text) => text.includes('cro'))
+    const rowB = indexOf((text) => text.includes('cpo'))
+    const croStart = indexOf((text) => text.includes('cro 开始执行'))
+    const croDone = indexOf((text) => text.includes('cro 完成'))
+    const govStart = indexOf((text) => text.includes('governor 开始执行'))
+    const govDone = indexOf((text) => text.includes('governor 待定'))
+    expect(rowA).toBeGreaterThanOrEqual(0)
+    expect(croStart).toBeGreaterThan(rowA)
+    expect(croDone).toBeGreaterThan(croStart)
+    expect(govStart).toBeGreaterThan(croDone)
+    expect(govDone).toBeGreaterThan(govStart)
+    // run-a's rows all stay before run-b's row, even though they arrived late.
+    expect(govDone).toBeLessThan(rowB)
+    expect(texts[rowB]).toContain('未通过')
+    expect(texts[rowB]).toContain('缺证据')
+    expect(texts[govDone]).toContain('待定')
+  })
+
   it('never renders a succeeded Governor task as green/succeeded and applies the forwarded verdict', () => {
     const startDelegation = (seq: number): ChatTurnEvent => ({
       ...base(seq),

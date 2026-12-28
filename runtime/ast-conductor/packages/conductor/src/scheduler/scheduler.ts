@@ -181,6 +181,39 @@ export function formatTaskPacketPrompt(task: TaskPacket): string {
   return lines.join('\n')
 }
 
+/**
+ * Enrich a dependent task's prompt inputs with upstream results. AST does not
+ * expose workspace files to role sessions, so a Governor reviewing upstream
+ * deliverables must receive their text in the prompt.
+ */
+export function taskWithDependencyResults(
+  task: TaskPacket,
+  results: ReadonlyMap<string, TaskResult>,
+  plannedById?: ReadonlyMap<string, TaskPacket>,
+): TaskPacket {
+  if (task.dependencies.length === 0) return task
+  const extraInputs = []
+  for (const depId of task.dependencies) {
+    const result = results.get(depId)
+    if (result === undefined || result.status !== 'succeeded' || result.text.trim().length === 0) continue
+    const planned = plannedById?.get(depId)
+    const artifactNames = [
+      ...new Set([
+        ...(planned?.artifacts ?? []).map((artifact) => artifact.name),
+        ...result.artifacts.map((artifact) => artifact.name),
+      ]),
+    ].filter((name) => name.trim().length > 0)
+    const artifactNote = artifactNames.length > 0 ? `；产物：${artifactNames.join('、')}` : ''
+    extraInputs.push({
+      kind: 'text' as const,
+      description: `上游任务 ${depId}（${result.role}）的结果${artifactNote}`,
+      content: result.text,
+    })
+  }
+  if (extraInputs.length === 0) return task
+  return { ...task, inputs: [...task.inputs, ...extraInputs] }
+}
+
 export class Scheduler {
   private readonly options: SchedulerOptions
 
@@ -193,9 +226,10 @@ export class Scheduler {
     const validated = validatePlan(normalizePlan(planInput))
     const startedMs = effective.now()
     const results = new Map<string, TaskResult>()
+    const plannedById = new Map(validated.ordered.map((task) => [task.task_id, task]))
     for (const wave of validated.waves) {
       const waveTasks = validated.byWave.get(wave) ?? []
-      await this.runWave(waveTasks, validated.depsByTask, executor, effective, results)
+      await this.runWave(waveTasks, validated.depsByTask, executor, effective, results, plannedById)
     }
     const orderedResults: TaskResult[] = []
     for (const task of validated.ordered) {
@@ -227,7 +261,7 @@ export class Scheduler {
    */
   async submit(task: TaskPacket, executor: ExecutorAdapter, options?: SchedulerOptions): Promise<TaskResult> {
     const effective = this.resolveOptions(options)
-    return this.executeTask(task, executor, effective)
+    return this.executeTask(task, executor, effective, new Map(), new Map())
   }
 
   private resolveOptions(options?: SchedulerOptions): EffectiveOptions {
@@ -258,6 +292,7 @@ export class Scheduler {
     executor: ExecutorAdapter,
     options: EffectiveOptions,
     results: Map<string, TaskResult>,
+    plannedById: ReadonlyMap<string, TaskPacket>,
   ): Promise<void> {
     const pending = new Map<string, TaskPacket>()
     for (const task of waveTasks) pending.set(task.task_id, task)
@@ -305,7 +340,7 @@ export class Scheduler {
           pending.delete(task.task_id)
           running.set(
             task.task_id,
-            this.executeTask(task, executor, options).then((result) => {
+            this.executeTask(task, executor, options, results, plannedById).then((result) => {
               running.delete(task.task_id)
               results.set(task.task_id, result)
               return result
@@ -321,7 +356,13 @@ export class Scheduler {
     }
   }
 
-  private async executeTask(task: TaskPacket, executor: ExecutorAdapter, options: EffectiveOptions): Promise<TaskResult> {
+  private async executeTask(
+    task: TaskPacket,
+    executor: ExecutorAdapter,
+    options: EffectiveOptions,
+    results: ReadonlyMap<string, TaskResult>,
+    plannedById: ReadonlyMap<string, TaskPacket>,
+  ): Promise<TaskResult> {
     const startedMs = options.now()
     const startedAt = new Date(startedMs).toISOString()
     const timeoutMs = options.taskTimeouts[task.task_id] ?? options.timeoutMs
@@ -354,7 +395,7 @@ export class Scheduler {
         timeoutMs,
         getAbort: () => abort,
       }
-      const outcome = await this.runTaskSession(ctx)
+      const outcome = await this.runTaskSession(ctx, taskWithDependencyResults(task, results, plannedById))
       return resultFromOutcome(task, startedAt, startedMs, options.now(), outcome)
     } finally {
       if (timeoutTimer !== undefined) clearTimeout(timeoutTimer)
@@ -362,7 +403,7 @@ export class Scheduler {
     }
   }
 
-  private async runTaskSession(ctx: TaskRunContext): Promise<TaskOutcome> {
+  private async runTaskSession(ctx: TaskRunContext, promptTask: TaskPacket = ctx.task): Promise<TaskOutcome> {
     const { task, executor, options, controller, timeoutMs, getAbort } = ctx
     const events: ExecutorEvent[] = []
     let session: ExecutorSession | undefined
@@ -473,7 +514,7 @@ export class Scheduler {
     let promptError: unknown
     try {
       promptResult = await raceAbort(
-        Promise.resolve(executor.prompt(session, formatTaskPacketPrompt(task), promptOptions)),
+        Promise.resolve(executor.prompt(session, formatTaskPacketPrompt(promptTask), promptOptions)),
         controller.signal,
       )
     } catch (error) {

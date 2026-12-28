@@ -779,6 +779,63 @@ describe('Conductor.chatTurn', () => {
     expect(runtime.historyBySessionId.get(ceoSession.sessionId)).toEqual(['设计限流 API', '继续'])
   })
 
+  it('recycles the session on model/effort override and reports per-role usage', async () => {
+    const runtime = createFakeDshRuntime()
+    const harness = makeHarness(runtime)
+    runtime.setBehavior('ceo', ({ emit, input }) => {
+      emit({ type: 'context', contextWindow: 128000, provider: 'ast-relay', model: 'fake-model' })
+      emit({
+        type: 'usage',
+        usage: { inputTokens: 100, outputTokens: 50, cacheReadTokens: 900, totalTokens: 1050 },
+      })
+      emit({ type: 'text', text: `回答:${input}` })
+      return { text: `回答:${input}` }
+    })
+
+    const first = await runTurn(harness.conductor, { chatId: 'chat-config', message: '第一轮' })
+    expect(first.result.usage?.totals).toMatchObject({
+      inputTokens: 100,
+      outputTokens: 50,
+      cacheReadTokens: 900,
+      totalTokens: 1050,
+      requests: 1,
+      contextTokens: 1000,
+    })
+    expect(first.result.usage?.roles.ceo).toMatchObject({ contextWindow: 128000, model: 'fake-model' })
+    expect(harness.conductor.getChatUsage('chat-config').totals.requests).toBe(1)
+
+    const sessionId = first.result.agentSessions.ceo
+    const firstSession = runtime.sessions.find((session) => session.roleId === 'ceo')!
+
+    const second = await runTurn(harness.conductor, {
+      chatId: 'chat-config',
+      message: '第二轮',
+      model: 'override-model',
+      reasoningEffort: 'high',
+    })
+    expect(second.result.status).toBe('succeeded')
+    expect(second.result.agentSessions.ceo).toBe(sessionId)
+    expect(firstSession.closeCount).toBeGreaterThanOrEqual(1)
+    expect(runtime.optionsLog[runtime.optionsLog.length - 1]).toMatchObject({
+      roleId: 'ceo',
+      sessionId,
+      resume: true,
+      model: 'override-model',
+      reasoningEffort: 'high',
+    })
+    expect(harness.conductor.getChatUsage('chat-config').totals).toMatchObject({
+      requests: 2,
+      totalTokens: 2100,
+    })
+
+    // Clearing the overrides recycles again back to the configured default route.
+    await runTurn(harness.conductor, { chatId: 'chat-config', message: '第三轮' })
+    const cleared = runtime.optionsLog[runtime.optionsLog.length - 1]
+    expect(cleared).toMatchObject({ roleId: 'ceo', sessionId, resume: true })
+    expect(cleared?.model).toBeUndefined()
+    expect(cleared?.reasoningEffort).toBeUndefined()
+  })
+
   it('rejects concurrent turns on the same chat and unknown agents up front', async () => {
     const runtime = createFakeDshRuntime()
     const harness = makeHarness(runtime)

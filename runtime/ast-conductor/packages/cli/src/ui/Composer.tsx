@@ -36,21 +36,23 @@ export function elapsedSecondsSince(startedAt: number, now = Date.now()): number
   return Math.max(0, Math.floor((now - startedAt) / 1000))
 }
 
-/** Elapsed time is only meaningful while the model is actively working. */
+/** Elapsed time is shown for every active phase except waiting for approval. */
 export function phaseShowsElapsed(phase: RunningPhase): boolean {
-  return phase === '思考中' || phase === '流式输出'
+  return phase !== '等待批准'
 }
 
 /** Shared status copy: `✻ 思考中… · ceo · 3s (esc 取消)` / `✻ 等待批准… · ceo (esc 取消)`. */
-export function runningStatusPlain(parts: RunningStatusParts, seconds: number): string {
+export function runningStatusPlain(parts: RunningStatusParts, seconds: number, queued = 0): string {
   const elapsed = phaseShowsElapsed(parts.phase) ? ` · ${Math.max(0, Math.floor(seconds))}s` : ''
-  return `✻ ${parts.phase}… · ${parts.role}${elapsed} (esc 取消)`
+  const queue = queued > 0 ? ` · 排队 ${queued}` : ''
+  return `✻ ${parts.phase}… · ${parts.role}${elapsed}${queue} (esc 取消)`
 }
 
 export interface RunningStatusProps {
   readonly phase: RunningPhase
   readonly role: string
   readonly startedAt: number
+  readonly queued?: number
 }
 
 /**
@@ -58,7 +60,7 @@ export interface RunningStatusProps {
  * for thinking/streaming phases; waiting for approval and tool processing stay
  * static so the approval screen never flickers a timer.
  */
-export function RunningStatus({ phase, role, startedAt }: RunningStatusProps): ReactElement {
+export function RunningStatus({ phase, role, startedAt, queued = 0 }: RunningStatusProps): ReactElement {
   const [now, setNow] = useState(() => Date.now())
   const showElapsed = phaseShowsElapsed(phase)
   useEffect(() => {
@@ -68,6 +70,7 @@ export function RunningStatus({ phase, role, startedAt }: RunningStatusProps): R
     return () => clearInterval(timer)
   }, [startedAt, showElapsed])
   const elapsed = showElapsed ? ` · ${elapsedSecondsSince(startedAt, now)}s` : ''
+  const queuedText = queued > 0 ? ` · 排队 ${queued}` : ''
   return (
     <Text>
       <Text color={UI_COLORS.brand} bold>
@@ -75,7 +78,7 @@ export function RunningStatus({ phase, role, startedAt }: RunningStatusProps): R
       </Text>
       <Text color={UI_COLORS.text}>{` ${phase}…`}</Text>
       <Text color={UI_COLORS.brand}>{` · ${role}`}</Text>
-      <Text color={UI_COLORS.secondary}>{`${elapsed} (esc 取消)`}</Text>
+      <Text color={UI_COLORS.secondary}>{`${elapsed}${queuedText} (esc 取消)`}</Text>
     </Text>
   )
 }

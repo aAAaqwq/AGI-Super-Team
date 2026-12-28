@@ -289,6 +289,18 @@ export function hashSkillContent(relativePath: string, content: string | Uint8Ar
   return call<string>('hashSkillContent', [relativePath, content])
 }
 
+export function listLocalSkillIds(projectRoot: string): string[] {
+  return call<string[]>('listLocalSkillIds', [projectRoot])
+}
+
+export function enabledLocalSkillIds(projectRoot: string): string[] {
+  return call<string[]>('enabledLocalSkillIds', [projectRoot])
+}
+
+export function localSkillsConfigPath(projectRoot: string): string {
+  return call<string>('localSkillsConfigPath', [projectRoot])
+}
+
 export function toDshSkillName(skillId: string): string {
   return call<string>('toDshSkillName', [skillId])
 }

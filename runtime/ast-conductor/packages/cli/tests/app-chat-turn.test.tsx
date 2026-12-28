@@ -921,7 +921,7 @@ describe('App chatTurn wiring (M1c)', () => {
     await started
     const running = await waitForFrame(instance, (frame) => frame.includes('  ⎿ ▸ ceo skill · competitive-analysis'))
     expect(running).toContain('进行中')
-    expect(running).toMatch(/✻ 处理中… · ceo \(esc 取消\)/)
+    expect(running).toMatch(/✻ 处理中… · ceo · \d+s \(esc 取消\)/)
 
     releaseEnd()
     await ended

@@ -24,6 +24,7 @@ import {
   ChatRuntimeError,
   SessionPool,
   type ChatDshRuntimeOptions,
+  type ChatUsageSnapshot,
 } from './session-pool.js'
 import {
   errorMessage,
@@ -117,6 +118,24 @@ export class ChatController {
 
   restoreAgentSessions(chatId: string, agentSessions: Readonly<Record<string, string>>): void {
     this.pool.restoreAgentSessions(chatId, agentSessions)
+  }
+
+  getChatUsage(chatId: string): ChatUsageSnapshot {
+    return this.pool.usage(chatId)
+  }
+
+  /** Drop a chat's live processes and session bindings (conversation rewind). */
+  async resetChat(chatId: string): Promise<void> {
+    const turn = this.activeTurns.get(chatId)
+    if (turn !== undefined) {
+      this.cancelTurn(turn.runId, 'chat rewind')
+      if (turn.completion !== undefined) await turn.completion.catch(() => {})
+    }
+    const server = this.delegateServers.get(chatId)
+    this.delegateServers.delete(chatId)
+    if (server !== undefined) await server.close().catch(() => {})
+    await this.pool.resetChat(chatId)
+    this.knownChats.delete(chatId)
   }
 
   chatTurn(input: ChatTurnInput): ChatTurnHandle {
@@ -248,6 +267,11 @@ export class ChatController {
       if (input.agentSessions !== undefined) {
         this.pool.restoreAgentSessions(input.chatId, input.agentSessions)
       }
+      await this.pool.configureChat(input.chatId, {
+        model: input.model,
+        reasoningEffort: input.reasoningEffort,
+      })
+      this.throwIfCancelled(turn)
       recorder.emit(
         (base) => ({
           ...base,
@@ -369,9 +393,12 @@ export class ChatController {
           ...(event.description !== undefined ? { description: event.description } : {}),
         }))
         return
+      case 'usage':
+      case 'context':
       case 'status':
       case 'error':
-        // Status is UI activity only; terminal failures are recorded once from the thrown error.
+        // Usage/context are recorded centrally by SessionPool; status is UI only;
+        // terminal failures are recorded once from the thrown error.
         return
     }
   }
@@ -414,6 +441,7 @@ export class ChatController {
       children,
       delegations,
       agentSessions: this.pool.agentSessions(turn.chatId),
+      usage: this.pool.usage(turn.chatId),
     }
   }
 

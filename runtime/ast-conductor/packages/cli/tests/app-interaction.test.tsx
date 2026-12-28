@@ -102,7 +102,7 @@ describe('approval state', () => {
 })
 
 describe('busy prompt', () => {
-  it('ignores Enter while a turn runs, keeps the draft, and matches the spinner phase', async () => {
+  it('queues Enter as a follow-up while a turn runs and drains it after the turn', async () => {
     let calls = 0
     let markStarted!: () => void
     const started = new Promise<void>((resolveStarted) => {
@@ -215,30 +215,25 @@ describe('busy prompt', () => {
     expect(running).not.toContain('回车暂不可提交')
     expect(footerFace(running)).toBe(mascotFace('thinking'))
 
-    // Type-ahead is allowed; Enter must not submit, clear the draft or emit an error.
+    // Type-ahead is allowed; Enter queues the message instead of interrupting.
     instance.stdin.type('待发送草稿')
     await settle()
     const typed = await waitForFrame(instance, (frame) => frame.includes('待发送草稿'))
-    expect(typed).toMatch(/✻ 思考中… · ceo · \d+s \(esc 取消\)/)
+    expect(typed).toContain('✻ 思考中… · ceo')
     expect(typed).not.toContain('› 输入任务')
     instance.stdin.type('\r')
-    await settle()
-    const afterEnter = instance.lastFrame() ?? ''
-    expect(afterEnter).toContain('待发送草稿')
-    expect(afterEnter).toMatch(/✻ 思考中… · ceo · \d+s \(esc 取消\)/)
+    const afterEnter = await waitForFrame(
+      instance,
+      (frame) => frame.includes('排队 1') && frame.includes('› 待发送草稿') && frame.includes('✻ 思考中'),
+    )
     expect(afterEnter).not.toContain('当前任务仍在执行')
     expect(calls).toBe(1)
 
     releaseFirst()
-    const done = await waitForFrame(instance, (frame) => frame.includes('第一轮完成') && footerFace(frame) === mascotFace('done'))
-    expect(done).toContain('待发送草稿')
-    expect(done).not.toContain('✻ ')
-
-    // The preserved draft submits normally once the run is idle.
-    instance.stdin.type('\r')
     await waitForCondition(() => calls === 2)
     const second = await waitForFrame(instance, (frame) => frame.includes('第二轮回复'))
     expect(second).toContain('› 待发送草稿')
+    expect(second).toContain('第一轮完成')
   })
 })
 

@@ -507,7 +507,6 @@ describe('slash commands', () => {
     expect(descriptionColumns[0]).toBe(widestCommand + 4)
     for (const line of lines) expect(displayWidth(line)).toBeLessThanOrEqual(100)
     expect(help?.text).not.toContain('defaultModel')
-    expect(help?.text).not.toContain('/cost')
     expect(help?.text).not.toContain('用量与费用')
     expect(help?.text).not.toContain('当前未记录')
     for (const command of SLASH_COMMANDS) expect(help?.text).toContain(command)
@@ -527,7 +526,6 @@ describe('slash commands', () => {
     // Merged rows keep the full table inside a 46×20 viewport.
     expect(lines.some((line) => line.includes('/clear') && line.includes('/new'))).toBe(true)
     expect(lines.some((line) => line.includes('/doctor'))).toBe(true)
-    expect(narrow?.text).not.toContain('/cost')
     expect(lines.some((line) => line.startsWith('    '))).toBe(false)
     for (const line of lines.slice(1)) {
       if (line.length === 0 || line.startsWith('提示：')) continue
