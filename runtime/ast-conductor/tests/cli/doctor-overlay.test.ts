@@ -110,8 +110,8 @@ describe('ast doctor effective config / overlay', () => {
     expect(effective.sources.skills).toBe('canonical')
     expect(effective.sources.policy).toBe('canonical')
     expect(effective.contract.status).toBe('canonical')
-    expect(effective.team.canonical).toEqual({ roles: 14, skills: 880 })
-    expect(effective.team.effective).toEqual({ roles: 14, skills: 880 })
+    expect(effective.team.canonical).toEqual({ roles: 14, skills: 882 })
+    expect(effective.team.effective).toEqual({ roles: 14, skills: 882 })
 
     const overlayCheck = report.checks.find((check) => check.id === 'overlay')
     expect(overlayCheck?.status).toBe('info')
@@ -167,8 +167,8 @@ describe('ast doctor effective config / overlay', () => {
     expect(effective.applied).toBe(true)
     expect(effective.namespace).toBe('project')
     expect(effective.overlay_hash).toMatch(/^[0-9a-f]{64}$/)
-    expect(effective.team.canonical).toEqual({ roles: 14, skills: 880 })
-    expect(effective.team.effective).toEqual({ roles: 15, skills: 881 })
+    expect(effective.team.canonical).toEqual({ roles: 14, skills: 882 })
+    expect(effective.team.effective).toEqual({ roles: 15, skills: 883 })
     expect(effective.diff.roles_added).toEqual(['project:local-echo'])
     expect(effective.diff.skills_added).toEqual(['project:local-echo-skill'])
     expect(effective.diff.bindings_added).toEqual({

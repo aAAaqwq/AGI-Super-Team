@@ -47,8 +47,8 @@ describe('skill frontmatter parser', () => {
     expect(broken.description).toBe('Capture decisions and action items.')
   })
 
-  it('extracts non-empty names and descriptions for all 880 compiled canonical skills', () => {
-    expect(manifest.skills).toHaveLength(880)
+  it('extracts non-empty names and descriptions for all 882 compiled canonical skills', () => {
+    expect(manifest.skills).toHaveLength(882)
     for (const skill of manifest.skills) {
       expect(skill.name.trim().length, skill.id).toBeGreaterThan(0)
       expect(skill.description.trim().length, skill.id).toBeGreaterThan(1)

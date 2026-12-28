@@ -344,7 +344,7 @@ executeDecision(input)（ast_delegate 复用；无路由头）
 ### 只读边界
 
 - **AGI canonical 只读**：不修改 `config/*.json`、`skills/*/SKILL.md`、`agents/*/MEMORY.md`。
-- **不在 runtime 放 canonical `SKILL.md`**：仅 `examples/**/.ast/skills/*/SKILL.md` 作为示例夹具存在（AGI `validate_repository.py` 的 runtime 边界检查允许该路径）；不影响 canonical 880 skills 计数。
+- **不在 runtime 放 canonical `SKILL.md`**：仅 `examples/**/.ast/skills/*/SKILL.md` 作为示例夹具存在（AGI `validate_repository.py` 的 runtime 边界检查允许该路径）；不影响 canonical 882 skills 计数。
 - **不 fork dsh**：dsh 以锁版本子进程运行；运行时只通过 `runtime-dsh` 适配层接触其协议。
 - **不触碰宿主 dsh**：chat / `ast run` 使用 `<effective workspace>/.ast/dsh-home/<chat-id>/`（含 `agents-home`）与临时/隔离 profile，不读写 `~/.dsh`；`ast run` 回合后清理本次一次性 `chatId` 目录，`ast chat` 持久保留以支持 resume。
 - **密钥不落盘**：模型配置只保存 `apiKeyEnv` 环境变量名；拒绝 `apiKey` 等明文字段（`AST_CONFIG_PLAINTEXT_SECRET`）；日志/错误只打印 `present (redacted)` / `missing`；配置里的 `baseURL` 展示时去除凭据/query/hash。

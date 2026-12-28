@@ -108,9 +108,9 @@ artifacts: 2 (决策备忘录, 架构决策记录)
 ### 证据要点
 
 - **契约（canonical vs effective）**：
-  - canonical manifest：`contract_hash = e56a10fef0c10c98007d743a984060c572d2d76902ad571c4c7f807780efe70f`，AGI commit `e1c967ee45499267025726e50fea2d60d32aced5`，14 roles / 880 skills。
-  - 本次 demo 运行在 `examples/project-overlay` 上：overlay 新增本地角色 `project:local-echo`（+1）与本地技能 `project:local-echo-skill`（+1），并把该技能绑定到 `ceo` 与 `project:local-echo`。effective manifest 为 **15 roles / 881 skills**，`contract_hash = f5fc33f8fad8fbe0ea5434fbd2387639e54dc37a01184aa80bf0031cb7d6c7fa`（`overlay_hash = 9b7d0da4007d…`）。
-  - `examples/project-overlay/.ast/config.json` 的 `contract.ref` 绑定 AGI commit `e1c967ee45499267025726e50fea2d60d32aced5`，与 manifest `source.commit` 一致。
+  - canonical manifest：`contract_hash = bf6acd4051a3f2d20a4fa74628d8ae507d6795a1f2b570ade779ea4c9c6645d0`，AGI commit `919be31913238ce0e53b7c60d04b641222156b8c`，14 roles / 882 skills。
+  - 本次 demo 运行在 `examples/project-overlay` 上：overlay 新增本地角色 `project:local-echo`（+1）与本地技能 `project:local-echo-skill`（+1），并把该技能绑定到 `ceo` 与 `project:local-echo`。effective manifest 为 **15 roles / 883 skills**，`contract_hash = 259748008c06b2cd06bd7454af958192d57b82419ea5d7ce17727b0a6d7b9d22`（`overlay_hash = 702df6e621fc…`）。
+  - `examples/project-overlay/.ast/config.json` 的 `contract.ref` 绑定 AGI commit `919be31913238ce0e53b7c60d04b641222156b8c`，与 manifest `source.commit` 一致。
   - `policy_hash = 4c0e73b90c52fefa6703268747d9116c75b404034cb95dfe5190b871364d6c5b`：overlay 未改 policy，因此与 canonical 相同。
 - **runId**：`run-<uuid>`，每次运行新生成；示例 `run-682d4f59-c15f-4bfc-941a-074259bbd388`。
 - **回执**：落盘 `<runsDir>/<runId>/receipt.json` + `events.jsonl`，通过 `validateReceipt`；本次演示状态为 `pending`——因为两角色 mock 路由的 plan 没有 Governor 复核任务（`governor_review.required=false`），`deriveReceiptVerification` 在无 Governor 任务时保持原 pending 形状，不伪造 evidence/verified。若 plan 含 Governor 复核任务且结构化 `governor.review` 裁决为 approve、产物 `governor-review.json` 与全部 verification checks 通过，则回执可为 `verified`（见 `pnpm canary --mock`）。
@@ -168,7 +168,7 @@ pnpm demo:ast-run
 其他相关测试：
 
 - `tests/integration/diy.test.ts`：overlay 本地角色/技能加载、仅白名单角色可见、policy 放宽被拒；`examples/diy-plugin` manifest 与 skill provider 骨架。
-- `tests/cli/doctor-overlay.test.ts`、`tests/overlay-local.test.ts`：effective overlay 计数（15/881）、字段来源、hash 与 diff、拒绝放宽。
+- `tests/cli/doctor-overlay.test.ts`、`tests/overlay-local.test.ts`：effective overlay 计数（15/883）、字段来源、hash 与 diff、拒绝放宽。
 - `tests/memory*.test.ts`、`tests/promotion.test.ts`、`tests/memory-diff.test.ts`：L3 存储/晋升/脱敏/风险与 canonical/vault 只读 diff。
 - `tests/integration/{profile,hooks,executor,skill-provider,skill-provider-dsh,subagent,approval}.test.ts`：dsh 集成测试在缺少 `DSH_BIN`（或 `/tmp/dsh-spike/app/node_modules/.bin/dsh` 0.3.0-rc.4）时 skip；CI 不设置 `DSH_BIN`。
 
