@@ -104,8 +104,8 @@ runtime/ast-conductor/
 
 - Node：`^24.22.3 || >=26.13.1`（对齐 dsh 0.3.0-rc.4；本机用 Node `26.15.1`、CI 同版本验证）。
 - pnpm：`11.7.0`（`packageManager` 锁定）。
-- AGI canonical 快照：`packages/contracts/generated/runtime-manifest.json` 当前编译自 AGI commit `919be31913238ce0e53b7c60d04b641222156b8c`，canonical `contract_hash=bf6acd4051a3f2d20a4fa74628d8ae507d6795a1f2b570ade779ea4c9c6645d0`（14 roles / 882 skills）。
-- 示例 `examples/project-overlay` 叠加后：effective roles 15 / skills 883，`contract_hash=259748008c06b2cd06bd7454af958192d57b82419ea5d7ce17727b0a6d7b9d22`，`overlay_hash=702df6e621fc…`。
+- AGI canonical 快照：`packages/contracts/generated/runtime-manifest.json` 当前编译自 AGI commit `c9bdb22a794449b9a13e04768aea3c25f1a450c5`，canonical `contract_hash=9bab920cb7ead1b9ffe69dd963a159dc5c2bb348f284b597b91439b1ade116ac`（14 roles / 882 skills）。
+- 示例 `examples/project-overlay` 叠加后：effective roles 15 / skills 883，`contract_hash=26697ce6abf16bcc8f7074dcfe89bdb6f66b98a2bedd5e41856dfe571c2d1619`，`overlay_hash=fe6089068f32…`。
 
 ## 安装与校验
 

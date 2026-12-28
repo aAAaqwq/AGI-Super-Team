@@ -577,7 +577,7 @@ describe('home + project merge and sources', () => {
 })
 
 describe('ast config set/patch --scope project', () => {
-  const contractRef = '919be31913238ce0e53b7c60d04b641222156b8c'
+  const contractRef = 'c9bdb22a794449b9a13e04768aea3c25f1a450c5'
 
   function projectConfig(overrides: Record<string, unknown> = {}): Record<string, unknown> {
     return {
@@ -1227,7 +1227,7 @@ describe('guided setup (ast config / ast configure)', () => {
     const path = projectConfigPath(ws)
     writeJson(path, {
       version: 1,
-      contract: { source: 'agi-super-team', ref: '919be31913238ce0e53b7c60d04b641222156b8c' },
+      contract: { source: 'agi-super-team', ref: 'c9bdb22a794449b9a13e04768aea3c25f1a450c5' },
       execution: { executor: 'dsh', profile: 'ast-conductor', workspace: '.' },
       models: {
         baseURL: 'https://old.example/v1',
