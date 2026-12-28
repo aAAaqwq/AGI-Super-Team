@@ -20,7 +20,7 @@ AGI-Super-Team 的 Agent-Team 编排运行时：**AST 主导控制面，dsh 作�
 | 真实 dsh + OpenAI 兼容中转 live run | `ast run` 与路由评测（41 条 fixture）已用 `newapi.hanxai.cn` / `deepseek-v4-flash` 验证；canary live **待测**（mock 已跑通） |
 | 回执 `verified` 推导 | 已落地：仅当 plan 含 Governor 复核任务、Governor 结构化 `governor.review` 裁决为 approve + `governor-review.json` 产物 + 全部 verification checks 通过时推导 `verified`；否则 `pending`（无 Governor 任务时保持原 pending 形状） |
 | canary（`ast-ceo → manager-output → ast-governor → ast-ceo-synthesis`） | mock 离线已跑通（`pnpm canary --mock` 产出 `verified` 回执）；live 未验证 |
-| `pnpm build` | 产出独立安装包 `dist-package/`（`ast-conductor` 0.1.0，esbuild 单文件 CLI + 快照 manifest/skills/agents，`npm pack` 16.8 MB） |
+| `pnpm build` | 产出独立安装包 `dist-package/`（`ast-conductor` 0.1.1，esbuild 单文件 CLI + 快照 manifest/skills/agents，`npm pack` 16.8 MB） |
 | `pnpm lint` | **占位**（显式 exit 1，未实现） |
 | Web/Electron 前端（`packages/ui`） | **v1 不做**，仅规划（见 `docs/frontend.md`） |
 
@@ -100,7 +100,7 @@ pnpm test                         # Vitest 全部（当前 36 files / 428 tests�
 | `pnpm demo:ast-run` | 复现离线 mock `ast run` 演示（`--keep` 保留临时目录） |
 | `pnpm ast --help` | CLI 入口（`tsx packages/cli/src/index.ts`） |
 | `pnpm build` | 构建独立 CLI 包到 `dist-package/`（gitignored；esbuild bundle + 快照 skills/agents + manifest/policy/schemas） |
-| `pnpm pack:cli` | `pnpm build` 后在 `dist-package/` 生成 `ast-conductor-0.1.0.tgz` |
+| `pnpm pack:cli` | `pnpm build` 后在 `dist-package/` 生成 `ast-conductor-0.1.1.tgz` |
 | `pnpm lint` | **占位**：打印未实现并 exit 1；CI 不将其计为通过项 |
 
 `ast` 可执行 bin 在开发期定义于 `packages/cli/package.json`（`bin: { "ast": "./src/index.ts" }`，经 tsx 运行），开发期用 `pnpm ast ...`；独立安装包提供 `bin: { "ast": "./dist/ast.mjs" }`（见「安装为独立 CLI」）。
@@ -117,7 +117,7 @@ pnpm install --frozen-lockfile
 pnpm typecheck && pnpm test
 pnpm build                                   # -> dist-package/ (gitignored)
 npm pack ./dist-package --pack-destination /tmp/ast-pack-test
-npm install -g --prefix /tmp/ast-prefix /tmp/ast-pack-test/ast-conductor-0.1.0.tgz
+npm install -g --prefix /tmp/ast-prefix /tmp/ast-pack-test/ast-conductor-0.1.1.tgz
 /tmp/ast-prefix/bin/ast --help
 /tmp/ast-prefix/bin/ast doctor --json
 ```
@@ -127,7 +127,7 @@ npm install -g --prefix /tmp/ast-prefix /tmp/ast-pack-test/ast-conductor-0.1.0.t
 ```bash
 npm install -g ast-conductor
 # 或本地 tarball
-npm install -g ./ast-conductor-0.1.0.tgz
+npm install -g ./ast-conductor-0.1.1.tgz
 ```
 
 前置条件：

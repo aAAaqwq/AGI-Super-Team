@@ -257,7 +257,7 @@ pnpm demo:ast-run
 
 ## 9. 校验命令
 
-安装为独立 CLI 后可直接使用（`npm install -g ./ast-conductor-0.1.0.tgz` 或发布后 `npm install -g ast-conductor`）：
+安装为独立 CLI 后可直接使用（`npm install -g ./ast-conductor-0.1.1.tgz` 或发布后 `npm install -g ast-conductor`）：
 
 ```bash
 ast --help
