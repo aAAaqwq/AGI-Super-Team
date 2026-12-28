@@ -213,17 +213,17 @@ describe('manifest compiler (synthetic git snapshot)', () => {
 })
 
 describe('AGI snapshot generated manifest', () => {
-  it('contains 14 roles, 880 skills, 11 managers, 92 specialists, 8 kits and no personal absolute paths', () => {
+  it('contains 14 roles, 882 skills, 11 managers, 92 specialists, 8 kits and no personal absolute paths', () => {
     const raw = readFileSync(generatedPath, 'utf8')
     expect(raw.startsWith('{\n  "_generated": {\n    "header": "GENERATED')).toBe(true)
     const manifest = validateRuntimeManifest(JSON.parse(raw) as unknown)
     expect(manifest.source.repo).toBe('AGI-Super-Team')
     expect(manifest.source.commit).toMatch(/^[0-9a-f]{40}$/)
-    expect(manifest.inventory).toEqual({ roles: 14, skills: 880, managers: 11, specialists: 92, kits: 8 })
+    expect(manifest.inventory).toEqual({ roles: 14, skills: 882, managers: 11, specialists: 92, kits: 8 })
     expect(manifest.roles).toHaveLength(14)
     expect(manifest.roster.count).toBe(14)
     expect(manifest.roster.ids).toEqual(manifest.roles.map((role) => role.id))
-    expect(manifest.skills).toHaveLength(880)
+    expect(manifest.skills).toHaveLength(882)
     expect(Object.keys(manifest.hierarchy.managers)).toHaveLength(11)
     const specialistTotal = Object.values(manifest.specialists).reduce((sum, group) => sum + group.specialists.length, 0)
     expect(specialistTotal).toBe(92)

@@ -1,5 +1,5 @@
 # GENERATED — do not edit by hand; regenerate with `pnpm build:presets`
-# Source: packages/contracts/generated/runtime-manifest.json (AGI-Super-Team@e1c967ee4549, contract_hash=e56a10fef0c10c98007d743a984060c572d2d76902ad571c4c7f807780efe70f)
+# Source: packages/contracts/generated/runtime-manifest.json (AGI-Super-Team@919be3191323, contract_hash=bf6acd4051a3f2d20a4fa74628d8ae507d6795a1f2b570ade779ea4c9c6645d0)
 # Specialist preset ast-contract-reviewer: 合同审查专家 (specialist=contract-reviewer, parent=clo)
 - insert:
     - id: "preset-ast-contract-reviewer"

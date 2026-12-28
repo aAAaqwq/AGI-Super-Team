@@ -248,7 +248,7 @@ describe('ast skills list', () => {
     expect(await runSkills(['list', '--workspace', exampleWorkspace], { cwd: root, home: root }, plain.io)).toBe(0)
     expect(plain.stdout()).not.toMatch(ANSI_RE)
     expect(plain.stdout()).toContain('roles 15')
-    expect(plain.stdout()).toContain('skills 881')
+    expect(plain.stdout()).toContain('skills 883')
     expect(plain.stdout()).toContain('- ceo (CEO (Elon Musk))')
 
     const jsonCapture = captureIo()
@@ -271,7 +271,7 @@ describe('ast skills list', () => {
     expect(parsed.ok).toBe(true)
     expect(parsed.contractHash).toMatch(/^[0-9a-f]{64}$/)
     expect(parsed.roleCount).toBe(15)
-    expect(parsed.skillCount).toBe(881)
+    expect(parsed.skillCount).toBe(883)
     expect(parsed.filter).toEqual({ role: null })
     expect(parsed.roles).toHaveLength(15)
     const ceo = parsed.roles.find((role) => role.id === 'ceo')
