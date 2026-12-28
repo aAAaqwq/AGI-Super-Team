@@ -4544,7 +4544,8 @@
         "declared_hints": [
           "BB 双向套利策略为 Daniel Li 自研(布林带均值回归+三重过滤+轨对轨), 在 bb-scalper 项目内开发, 经回测/单元测试/实时模拟盘验证后同步至此。",
           "The Skill entrypoint declares Daniel Li as author.",
-          "2026-11-03: Daniel Li 确认当前版本仍为原创，并在复核后刷新树摘要。"
+          "2026-11-03: Daniel Li 确认当前版本仍为原创，并在复核后刷新树摘要。",
+          "2026-12-28: 修复 reduceOnly+quantity 条件单数量取整/双向持仓参数后刷新树摘要。"
         ],
         "evidence": [
           "skills/bb-scalper/SKILL.md",

@@ -183,3 +183,32 @@ def test_round_precision(client, monkeypatch):
     assert client._round_price("NEARUSDT", 1.592123) == 1.5921
     # round() 对 .5 是银行家舍入: 6.555 -> 6.55 (浮点表示)
     assert client._round_qty("NEARUSDT", 6.555) == 6.55
+
+
+def test_conditional_reduce_only_quantity_is_rounded(client, monkeypatch):
+    """reduceOnly+quantity 条件单必须先按合约精度取整，且双向持仓不发 reduceOnly。"""
+    client._round_qty = lambda symbol, qty: round(qty, 4)
+    client._round_price = lambda symbol, price: round(price, 4)
+    captured = {}
+
+    def fake_signed(method, path, params=None, signed=True):
+        captured.update(method=method, path=path, params=params)
+        return {"algoId": 1}
+
+    monkeypatch.setattr(client, "_signed_request", fake_signed)
+    client.place_conditional_order(
+        "SOLUSDT", "BUY", "STOP_MARKET", 0.28000001, 55.56,
+        close_position=False, position_side="SHORT",
+    )
+    assert captured["params"]["quantity"] == 0.28
+    assert "reduceOnly" not in captured["params"]
+
+
+def test_conditional_reduce_only_rejects_zero_quantity(client, monkeypatch):
+    client._round_qty = lambda symbol, qty: 0.0
+    client._round_price = lambda symbol, price: round(price, 4)
+    with pytest.raises(ValueError):
+        client.place_conditional_order(
+            "SOLUSDT", "BUY", "STOP_MARKET", 0.00001, 55.56,
+            close_position=False, position_side="SHORT",
+        )

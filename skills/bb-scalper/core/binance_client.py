@@ -177,7 +177,9 @@ class BinanceClient:
     def place_conditional_order(self, symbol: str, side: str, order_type: str,
                                 quantity: float, stop_price: float,
                                 reduce_only: bool = True,
-                                test: bool = False) -> dict:
+                                test: bool = False,
+                                close_position: bool = True,
+                                position_side: str | None = None) -> dict:
         """下条件单（止损/止盈）。
 
         币安把 STOP_MARKET / TAKE_PROFIT_MARKET 迁到 Algo Order API,
@@ -188,10 +190,12 @@ class BinanceClient:
             symbol: 交易对
             side: BUY / SELL（自动转大写）
             order_type: STOP_MARKET / TAKE_PROFIT_MARKET
-            quantity: 数量（closePosition 时可不传, 但保留用于兼容）
+            quantity: 数量（closePosition=True 时不发；False 时必填）
             stop_price: 触发价
             reduce_only: 是否只减仓单（默认 True，风控要求）
             test: True 只做本地参数校验, 不发真实单
+            close_position: True 用 closePosition 全平；False 用
+                reduceOnly+quantity，可与同方向已有的止损/止盈并列共存
 
         Returns:
             币安响应 dict（含 algoId/algoStatus）
@@ -204,12 +208,23 @@ class BinanceClient:
             "triggerPrice": stop_price,
             "workingType": "MARK_PRICE",
         }
-        # closePosition=true 全平(与 quantity 互斥); 有持仓用全平更稳
-        params["closePosition"] = "true"
+        # 双向持仓账户必须带 positionSide，且不能同时发 reduceOnly
+        if position_side:
+            params["positionSide"] = position_side.upper()
+        # 同一方向只允许一个 closePosition 条件单，第二个报 -4130
+        # ("An open stop or take profit order with GTE and closePosition in the
+        # direction is existing")。要挂第二层止损必须走 reduceOnly+quantity。
+        if close_position:
+            params["closePosition"] = "true"
+        else:
+            rounded_qty = self._round_qty(symbol, quantity)
+            if rounded_qty <= 0:
+                raise ValueError(f"quantity rounds to 0 for {symbol}: {quantity}")
+            params["quantity"] = rounded_qty
+            if reduce_only and not position_side:
+                params["reduceOnly"] = "true"
         # 按合约 pricePrecision 修正触发价, 避免 -1111 精度超限
         params["triggerPrice"] = self._round_price(symbol, stop_price)
-        if not reduce_only:
-            params["quantity"] = quantity
 
         if test:
             return self._validate_conditional_params(params)
