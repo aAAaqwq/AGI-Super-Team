@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
+import { Box, Text } from 'ink'
 import {
   EventList,
   approvalRecordSummary,
@@ -14,6 +15,7 @@ import {
   approvalTitle,
   humanApprovalReason,
 } from '../src/ui/ApprovalPrompt.js'
+import { KeyHintParts } from '../src/ui/KeyHint.js'
 import { PROCESS_COLORS, UI_COLORS } from '../src/ui/theme.js'
 import { displayWidth } from '../src/render/width.js'
 import type { ChatItem } from '../src/render/chat.js'
@@ -29,15 +31,41 @@ import {
 
 afterEach(cleanupVisual)
 
+interface TextStyleNode {
+  readonly text: string
+  readonly color?: string | undefined
+  readonly bold?: boolean | undefined
+}
+
+/** Collects Text props from an unrendered React element tree (test frames have no ANSI colors). */
+function collectTextStyles(node: unknown, out: TextStyleNode[] = []): TextStyleNode[] {
+  if (node === null || node === undefined || typeof node === 'boolean') return out
+  if (typeof node === 'string' || typeof node === 'number') return out
+  if (Array.isArray(node)) {
+    for (const child of node) collectTextStyles(child, out)
+    return out
+  }
+  if (typeof node === 'object') {
+    const element = node as { readonly props?: { readonly children?: unknown; readonly color?: string; readonly bold?: boolean } }
+    const children = element.props?.children
+    if (typeof children === 'string') {
+      out.push({ text: children, color: element.props?.color, bold: element.props?.bold })
+    } else if (children !== undefined) {
+      collectTextStyles(children, out)
+    }
+  }
+  return out
+}
+
 describe('transcript hierarchy and spacing', () => {
   it('keeps delegation top-level, role rows indented, and maps each tone token', async () => {
     const items: ChatItem[] = [
       { kind: 'user', id: 'u', text: '/agent cto', at: now() },
-      { kind: 'process', id: 'p1', runId: 'r', role: 'ceo', taskId: 't', text: '⇢ CEO → CTO', at: now(2), tone: 'accent' },
-      { kind: 'process', id: 'p2', runId: 'r', role: 'cto', taskId: 't', text: '  ▸ cto 开始执行', at: now(2), tone: 'info' },
-      { kind: 'process', id: 'p3', runId: 'r', role: 'cto', taskId: 't', text: '  ✓ cto skill · api-design 完成', at: now(3), tone: 'success' },
-      { kind: 'process', id: 'p4', runId: 'r', role: 'governor', taskId: 't', text: '  ✗ governor 未通过复核', at: now(4), tone: 'warn' },
-      { kind: 'process', id: 'p5', runId: 'r', role: 'cto', taskId: 't', text: '  ✗ cto skill · x 失败', at: now(5), tone: 'error' },
+      { kind: 'process', id: 'p1', runId: 'r', role: 'ceo', taskId: 't', text: '⏺ ast_delegate → CTO', at: now(2), tone: 'accent' },
+      { kind: 'process', id: 'p2', runId: 'r', role: 'cto', taskId: 't', text: '  ⎿ ▸ cto 开始执行', at: now(2), tone: 'info' },
+      { kind: 'process', id: 'p3', runId: 'r', role: 'cto', taskId: 't', text: '  ⎿ ✓ cto skill · api-design 完成', at: now(3), tone: 'success' },
+      { kind: 'process', id: 'p4', runId: 'r', role: 'governor', taskId: 't', text: '  ⎿ Governor 未通过 — 证据不足', at: now(4), tone: 'warn' },
+      { kind: 'process', id: 'p5', runId: 'r', role: 'cto', taskId: 't', text: '  ⎿ ✗ cto skill · x 失败', at: now(5), tone: 'error' },
     ]
     const instance = trackInstance(
       renderInk(<EventList items={items} width={80} />, { columns: 80, rows: 20 }),
@@ -45,14 +73,16 @@ describe('transcript hierarchy and spacing', () => {
     await settle()
     const lines = plainLines(instance.lastFrame() ?? '')
 
-    // User echo opens the block; the delegation trail stays attached (no blank rows).
+    // One blank row separates the user block from the top-level delegation;
+    // child rows stay attached to it.
     expect(lines).toEqual([
       '› /agent cto',
-      '⇢ CEO → CTO',
-      '  ▸ cto 开始执行',
-      '  ✓ cto skill · api-design 完成',
-      '  ✗ governor 未通过复核',
-      '  ✗ cto skill · x 失败',
+      '',
+      '⏺ ast_delegate → CTO',
+      '  ⎿ ▸ cto 开始执行',
+      '  ⎿ ✓ cto skill · api-design 完成',
+      '  ⎿ Governor 未通过 — 证据不足',
+      '  ⎿ ✗ cto skill · x 失败',
     ])
     expect(PROCESS_COLORS.accent).toBe(UI_COLORS.accent)
     expect(PROCESS_COLORS.info).toBe(UI_COLORS.secondary)
@@ -75,9 +105,8 @@ describe('transcript hierarchy and spacing', () => {
     expect(plainLines(instance.lastFrame() ?? '')).toEqual([
       '› hello',
       '',
-      '错误：执行器不可用 [AST_SCHEMA_INVALID]',
-      '',
-      '回执 receipt-run-spacing · agents: ceo · 详情 /receipt',
+      '✗ 执行器不可用 [AST_SCHEMA_INVALID]',
+      '  ⎿ 回执 receipt-run-spacing · ceo · /receipt',
     ])
     expect(planActiveWindow(items, 80, 20).hiddenItems).toBe(0)
   })
@@ -95,6 +124,101 @@ describe('transcript hierarchy and spacing', () => {
     expect(plan.items).toHaveLength(0)
     expect(plan.hiddenItems).toBe(1)
     expect(plan.notice).toContain('上方还有 1 项（2 行）')
+  })
+
+  it('folds detail behind (ctrl+o 展开) and reveals receipt/tool fields when expanded', async () => {
+    const processItem: ChatItem = {
+      kind: 'process',
+      id: 'p',
+      runId: 'r',
+      role: 'cto',
+      taskId: 'task-1-cto',
+      text: '  ⎿ ✓ cto 完成（2.4s）',
+      at: now(2),
+      tone: 'success',
+      tree: 'child',
+      detail: ['任务：task-1-cto', '任务说明：内部机密'],
+    }
+    const topItem: ChatItem = {
+      kind: 'process',
+      id: 'top',
+      runId: 'r',
+      role: 'ceo',
+      taskId: 't',
+      text: '⏺ ast_delegate → CTO',
+      at: now(1),
+      tone: 'accent',
+      tree: 'top',
+      detail: ['任务：run-child-1'],
+    }
+    const receiptItem: ChatItem = {
+      kind: 'receipt',
+      id: 'r1',
+      runId: 'r',
+      receipt: makeReceipt('r', { status: 'pending', agents: ['ceo', 'cto'] }),
+      at: now(3),
+      detail: ['receipt_id: receipt-r', 'contract_hash: abc'],
+    }
+    const collapsed = trackInstance(
+      renderInk(<EventList items={[topItem, processItem, receiptItem]} width={80} />, { columns: 80, rows: 20 }),
+    )
+    await settle()
+    const collapsedLines = plainLines(collapsed.lastFrame() ?? '')
+    expect(collapsedLines).toEqual([
+      '⏺ ast_delegate → CTO (ctrl+o 展开)',
+      '  ⎿ ✓ cto 完成（2.4s）',
+      '  ⎿ 回执 receipt-r · ceo、cto · /receipt (ctrl+o 展开)',
+    ])
+    expect(collapsedLines.join('\n')).not.toContain('任务：')
+    expect(collapsedLines.join('\n')).not.toContain('receipt_id')
+
+    const expanded = trackInstance(
+      renderInk(<EventList items={[topItem, processItem, receiptItem]} width={80} expanded />, {
+        columns: 80,
+        rows: 20,
+      }),
+    )
+    await settle()
+    const expandedLines = plainLines(expanded.lastFrame() ?? '')
+    expect(expandedLines).toEqual([
+      '⏺ ast_delegate → CTO (ctrl+o 收起)',
+      '  任务：run-child-1',
+      '  ⎿ ✓ cto 完成（2.4s）',
+      '    任务：task-1-cto',
+      '    任务说明：内部机密',
+      '  ⎿ 回执 receipt-r · ceo、cto · /receipt (ctrl+o 收起)',
+      '    receipt_id: receipt-r',
+      '    contract_hash: abc',
+    ])
+  })
+
+  it('indents assistant Markdown by two spaces and keeps tables inside the terminal width', async () => {
+    const items: ChatItem[] = [
+      { kind: 'user', id: 'u', text: '审查限流', at: now() },
+      {
+        kind: 'assistant',
+        id: 'a',
+        runId: 'r',
+        taskId: 'r',
+        role: 'ceo',
+        streaming: false,
+        at: now(2),
+        text: '## 结论\n\n| 维度 | 当前 | 建议 |\n| :--- | :--- | :--- |\n| 突发 | 无 | 令牌桶与滑动窗口组合 |\n\n```ts\nconst limit = allow(user) ? 100 : 0\n```',
+      },
+    ]
+    const instance = trackInstance(
+      renderInk(<EventList items={items} width={46} />, { columns: 46, rows: 20 }),
+    )
+    await settle()
+    const lines = plainLines(instance.lastFrame() ?? '')
+    expect(lines[0]).toBe('› 审查限流')
+    expect(lines[1]).toBe('')
+    expect(lines[2]).toBe('⏺ ceo')
+    for (const line of lines) expect(displayWidth(line)).toBeLessThanOrEqual(46)
+    const body = lines.slice(3).filter((line) => line.trim().length > 0)
+    expect(body.length).toBeGreaterThan(0)
+    for (const line of body) expect(line.startsWith('  ')).toBe(true)
+    expect(lines.join('\n')).toContain('令牌桶')
   })
 
   it('renders operator-facing approval records without gate/tool internals', () => {
@@ -117,9 +241,9 @@ describe('transcript hierarchy and spacing', () => {
     expect(line).not.toContain('硬门')
     expect(line).not.toContain('mock 审批')
     const { note: _note, ...withoutNote } = record
-    expect(approvalRecordSummary({ ...withoutNote, outcome: 'granted' })).toBe('  审批结果：deploy → 已批准')
+    expect(approvalRecordSummary({ ...withoutNote, outcome: 'granted' })).toBe('审批结果：deploy → 已批准')
     expect(approvalRecordSummary({ ...record, outcome: 'cancelled', note: '审批超时或取消（fail-closed）' })).toBe(
-      '  审批结果：deploy → 已取消 · 审批超时或取消',
+      '审批结果：deploy → 已取消 · 审批超时或取消',
     )
   })
 })
@@ -211,11 +335,12 @@ describe('approval prompt copy and keys', () => {
     const lines = plainLines(frame)
     expect(frame).toContain('需要你批准：deploy')
     expect(frame).toContain('原因：演练模式：模拟一次需要你确认的操作。')
-    // Key hints wrap at separators instead of splitting Ctrl-C.
-    expect(approvalKeyHintLines(38)).toEqual(['y 批准本次 · n 拒绝', 'r 填原因 · Ctrl-C 取消'])
+    // Key hints wrap at separators and use the unified esc cancel key.
+    expect(approvalKeyHintLines(38)).toEqual(['y 批准本次 · n 拒绝', 'r 填原因 · esc 取消'])
     expect(frame).toContain('y 批准本次 · n 拒绝')
-    expect(frame).toContain('r 填原因 · Ctrl-C 取消')
-    expect(frame).toContain('Ctrl-C 取消')
+    expect(frame).toContain('r 填原因 · esc 取消')
+    expect(frame).toContain('esc 取消')
+    expect(frame).not.toContain('Ctrl-C 取消')
     expect(frame).not.toContain('.ast')
     expect(frame).not.toContain('硬门')
     expect(frame).not.toContain('工具：')
@@ -227,12 +352,13 @@ describe('approval prompt copy and keys', () => {
     expect(displayWidth(borderLine!)).toBe(46)
   })
 
-  it('caps the prompt width on wide terminals and shows the Ctrl-C hint on one line', async () => {
+  it('caps the prompt width on wide terminals and keeps the esc cancel hint on one line', async () => {
     expect(approvalBoxWidth(100)).toBe(66)
     expect(approvalBoxWidth(80)).toBe(66)
     expect(approvalBoxWidth(46)).toBe(46)
     expect(approvalBoxWidth(20)).toBe(20)
-    expect(APPROVAL_KEY_HINT).toContain('Ctrl-C 取消')
+    expect(APPROVAL_KEY_HINT).toContain('esc 取消')
+    expect(APPROVAL_KEY_HINT).not.toContain('Ctrl-C')
     expect(approvalKeyHintLines(58)).toEqual([APPROVAL_KEY_HINT])
 
     const instance = trackInstance(
@@ -279,5 +405,46 @@ describe('approval prompt copy and keys', () => {
     instance.stdin.type('\r')
     await settle()
     expect(decisions).toEqual([{ granted: false, note: '风险过高' }])
+  })
+
+  it('leaves a blank row above and below the approval box and colors keys with the shared style', async () => {
+    const instance = trackInstance(
+      renderInk(
+        <Box flexDirection="column">
+          <ApprovalPrompt view={mockView} onDecision={() => {}} width={80} />
+          <Text>AFTER</Text>
+        </Box>,
+        { columns: 80, rows: 20 },
+      ),
+    )
+    await settle()
+    const frame = instance.lastFrame() ?? ''
+    const lines = plainLines(frame)
+    const top = lines.findIndex((line) => line.startsWith('╭'))
+    const bottom = lines.findIndex((line) => line.startsWith('╰'))
+    expect(top).toBeGreaterThan(0)
+    expect(lines[top - 1]).toBe('')
+    expect(lines[bottom + 1]).toBe('')
+    expect(lines[bottom + 2]).toBe('AFTER')
+    // Shared key styling: key names are brand bold, labels/separators secondary.
+    const parts = [
+      { key: 'y', label: '批准本次' },
+      { key: 'n', label: '拒绝' },
+      { key: 'esc', label: '取消' },
+    ] as const
+    const styled = collectTextStyles(KeyHintParts({ parts }))
+    expect(styled.some((node) => node.text === 'y' && node.color === UI_COLORS.brand && node.bold === true)).toBe(true)
+    expect(styled.some((node) => node.text === ' 批准本次' && node.color === UI_COLORS.secondary)).toBe(true)
+    expect(styled.some((node) => node.text === ' · ' && node.color === UI_COLORS.secondary)).toBe(true)
+    const reasonMode = trackInstance(
+      renderInk(<ApprovalPrompt view={mockView} onDecision={() => {}} width={80} />, {
+        columns: 80,
+        rows: 20,
+      }),
+    )
+    await settle()
+    reasonMode.stdin.type('r')
+    await settle()
+    expect(plainLines(reasonMode.lastFrame() ?? '').join('\n')).toContain('Esc 取消')
   })
 })

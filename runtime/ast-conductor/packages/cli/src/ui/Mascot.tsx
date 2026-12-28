@@ -1,17 +1,27 @@
 import type { ReactElement } from 'react'
 import { Box, Text } from 'ink'
 import { displayWidth, segmentGraphemes } from '../render/width.js'
+import {
+  shortSessionId,
+  shortWorkspacePath,
+  type ChatMascotState,
+} from '../render/chat.js'
 import { UI_COLORS } from './theme.js'
 
 /**
- * Startup mascot + one-line status header. Below 60 columns the art and full
- * status collapse to a single `mode · role` line so mode and role stay visible.
- * The face reflects the chat state: waiting / thinking / approval / done / error.
+ * Welcome block shown at the top of a new or resumed session (part of the
+ * transcript <Static> so it scrolls away). Wide terminals get a compact
+ * 4-line brand-colored mascot beside three text rows; below 60 columns the art
+ * collapses to one `AST · mode · role · workspace` line.
+ *
+ * The status face still reflects chat state (waiting / thinking / approval /
+ * done / error) and is reused by the footer on every terminal width.
  */
 
 export const MASCOT_MIN_COLUMNS = 60
+export const WELCOME_TITLE = 'AST Conductor'
 
-export type MascotState = 'waiting' | 'thinking' | 'approval' | 'done' | 'error'
+export type MascotState = ChatMascotState
 
 type ChatModeLabel = 'mock' | 'live'
 
@@ -41,16 +51,26 @@ export function mascotColor(state: MascotState): string {
 
 export function mascotLines(state: MascotState): string[] {
   const face = FACES[state]
-  return [
-    '       ╭─────╮',
-    `       │ ${face} │`,
-    '       ╰──┬──╯',
-    '         ╱ ╲',
-  ]
+  return [' ╭─────╮', ` │ ${face} │`, ' ╰──┬──╯', '    ╱ ╲']
 }
 
 export function shouldShowMascot(columns: number): boolean {
   return Number.isFinite(columns) && columns >= MASCOT_MIN_COLUMNS
+}
+
+function truncateRight(text: string, maxWidth: number): string {
+  if (maxWidth <= 0) return ''
+  if (displayWidth(text) <= maxWidth) return text
+  if (maxWidth === 1) return '…'
+  const budget = maxWidth - 1
+  let kept = ''
+  let width = 0
+  for (const segment of segmentGraphemes(text)) {
+    if (width + segment.width > budget) break
+    kept += segment.text
+    width += segment.width
+  }
+  return `${kept}…`
 }
 
 function truncateLeft(text: string, maxWidth: number): string {
@@ -68,25 +88,35 @@ function truncateLeft(text: string, maxWidth: number): string {
   return `…${kept}`
 }
 
-/**
- * `~` for paths under home, otherwise the basename: status lines stay short
- * and portable instead of echoing the whole absolute workspace path.
- */
-export function shortWorkspacePath(workspace: string, home?: string | undefined): string {
-  const trimmed = workspace.length > 1 ? workspace.replace(/[\\/]+$/, '') : workspace
-  if (home !== undefined && home.length > 0) {
-    const normalizedHome = home.length > 1 ? home.replace(/[\\/]+$/, '') : home
-    if (trimmed === normalizedHome) return '~'
-    if (trimmed.startsWith(`${normalizedHome}/`) || trimmed.startsWith(`${normalizedHome}\\`)) {
-      return `~${trimmed.slice(normalizedHome.length)}`
-    }
-  }
-  if (trimmed.startsWith('/') || /^[A-Za-z]:[\\/]/.test(trimmed)) {
-    const segments = trimmed.split(/[\\/]/).filter((segment) => segment.length > 0)
-    return segments[segments.length - 1] ?? trimmed
-  }
-  return trimmed
+export { shortWorkspacePath }
+
+/** `live · deepseek-flash · ceo`; duplicate mock model is folded to `mock · ceo`. */
+export function welcomeModeLine(input: { readonly mode: ChatModeLabel; readonly model: string; readonly agent: string }): string {
+  const parts: string[] = [input.mode]
+  if (input.model.length > 0 && input.model !== input.mode) parts.push(input.model)
+  parts.push(input.agent)
+  return parts.join(' · ')
 }
+
+export function welcomeWorkspaceLine(workspace: string, sessionId?: string | undefined, home?: string | undefined): string {
+  const short = shortWorkspacePath(workspace, home)
+  if (sessionId === undefined || sessionId.length === 0) return short
+  return `${short} · 会话 ${shortSessionId(sessionId)}`
+}
+
+export function compactWelcomeLine(input: {
+  readonly mode: ChatModeLabel
+  readonly agent: string
+  readonly workspace: string
+  readonly home?: string | undefined
+}): string {
+  return `AST · ${input.mode} · ${input.agent} · ${shortWorkspacePath(input.workspace, input.home)}`
+}
+
+// ---------------------------------------------------------------------------
+// Legacy status-line helpers kept as compatibility exports for older callers.
+// The redesigned chrome renders the welcome block and footer instead.
+// ---------------------------------------------------------------------------
 
 export interface MascotStatusInput {
   readonly version: string
@@ -121,55 +151,76 @@ export function buildMascotStatusLine(input: MascotStatusInput): string {
   return `${prefix}${shownWorkspace}${suffix}`
 }
 
-export interface MascotProps {
+export interface WelcomeProps {
   readonly state: MascotState
-  readonly version: string
   readonly mode: ChatModeLabel
   readonly model: string
-  readonly workspace: string
   readonly agent: string
+  readonly workspace: string
+  readonly sessionId?: string | undefined
   readonly columns: number
   readonly home?: string | undefined
+  /** Deprecated: version is no longer rendered in the welcome block. */
+  readonly version?: string | undefined
 }
 
-export function Mascot(props: MascotProps): ReactElement | null {
+/** @deprecated old name kept so existing imports keep type-checking. */
+export type MascotProps = WelcomeProps
+
+/**
+ * Welcome block component. `Mascot` is the historical name kept for callers and
+ * tests; `Welcome` is the clearer alias for new code.
+ */
+export function Mascot(props: WelcomeProps): ReactElement | null {
+  if (!(props.columns > 0)) return null
   if (!shouldShowMascot(props.columns)) {
-    if (!(props.columns > 0)) return null
-    const compact = compactStatusLine(props.mode, props.agent)
-    if (displayWidth(compact) > props.columns) {
-      return (
-        <Box marginTop={1}>
-          <Text color={UI_COLORS.secondary}>{truncateLeft(compact, props.columns)}</Text>
-        </Box>
-      )
+    const fullLine = compactWelcomeLine(props)
+    const prefix = 'AST'
+    if (props.columns <= displayWidth(prefix)) {
+      return <Text color={UI_COLORS.secondary}>{truncateRight(fullLine, props.columns)}</Text>
     }
+    const rest = truncateRight(
+      ` · ${props.mode} · ${props.agent} · ${shortWorkspacePath(props.workspace, props.home)}`,
+      props.columns - displayWidth(prefix),
+    )
     return (
-      <Box marginTop={1}>
-        <Text>
-          <Text color={UI_COLORS.accent}>{props.mode}</Text>
-          <Text color={UI_COLORS.secondary}>{` · ${props.agent}`}</Text>
+      <Text>
+        <Text bold color={UI_COLORS.brand}>
+          {prefix}
         </Text>
-      </Box>
+        <Text color={UI_COLORS.secondary}>{rest}</Text>
+      </Text>
     )
   }
-  const color = mascotColor(props.state)
-  const status = buildMascotStatusLine({
-    version: props.version,
-    mode: props.mode,
-    model: props.model,
-    workspace: props.workspace,
-    agent: props.agent,
-    columns: props.columns,
-    ...(props.home !== undefined ? { home: props.home } : {}),
-  })
+  // Art column is 8 cells wide + 2 gap; text rows get the remaining width.
+  const textWidth = Math.max(1, props.columns - 10)
+  const modeBudget = Math.max(1, textWidth - 2)
+  const modeText = truncateRight(welcomeModeLine(props), modeBudget)
+  const workspaceLine = truncateRight(
+    welcomeWorkspaceLine(props.workspace, props.sessionId, props.home),
+    textWidth,
+  )
   return (
-    <Box flexDirection="column" marginTop={1}>
-      {mascotLines(props.state).map((line, index) => (
-        <Text key={index} color={color}>
-          {line}
+    <Box flexDirection="row">
+      <Box flexDirection="column" marginRight={2}>
+        {mascotLines(props.state).map((line, index) => (
+          <Text key={index} color={UI_COLORS.brand}>
+            {line}
+          </Text>
+        ))}
+      </Box>
+      <Box flexDirection="column">
+        <Text bold color={UI_COLORS.text}>
+          {truncateRight(WELCOME_TITLE, textWidth)}
         </Text>
-      ))}
-      <Text color={UI_COLORS.secondary}>{status}</Text>
+        <Text>
+          <Text color={UI_COLORS.brand}>●</Text>
+          <Text color={UI_COLORS.secondary}>{` ${modeText}`}</Text>
+        </Text>
+        <Text color={UI_COLORS.secondary}>{workspaceLine}</Text>
+      </Box>
     </Box>
   )
 }
+
+export const Welcome = Mascot

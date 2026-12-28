@@ -45,7 +45,10 @@ function inkPropsFor(styles: readonly MarkdownStyle[]): Record<string, unknown> 
 
 export interface MarkdownProps {
   readonly source: string
+  /** Total columns available, including `indent`. */
   readonly width: number
+  /** Leading spaces on every rendered row (assistant body aligns under `⏺ `). */
+  readonly indent?: number
   /** Appends an inverse cursor marker to the last rendered line (streaming). */
   readonly showCursor?: boolean
   /**
@@ -56,8 +59,11 @@ export interface MarkdownProps {
   readonly maxLines?: number
 }
 
-export function Markdown({ source, width, showCursor = false, maxLines }: MarkdownProps): ReactElement {
-  const rendered = useMemo(() => renderMarkdown(source, { width }), [source, width])
+export function Markdown({ source, width, indent = 0, showCursor = false, maxLines }: MarkdownProps): ReactElement {
+  const indentColumns = Math.max(0, Math.min(Math.floor(indent), Math.max(0, width - 1)))
+  const prefix = ' '.repeat(indentColumns)
+  const contentWidth = Math.max(1, width - indentColumns)
+  const rendered = useMemo(() => renderMarkdown(source, { width: contentWidth }), [source, contentWidth])
   const limit = maxLines !== undefined && Number.isFinite(maxLines) ? Math.max(1, Math.floor(maxLines)) : undefined
   const overflow = limit !== undefined && rendered.length > limit
   const tailCount = overflow && limit !== undefined ? limit - 1 : rendered.length
@@ -67,6 +73,7 @@ export function Markdown({ source, width, showCursor = false, maxLines }: Markdo
     <Box flexDirection="column">
       {overflow ? (
         <Text color={UI_COLORS.secondary}>
+          {prefix}
           {`… 上方还有 ${hiddenLines} 行`}
           {lines.length === 0 && showCursor ? <Text color={UI_COLORS.accent}>▌</Text> : null}
         </Text>
@@ -76,7 +83,7 @@ export function Markdown({ source, width, showCursor = false, maxLines }: Markdo
         const hasCursor = showCursor && isLast
         return (
           <Text key={index}>
-            {line.spans.length === 0 && !hasCursor ? ' ' : null}
+            {line.spans.length === 0 && !hasCursor ? prefix || ' ' : prefix}
             {line.spans.map((span, spanIndex) => (
               <Text key={spanIndex} {...inkPropsFor(span.styles)}>
                 {span.text}

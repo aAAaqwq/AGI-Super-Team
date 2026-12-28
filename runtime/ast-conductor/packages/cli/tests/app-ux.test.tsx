@@ -9,8 +9,8 @@ import { ApprovalBroker } from '../src/approval/bridge.js'
 import { SessionStore, type ChatSession } from '../src/sessions/store.js'
 import { displayWidth } from '../src/render/width.js'
 import { App } from '../src/ui/App.js'
-import { CLEAR_SCREEN_ANSI, clearTerminalScreen, formatStartupBanner, shortSessionId } from '../src/ui/chat-session.js'
-import { mascotFace } from '../src/ui/Mascot.js'
+import { CLEAR_SCREEN_ANSI, clearTerminalScreen, shortSessionId } from '../src/ui/chat-session.js'
+import { compactWelcomeLine, mascotFace, welcomeModeLine, welcomeWorkspaceLine } from '../src/ui/Mascot.js'
 import { renderInk, settle, type InkTestInstance } from './helpers/ink-harness.js'
 
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
@@ -75,32 +75,25 @@ function sessionWithHistory(store: SessionStore): ChatSession {
   return saved
 }
 
-describe('startup banner and terminal clear helpers', () => {
-  it('keeps the banner one line with a short session id and never splits --resume from its value', () => {
+describe('welcome labels and terminal clear helpers', () => {
+  it('formats short session ids, welcome rows and the narrow one-line welcome', () => {
     const id = 'chat-12345678-1234-1234-1234-123456789abc'
     const short = shortSessionId(id)
     expect(short).toBe('12345678')
-    const at80 = formatStartupBanner({ id }, 'live', 80)
-    expect(at80).toBe(`会话 ${short} · live`)
-    expect(at80).not.toContain('/help 查看命令')
-    expect(at80).not.toContain(id)
-    expect(at80).not.toContain('--resume')
-    expect(at80).not.toContain('可恢复')
-    expect(at80.length).toBeLessThanOrEqual(80)
-
-    const at130 = formatStartupBanner({ id }, 'live', 130)
-    expect(at130).toContain(`--resume ${id}`)
-    expect(at130).not.toContain('可恢复')
-
-    const at50 = formatStartupBanner({ id }, 'mock', 50)
-    expect(at50).not.toContain('--resume')
-    expect(at50).not.toContain('可恢复')
-    expect(at50).toContain(`会话 ${short}`)
-    expect(at50.length).toBeLessThanOrEqual(50)
+    expect(welcomeWorkspaceLine('/Users/daniel/Documents/MyVault', id, '/Users/daniel')).toBe(
+      `~/Documents/MyVault · 会话 ${short}`,
+    )
+    expect(welcomeModeLine({ mode: 'live', model: 'deepseek-flash', agent: 'ceo' })).toBe(
+      'live · deepseek-flash · ceo',
+    )
+    expect(welcomeModeLine({ mode: 'mock', model: 'mock', agent: 'ceo' })).toBe('mock · ceo')
+    expect(
+      compactWelcomeLine({ mode: 'live', agent: 'ceo', workspace: '/home/alice/work/project', home: '/home/alice' }),
+    ).toBe('AST · live · ceo · ~/work/project')
 
     // Non-UUID fixture ids are shown as-is.
     expect(shortSessionId('chat-initial')).toBe('chat-initial')
-    expect(formatStartupBanner({ id: 'chat-initial' }, 'mock', 80)).toBe('会话 chat-initial · mock')
+    expect(welcomeWorkspaceLine('/tmp/ws', 'chat-initial', '/Users/daniel')).toBe('ws · 会话 chat-initial')
   })
 
   it('writes the ANSI clear only for TTY streams and otherwise degrades safely', () => {
@@ -171,9 +164,12 @@ describe('App resize handling', () => {
     expect(instance.frames.slice(framesBefore).some((frame) => frame.includes('整理技术方案'))).toBe(true)
     const narrowFrame = instance.lastFrame() ?? ''
     expect(narrowFrame).toContain('整理技术方案')
-    expect(narrowFrame).not.toContain(mascotFace('waiting'))
-    // Mode and role stay visible as a compact status line on narrow terminals.
-    expect(narrowFrame).toContain('mock · ceo')
+    // Narrow terminals collapse the welcome art to one line and keep the
+    // status face + mode/role in the compact footer.
+    expect(narrowFrame).not.toContain('╭')
+    expect(narrowFrame).toContain('AST · mock · ceo · ')
+    expect(narrowFrame).toContain(`${mascotFace('waiting')} mock · ceo · shift+tab · ?`)
+    expect(narrowFrame).not.toContain('会话 ')
     for (const line of narrowFrame.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').split('\n')) {
       expect(displayWidth(line)).toBeLessThanOrEqual(50)
     }
@@ -188,6 +184,7 @@ describe('App resize handling', () => {
     expect(clearCalls).toBe(2)
     expect(renderCounts.get('m2')).toBe(3)
     expect(instance.lastFrame() ?? '').toContain(mascotFace('waiting'))
+    expect(instance.lastFrame() ?? '').toContain('╭')
 
     instance.stdin.type('x')
     await settle()

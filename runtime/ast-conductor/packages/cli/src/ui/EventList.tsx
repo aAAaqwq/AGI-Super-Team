@@ -3,6 +3,9 @@ import { Box, Static, Text } from 'ink'
 import type { ApprovalRecord } from '@ast/conductor/approval'
 import {
   formatReceiptSummary,
+  formatRoutingLines,
+  isChildProcessItem,
+  itemDetailLines,
   routingBannerSummary,
   type ChatItem,
 } from '../render/chat.js'
@@ -10,7 +13,246 @@ import { renderMarkdown } from '../render/markdown.js'
 import { displayWidth, segmentGraphemes } from '../render/width.js'
 import { RoutingBanner } from './RoutingBanner.js'
 import { Markdown } from './Markdown.js'
+import { Mascot, shouldShowMascot } from './Mascot.js'
 import { PROCESS_COLORS, SYSTEM_COLORS, UI_COLORS } from './theme.js'
+
+export const COLLAPSE_HINT = ' (ctrl+o 展开)'
+export const EXPAND_HINT = ' (ctrl+o 收起)'
+
+/** Assistant Markdown body aligns under the role name (two spaces). */
+export const ASSISTANT_BODY_INDENT = 2
+
+/** Short collapse hint used when the full `(ctrl+o 展开)` does not fit. */
+export const SHORT_DETAIL_HINT = ' (ctrl+o)'
+
+/**
+ * Wraps a user message into rows that fit `width` columns without collapsing
+ * intentional spaces or newlines. Continuation rows are prefixed with two
+ * spaces by ItemRow so they align under the first line's body.
+ */
+export function wrapUserText(text: string, maxWidth: number): string[] {
+  const budget = Math.max(1, Math.floor(maxWidth))
+  const lines: string[] = []
+  for (const paragraph of text.replace(/\r\n?/g, '\n').split('\n')) {
+    if (paragraph.length === 0) {
+      lines.push('')
+      continue
+    }
+    let current = ''
+    let used = 0
+    for (const segment of segmentGraphemes(paragraph)) {
+      if (used > 0 && used + segment.width > budget) {
+        lines.push(current)
+        current = ''
+        used = 0
+      }
+      current += segment.text
+      used += segment.width
+    }
+    if (current.length > 0) lines.push(current)
+  }
+  return lines.length > 0 ? lines : ['']
+}
+
+/** Number of rendered rows Ink will produce for text wrapped at `width`. */
+export function hardWrapLineCount(text: string, width: number): number {
+  const budget = Math.max(1, Math.floor(width))
+  let count = 0
+  for (const line of text.replace(/\r\n?/g, '\n').split('\n')) {
+    if (displayWidth(line) <= budget) {
+      count += 1
+      continue
+    }
+    let rows = 1
+    let used = 0
+    for (const segment of segmentGraphemes(line)) {
+      if (used > 0 && used + segment.width > budget) {
+        rows += 1
+        used = 0
+      }
+      used += segment.width
+    }
+    count += rows
+  }
+  return Math.max(1, count)
+}
+
+/**
+ * Truncates for display but backs off a partial ASCII token before appending
+ * `…`, so role lists and ids are dropped whole instead of becoming `ce…`.
+ */
+export function truncateDisplayTokenAware(text: string, maxWidth: number): string {
+  if (maxWidth <= 0) return ''
+  if (displayWidth(text) <= maxWidth) return text
+  if (maxWidth === 1) return '…'
+  const budget = maxWidth - 1
+  const segments = segmentGraphemes(text)
+  let kept = ''
+  let used = 0
+  let index = 0
+  for (; index < segments.length; index += 1) {
+    const segment = segments[index]!
+    if (used + segment.width > budget) break
+    kept += segment.text
+    used += segment.width
+  }
+  if (index >= segments.length) return kept
+  const next = segments[index]!
+  const lastChar = kept.at(-1) ?? ''
+  if (/[A-Za-z0-9_-]/.test(lastChar) && /[A-Za-z0-9_-]/.test(next.text)) {
+    kept = kept.replace(/[A-Za-z0-9_-]+$/u, '')
+  }
+  kept = kept
+    .replace(/\s+$/u, '')
+    .replace(/[·、,，;；:：/\\（(「『【\[-]+$/u, '')
+    .replace(/\s+$/u, '')
+  if (kept.length === 0) {
+    kept = ''
+    used = 0
+    for (const segment of segments) {
+      if (used + segment.width > budget) break
+      kept += segment.text
+      used += segment.width
+    }
+  }
+  return `${kept}…`
+}
+
+/**
+ * Candidate summaries for a receipt row, ordered from fullest to smallest.
+ * Whole fields are dropped (`/receipt`, then status, then the role list) so a
+ * narrow terminal never splits a role token or a short receipt id.
+ */
+export function receiptSummaryVariants(summary: string): string[] {
+  const fields = summary.split(' · ')
+  if (fields.length <= 1) return [summary]
+  const base = fields[0] as string
+  const command = fields.at(-1) === '/receipt' ? (fields.at(-1) as string) : undefined
+  const middle = command === undefined ? fields.slice(1) : fields.slice(1, -1)
+  const variants: string[] = [summary]
+  if (command !== undefined) variants.push([base, ...middle].join(' · '))
+  if (middle.length > 1) variants.push([base, middle[0] as string].join(' · '))
+  variants.push(base)
+  return [...new Set(variants)]
+}
+
+function processBlockHasDetail(items: readonly ChatItem[], start: number): boolean {
+  const first = items[start]
+  if (first === undefined || first.kind !== 'process') return false
+  for (let index = start; index < items.length; index += 1) {
+    const current = items[index]
+    if (
+      current === undefined ||
+      current.kind !== 'process' ||
+      current.runId !== first.runId
+    ) {
+      break
+    }
+    if ((current.detail ?? []).length > 0) return true
+  }
+  return false
+}
+
+/**
+ * Only the first row of an expandable process block (or the block's receipt
+ * end) advertises `(ctrl+o 展开)`; child rows never repeat it.
+ */
+export function shouldShowDetailHint(items: readonly ChatItem[], index: number): boolean {
+  const item = items[index]
+  if (item === undefined) return false
+  if (item.kind === 'receipt') return (item.detail ?? []).length > 0
+  if (item.kind === 'artifact') {
+    const previous = items[index - 1]
+    const attached =
+      previous !== undefined &&
+      (previous.kind === 'process' || previous.kind === 'artifact' || previous.kind === 'receipt') &&
+      previous.runId === item.runId
+    return !attached && (item.detail ?? []).length > 0
+  }
+  if (item.kind !== 'process') return false
+  if (!isChildProcessItem(item)) return (item.detail ?? []).length > 0 || processBlockHasDetail(items, index)
+  const previous = items[index - 1]
+  const startsBlock = !(
+    previous !== undefined &&
+    previous.kind === 'process' &&
+    previous.runId === item.runId
+  )
+  if (!startsBlock) return false
+  return processBlockHasDetail(items, index)
+}
+
+/** Non-compact height of one committed item, matching ItemRow's layout exactly. */
+export function completedItemHeight(item: ChatItem, width: number, spaced: boolean, expanded: boolean): number {
+  const safeWidth = Math.max(1, Math.floor(width))
+  switch (item.kind) {
+    case 'welcome':
+      return (shouldShowMascot(safeWidth) ? 4 : 1) + (spaced ? 1 : 0)
+    case 'user':
+      return wrapUserText(item.text, Math.max(1, safeWidth - 2)).length + (spaced ? 1 : 0)
+    case 'assistant':
+      // marginTop + role header + rendered Markdown rows
+      return (
+        2 +
+        renderMarkdown(item.text, { width: Math.max(1, safeWidth - ASSISTANT_BODY_INDENT) }).length
+      )
+    case 'routing': {
+      const lines = formatRoutingLines(item.decision)
+      const summaryLines = hardWrapLineCount(routingBannerSummary(item.decision), safeWidth)
+      const extra = lines
+        .slice(4)
+        .reduce((total, line) => total + hardWrapLineCount(line, safeWidth), 0)
+      return 1 + summaryLines + extra + (spaced ? 1 : 0)
+    }
+    case 'plan':
+      return (
+        item.lines.reduce((total, line) => total + hardWrapLineCount(line, safeWidth), 0) +
+        (spaced ? 1 : 0)
+      )
+    case 'process':
+    case 'artifact':
+    case 'receipt':
+      return 1 + (expanded ? (item.detail ?? []).length : 0) + (spaced ? 1 : 0)
+    case 'error':
+      return (
+        hardWrapLineCount(`✗ ${item.message} [${item.code}]`, safeWidth) + (spaced ? 1 : 0)
+      )
+    case 'system': {
+      const text =
+        item.tone === 'info'
+          ? item.text
+          : item.tone === 'error' && !item.text.trimStart().startsWith('✗')
+            ? `✗ ${item.text}`
+            : item.text
+      const height =
+        item.tone === 'info'
+          ? text
+              .split('\n')
+              .reduce((total, line) => total + hardWrapLineCount(line, safeWidth), 0)
+          : hardWrapLineCount(text, safeWidth)
+      return height + (spaced ? 1 : 0)
+    }
+    case 'approval':
+      return hardWrapLineCount(approvalRecordSummary(item.record), safeWidth) + (spaced ? 1 : 0)
+  }
+}
+
+/** Total Static rows contributed by committed items; used to bottom-anchor the composer. */
+export function completedTranscriptRows(
+  items: readonly ChatItem[],
+  busy: boolean,
+  activeRunId: string | undefined,
+  width: number,
+  expanded: boolean,
+): number {
+  const { completed } = splitTranscript(items, busy, activeRunId)
+  let total = 0
+  for (let index = 0; index < completed.length; index += 1) {
+    const item = items[index]
+    if (item === undefined) break
+    total += completedItemHeight(item, width, itemSpacingBefore(items, index), expanded)
+  }
+  return total
+}
 
 /**
  * A transcript item is "unstable" while later events can still mutate it in
@@ -68,10 +310,14 @@ export function settleUnfinishedItems(items: ChatItem[]): ChatItem[] {
     if (item.kind === 'process' && item.toolPhase === 'start') {
       changed = true
       const { toolPhase: _toolPhase, ...rest } = item
+      const cleaned = item.text.replace(/\s*·?\s*进行中$/, '').replace(/\s*…$/, '')
+      const text = cleaned.startsWith('  ⎿ ▸ ')
+        ? `  ⎿ ✗ ${cleaned.slice('  ⎿ ▸ '.length)}（未完成）`
+        : `${cleaned}（未完成）`
       return {
         ...rest,
         tone: 'error' as const,
-        text: `${item.text.replace(/\s*·?\s*进行中$/, '').replace(/\s*…$/, '')}（未完成）`,
+        text,
       }
     }
     return item
@@ -117,7 +363,7 @@ export function approvalRecordSummary(record: ApprovalRecord): string {
   const verdict = record.outcome === 'granted' ? '已批准' : record.outcome === 'rejected' ? '已拒绝' : '已取消'
   const note = record.note?.replace(/（fail-closed）/g, '').trim()
   const suffix = note !== undefined && note.length > 0 ? ` · ${note}` : ''
-  return `  审批结果：${record.action} → ${verdict}${suffix}`
+  return `审批结果：${record.action} → ${verdict}${suffix}`
 }
 
 function truncateDisplay(text: string, maxWidth: number): string {
@@ -134,31 +380,55 @@ function truncateDisplay(text: string, maxWidth: number): string {
   return `${kept}…`
 }
 
-/**
- * Output blocks get a blank row before them; run-internal rows (process,
- * artifact) stay attached to the block above so a delegation trail reads as
- * one group. Assistants carry their own marginTop since they always start a block.
- */
-function needsSpacingBefore(item: ChatItem): boolean {
-  return item.kind !== 'process' && item.kind !== 'artifact'
+function isChildLike(item: ChatItem): boolean {
+  if (item.kind === 'process') return isChildProcessItem(item)
+  return item.kind === 'artifact' || item.kind === 'receipt'
 }
 
+/**
+ * Spacing between transcript blocks. Child rows (`  ⎿ ` tool/task/receipt/
+ * artifact) stay attached to their parent block; user/assistant/system/error
+ * blocks and top-level `⏺ ` rows get exactly one blank row before them.
+ */
 export function itemSpacingBefore(items: readonly ChatItem[], index: number): boolean {
   if (index <= 0) return false
   const item = items[index]
-  return item !== undefined && needsSpacingBefore(item)
+  const previous = items[index - 1]
+  if (item === undefined || previous === undefined) return false
+  switch (item.kind) {
+    case 'welcome':
+      return false
+    case 'artifact':
+    case 'receipt':
+      return false
+    case 'process': {
+      if (isChildProcessItem(item)) return false
+      // Top-level process rows separate from non-process blocks and from a
+      // preceding child trail, but group with another top-level row.
+      return !(previous.kind === 'process' && !isChildProcessItem(previous))
+    }
+    default:
+      return true
+  }
 }
 
-function activeItemBaseHeight(item: ChatItem, width: number, spaced: boolean): number {
+function detailRowCount(item: ChatItem, expanded: boolean): number {
+  return expanded ? itemDetailLines(item).length : 0
+}
+
+function activeItemBaseHeight(item: ChatItem, width: number, spaced: boolean, expanded: boolean): number {
   switch (item.kind) {
     case 'assistant':
-      // marginTop + role header + rendered markdown rows
-      return 2 + renderMarkdown(item.text, { width }).length
+      // marginTop + role header + rendered markdown rows (indented two spaces)
+      return 2 + renderMarkdown(item.text, { width: Math.max(1, width - ASSISTANT_BODY_INDENT) }).length
     case 'plan':
       return item.lines.length + (spaced ? 1 : 0)
     case 'process':
     case 'artifact':
-      return 1
+    case 'receipt':
+      return 1 + detailRowCount(item, expanded) + (spaced ? 1 : 0)
+    case 'welcome':
+      return (shouldShowMascot(width) ? 4 : 1) + (spaced ? 1 : 0)
     default:
       return 1 + (spaced ? 1 : 0)
   }
@@ -175,26 +445,32 @@ export interface ActiveWindowPlan {
 
 /**
  * Fits the active region into `rows`. Assistant answers keep their tail (via
- * Markdown `maxLines`); if even one-line process rows overflow, the oldest
- * active items are elided behind a single notice row. All other active rows
- * are compacted to exactly one line by ItemRow so this height model is exact.
+ * Markdown `maxLines`); if even one-line child rows overflow, the oldest active
+ * items are elided behind a single notice row. All other active rows are
+ * compacted to exactly one line (plus folded detail rows when expanded) by
+ * ItemRow so this height model is exact.
  */
 export function planActiveWindow(
   items: readonly ChatItem[],
   width: number,
   rows: number,
   leadingSpaced = false,
+  expanded = false,
 ): ActiveWindowPlan {
   const safeRows = Math.max(1, Math.floor(rows))
   const spacedAt = (index: number): boolean =>
     index === 0 ? leadingSpaced : itemSpacingBefore(items, index)
-  const bases = items.map((item, index) => activeItemBaseHeight(item, width, spacedAt(index)))
+  const bases = items.map((item, index) =>
+    activeItemBaseHeight(item, width, spacedAt(index), expanded),
+  )
   const total = bases.reduce((sum, height) => sum + height, 0)
   if (total <= safeRows) {
     return { items, maxLines: new Map(), hiddenItems: 0, hiddenRows: 0, notice: undefined }
   }
 
-  const mins = items.map((item, index) => (item.kind === 'assistant' ? 3 : (bases[index] as number)))
+  const mins = items.map((item, index) =>
+    item.kind === 'assistant' ? 3 : (bases[index] as number),
+  )
   const minTotal = mins.reduce((sum, height) => sum + height, 0)
   let start = 0
   let target = safeRows
@@ -239,11 +515,97 @@ export function planActiveWindow(
   }
 }
 
-function Row({ spaced, children }: { readonly spaced: boolean; readonly children: ReactElement }): ReactElement {
+function Row({ spaced, children }: { readonly spaced: boolean; readonly children: ReactNode }): ReactElement {
   return (
     <Box flexDirection="column" marginTop={spaced ? 1 : 0}>
       {children}
     </Box>
+  )
+}
+
+interface HintedTextOptions {
+  readonly text: string
+  readonly color: string | undefined
+  readonly bold?: boolean
+  readonly width: number
+  readonly detail: readonly string[]
+  readonly expanded: boolean
+  /** False for child rows that share their block's single expand hint. */
+  readonly showHint?: boolean
+  /** Whole-field fallbacks ordered fullest-to-smallest (receipt rows). */
+  readonly variants?: readonly string[] | undefined
+}
+
+/**
+ * One process/artifact/receipt row with the folded-detail hint kept visible.
+ * Whole fields are dropped before a token is split, and the hint shortens to
+ * `(ctrl+o)` on narrow terminals so role names stay intact.
+ */
+function HintedRow({
+  text,
+  color,
+  bold = false,
+  width,
+  detail,
+  expanded,
+  compact,
+  detailIndent = 4,
+  showHint = detail.length > 0,
+  variants,
+}: HintedTextOptions & { readonly compact: boolean; readonly detailIndent?: number }): ReactElement {
+  const fullHint = showHint ? (expanded ? EXPAND_HINT : COLLAPSE_HINT) : ''
+  const shortHint = fullHint.length > 0 ? SHORT_DETAIL_HINT : ''
+  const candidates = variants !== undefined && variants.length > 0
+    ? variants.map((value) => (compact ? oneLine(value) : value))
+    : [compact ? oneLine(text) : text]
+  let shown = ''
+  let hint = ''
+  let placed = false
+  for (const candidate of candidates) {
+    for (const candidateHint of [fullHint, shortHint]) {
+      if (candidateHint.length === 0) continue
+      if (candidateHint === shortHint && shortHint === fullHint) continue
+      if (width - displayWidth(candidateHint) < 8) continue
+      if (displayWidth(candidate) + displayWidth(candidateHint) <= width) {
+        shown = candidate
+        hint = candidateHint
+        placed = true
+        break
+      }
+    }
+    if (placed) break
+  }
+  if (!placed) {
+    // Prefer a complete field list over the hint when space is tight.
+    for (const candidate of candidates) {
+      if (displayWidth(candidate) <= width) {
+        shown = candidate
+        hint = ''
+        placed = true
+        break
+      }
+    }
+  }
+  if (!placed) {
+    shown = truncateDisplayTokenAware(candidates[candidates.length - 1] ?? text, width)
+    hint = ''
+  }
+  const indent = ' '.repeat(Math.max(0, detailIndent))
+  const detailNodes = expanded && detail.length > 0
+    ? detail.map((line, index) => (
+        <Text key={`d${index}`} color={UI_COLORS.secondary}>
+          {truncateDisplay(`${indent}${oneLine(line)}`, width)}
+        </Text>
+      ))
+    : null
+  return (
+    <>
+      <Text {...(color !== undefined ? { color } : {})} bold={bold}>
+        {shown}
+        {hint.length > 0 ? <Text color={UI_COLORS.secondary}>{hint}</Text> : null}
+      </Text>
+      {detailNodes}
+    </>
   )
 }
 
@@ -254,6 +616,8 @@ function ItemRow({
   compact = false,
   maxLines,
   spaced = false,
+  expanded = false,
+  showHint = true,
 }: {
   readonly item: ChatItem
   readonly width: number
@@ -261,25 +625,66 @@ function ItemRow({
   readonly compact?: boolean
   readonly maxLines?: number | undefined
   readonly spaced?: boolean
+  readonly expanded?: boolean
+  readonly showHint?: boolean
 }): ReactElement | null {
   switch (item.kind) {
-    case 'user': {
-      const text = compact ? truncateDisplay(`› ${oneLine(item.text)}`, width) : `› ${item.text}`
+    case 'welcome':
       return (
         <Row spaced={spaced}>
-          <Text color={UI_COLORS.accent}>{text}</Text>
+          <Mascot
+            state={item.state}
+            mode={item.mode}
+            model={item.model}
+            agent={item.agent}
+            workspace={item.workspace}
+            sessionId={item.sessionId}
+            columns={width}
+            {...(item.home !== undefined ? { home: item.home } : {})}
+          />
+        </Row>
+      )
+    case 'user': {
+      const marker = '› '
+      if (compact) {
+        const shown = truncateDisplay(oneLine(item.text), Math.max(1, width - displayWidth(marker)))
+        return (
+          <Row spaced={spaced}>
+            <Text>
+              <Text color={UI_COLORS.brand}>{marker}</Text>
+              <Text color={UI_COLORS.text}>{shown}</Text>
+            </Text>
+          </Row>
+        )
+      }
+      const lines = wrapUserText(item.text, Math.max(1, width - displayWidth(marker)))
+      const continuation = ' '.repeat(displayWidth(marker))
+      return (
+        <Row spaced={spaced}>
+          <Box flexDirection="column">
+            {lines.map((line, index) => (
+              <Text key={`${item.id}:${index}`}>
+                <Text color={UI_COLORS.brand}>{index === 0 ? marker : continuation}</Text>
+                <Text color={UI_COLORS.text}>{line}</Text>
+              </Text>
+            ))}
+          </Box>
         </Row>
       )
     }
     case 'assistant':
       return (
         <Box flexDirection="column" marginTop={1}>
-          <Text bold color={UI_COLORS.subheading}>
-            {truncateDisplay(`● ${item.role}`, width)}
+          <Text>
+            <Text color={UI_COLORS.accent}>⏺</Text>
+            <Text bold color={UI_COLORS.text}>
+              {` ${truncateDisplay(item.role, Math.max(1, width - 2))}`}
+            </Text>
           </Text>
           <Markdown
             source={item.text}
             width={width}
+            indent={ASSISTANT_BODY_INDENT}
             showCursor={showCursor}
             {...(maxLines !== undefined ? { maxLines } : {})}
           />
@@ -311,30 +716,61 @@ function ItemRow({
           </Box>
         </Row>
       )
-    case 'process':
+    case 'process': {
+      const detail = item.detail ?? []
       return (
         <Row spaced={spaced}>
-          <Text color={PROCESS_COLORS[item.tone]} bold={item.tone === 'accent'}>
-            {truncateDisplay(oneLine(item.text), width)}
-          </Text>
+          <HintedRow
+            text={item.text}
+            color={PROCESS_COLORS[item.tone]}
+            bold={item.tone === 'accent'}
+            width={width}
+            detail={detail}
+            expanded={expanded}
+            compact={compact}
+            showHint={showHint}
+            detailIndent={isChildProcessItem(item) ? 4 : 2}
+          />
         </Row>
       )
-    case 'artifact':
+    }
+    case 'artifact': {
+      const detail = item.detail ?? []
       return (
         <Row spaced={spaced}>
-          <Text color={UI_COLORS.success}>
-            {compact ? truncateDisplay(oneLine(item.text), width) : item.text}
-          </Text>
+          <HintedRow
+            text={item.text}
+            color={UI_COLORS.success}
+            width={width}
+            detail={detail}
+            expanded={expanded}
+            compact={compact}
+            showHint={showHint}
+          />
         </Row>
       )
-    case 'receipt':
+    }
+    case 'receipt': {
+      const summary = formatReceiptSummary(item.receipt)
+      const variants = receiptSummaryVariants(summary).map((variant) => `  ⎿ ${variant}`)
+      const detail = item.detail ?? []
       return (
         <Row spaced={spaced}>
-          <Text color={UI_COLORS.secondary}>{truncateDisplay(formatReceiptSummary(item.receipt), width)}</Text>
+          <HintedRow
+            text={`  ⎿ ${summary}`}
+            variants={variants}
+            color={UI_COLORS.secondary}
+            width={width}
+            detail={detail}
+            expanded={expanded}
+            compact={compact}
+            showHint={showHint}
+          />
         </Row>
       )
+    }
     case 'error': {
-      const text = `错误：${item.message} [${item.code}]`
+      const text = `✗ ${item.message} [${item.code}]`
       return (
         <Row spaced={spaced}>
           <Text color={UI_COLORS.error} bold>
@@ -366,7 +802,9 @@ function ItemRow({
           </Row>
         )
       }
-      const text = compact ? truncateDisplay(oneLine(item.text), width) : item.text
+      const rawText =
+        item.tone === 'error' && !item.text.trimStart().startsWith('✗') ? `✗ ${item.text}` : item.text
+      const text = compact ? truncateDisplay(oneLine(rawText), width) : rawText
       return (
         <Row spaced={spaced}>
           <Text {...(color !== undefined ? { color } : {})} bold={item.tone === 'error'}>
@@ -398,10 +836,13 @@ export interface EventListProps {
   readonly activeRunId?: string | undefined
   readonly width?: number
   /**
-   * Rows available to the active region (terminal viewport minus mascot,
-   * spinner and prompt chrome). Undefined keeps the old unbounded behavior.
+   * Rows available to the active region (terminal viewport minus status line,
+   * composer rules/input/footer and safety margin). Undefined keeps the old
+   * unbounded behavior.
    */
   readonly rows?: number | undefined
+  /** Reveals folded detail rows (M2 Ctrl+O wiring); default collapsed. */
+  readonly expanded?: boolean
   /** Test hook: invoked each time an item is actually rendered (Static once). */
   readonly onRenderItem?: (item: ChatItem) => void
 }
@@ -418,6 +859,7 @@ export function EventList({
   activeRunId,
   width = 80,
   rows,
+  expanded = false,
   onRenderItem,
 }: EventListProps): ReactElement {
   const { completed, active } = splitTranscript(items, busy, activeRunId)
@@ -427,8 +869,8 @@ export function EventList({
     if (rows === undefined) {
       return { items: active, maxLines: new Map(), hiddenItems: 0, hiddenRows: 0, notice: undefined }
     }
-    return planActiveWindow(active, width, rows, leadingSpaced)
-  }, [active, rows, width, leadingSpaced])
+    return planActiveWindow(active, width, rows, leadingSpaced, expanded)
+  }, [active, rows, width, leadingSpaced, expanded])
   return (
     <>
       <Static items={[...completed]}>
@@ -441,6 +883,8 @@ export function EventList({
               item={item}
               width={width}
               spaced={itemSpacingBefore(items, originalIndex)}
+              expanded={expanded}
+              showHint={shouldShowDetailHint(items, originalIndex)}
             />
           )
         }}
@@ -459,6 +903,8 @@ export function EventList({
               showCursor={item.kind === 'assistant' && item.streaming}
               maxLines={plan.maxLines.get(item.id)}
               spaced={itemSpacingBefore(items, activeOffset + plan.hiddenItems + index)}
+              expanded={expanded}
+              showHint={shouldShowDetailHint(items, activeOffset + plan.hiddenItems + index)}
             />
           ))}
         </Box>

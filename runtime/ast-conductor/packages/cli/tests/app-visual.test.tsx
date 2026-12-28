@@ -2,8 +2,8 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { displayWidth } from '../src/render/width.js'
 import { computeActiveRowsBudget } from '../src/ui/App.js'
 import { systemInfoLineKind, systemInfoLineStyle } from '../src/ui/EventList.js'
-import { Mascot, buildMascotStatusLine, compactStatusLine, mascotFace } from '../src/ui/Mascot.js'
-import { formatStartupBanner, shortSessionId } from '../src/ui/chat-session.js'
+import { Mascot, mascotFace, welcomeModeLine, welcomeWorkspaceLine } from '../src/ui/Mascot.js'
+import { shortSessionId } from '../src/ui/chat-session.js'
 import { UI_COLORS } from '../src/ui/theme.js'
 import { renderInk, settle } from './helpers/ink-harness.js'
 import {
@@ -20,6 +20,10 @@ import {
 } from './helpers/visual-harness.js'
 
 afterEach(cleanupVisual)
+
+function initialText(frame: string): string {
+  return plainLines(frame).join('\n')
+}
 
 describe('slash command widths and echoes', () => {
   it('passes columns to /help and /agent so narrow output wraps instead of overflowing', async () => {
@@ -98,7 +102,7 @@ describe('slash command widths and echoes', () => {
     for (const line of plainLines(frame)) expect(displayWidth(line)).toBeLessThanOrEqual(100)
   })
 
-  it('echoes slash commands before their output and keeps switch copy, prompt and status in sync', async () => {
+  it('echoes slash commands before their output and keeps switch copy, prompt and footer in sync', async () => {
     const harness = makeHarness()
     const conductor = replyConductor('unused')
     const instance = renderApp(harness, conductor, { columns: 100, rows: 40 })
@@ -114,14 +118,20 @@ describe('slash command widths and echoes', () => {
     expect(helpLines[helpEcho + 1]).toBe('')
 
     await submit(instance, '/agent cto')
-    const switched = await waitForFrame(instance, (text) => text.includes('已切换到 cto') && text.includes('cto ›'))
+    const switched = await waitForFrame(
+      instance,
+      (text) => text.includes('已切换到 cto') && (plainLines(text).find((line) => line.includes('shift+tab 切换')) ?? '').includes('· cto'),
+    )
     const lines = plainLines(switched)
     const echo = lines.findIndex((line) => line.includes('› /agent cto'))
     const output = lines.findIndex((line) => line.includes('已切换到 cto'))
     expect(echo).toBeGreaterThanOrEqual(0)
     expect(output).toBeGreaterThan(echo)
-    // Status line and prompt both moved to cto.
-    expect(lines.some((line) => line.includes('· mock · ') && line.endsWith(' · cto'))).toBe(true)
+    // Footer moved to cto while the input prompt stays role-neutral.
+    const footer = lines.find((line) => line.includes('shift+tab 切换')) ?? ''
+    expect(footer).toContain('mock · cto')
+    expect(footer).not.toContain('ceo')
+    expect(lines.some((line) => line.includes('› 输入任务'))).toBe(true)
     expect(switched).toContain(mascotFace('waiting'))
     expect(switched).not.toContain('当前角色：cto')
   })
@@ -159,7 +169,7 @@ describe('slash command widths and echoes', () => {
 })
 
 describe('mode visibility and startup chrome', () => {
-  it('keeps live mode, short workspace and role in the status line after the banner scrolls or clears', async () => {
+  it('shows the welcome block, live mode and short id, and keeps the footer after the transcript clears', async () => {
     const harness = makeHarness({
       mode: 'live',
       sessionId: 'chat-a5d3b840-03a1-4e00-a64d-08e46781d368',
@@ -175,23 +185,37 @@ describe('mode visibility and startup chrome', () => {
     })
     await settle()
     const initial = instance.lastFrame() ?? ''
-    expect(plainLines(initial)[0]).toBe('会话 a5d3b840 · live')
-    expect(initial).not.toContain('会话 a5d3b840 · live · /help 查看命令')
-    // The prompt row keeps the /help hint; the startup banner no longer repeats it.
-    expect(initial).toContain('输入任务，/help 查看命令')
-    expect(initial).not.toContain('a5d3b840-03a1')
-    expect(initial).not.toContain('v0.0.0')
-    expect(initial).toContain('live · deepseek-flash · ws-live · ceo')
-    expect(initial).not.toContain('/tmp/ast-visual/ws-live')
+    const initialLines = plainLines(initial)
+    expect(initialLines[0]).toContain('╭─────╮')
+    // Only the welcome block carries mascot art; nothing is pinned above the input.
+    expect(initialLines.filter((line) => line.includes('╭─────╮'))).toHaveLength(1)
+    expect(initialLines.filter((line) => line.includes('    ╱ ╲'))).toHaveLength(1)
+    expect(initialText(initial)).toContain('AST Conductor')
+    expect(initialText(initial)).toContain('● live · deepseek-flash · ceo')
+    expect(initialText(initial)).toContain('ws-live · 会话 a5d3b840')
+    expect(initialText(initial)).not.toContain('会话 a5d3b840 · live')
+    expect(initialText(initial)).not.toContain('--resume')
+    expect(initialText(initial)).not.toContain('a5d3b840-03a1')
+    expect(initialText(initial)).not.toContain('v0.0.0')
+    expect(initialText(initial)).not.toContain('/tmp/ast-visual/ws-live')
+    expect(initialText(initial)).toContain('› 输入任务，/help 查看命令')
+    const footer = initialLines.find((line) => line.includes('shift+tab 切换')) ?? ''
+    expect(footer).toContain('live · ceo')
+    expect(footer).toContain('deepseek-flash · ws-live')
+    expect(displayWidth(footer)).toBeLessThanOrEqual(100)
 
     await submit(instance, '/clear')
     const cleared = await waitForFrame(instance, (text) => text.includes('已清屏'))
-    expect(cleared).not.toContain('会话 a5d3b840')
-    expect(cleared).toContain('live · deepseek-flash · ws-live · ceo')
-    expect(cleared).toContain(mascotFace('waiting'))
+    const clearedLines = plainLines(cleared)
+    expect(initialText(cleared)).not.toContain('会话 a5d3b840')
+    expect(initialText(cleared)).not.toContain('AST Conductor')
+    expect(initialText(cleared)).not.toContain('╭')
+    expect(clearedLines.some((line) => line.includes('live · ceo'))).toBe(true)
+    expect(initialText(cleared)).toContain('deepseek-flash · ws-live')
+    expect(initialText(cleared)).toContain(mascotFace('waiting'))
   })
 
-  it('collapses to a minimal mode + role status below 60 columns and leaves no stray mascot output', async () => {
+  it('collapses welcome and footer below 60 columns and leaves no stray mascot art', async () => {
     const harness = makeHarness({ sessionId: 'chat-a5d3b840-03a1-4e00-a64d-08e46781d368' })
     const conductor = replyConductor('unused')
     const instance = renderApp(harness, conductor, {
@@ -205,14 +229,15 @@ describe('mode visibility and startup chrome', () => {
     await settle()
     const initial = plainLines(instance.lastFrame() ?? '')
     for (const line of initial) expect(displayWidth(line)).toBeLessThanOrEqual(46)
-    const initialText = initial.join('\n')
-    expect(initialText).not.toContain('╭')
-    expect(initialText).not.toContain('deepseek-flash')
-    expect(initialText).not.toContain('v0.0.0')
-    expect(initialText).toContain('live · ceo')
-    expect(initialText).toContain('ceo ›')
-    expect(initialText).toContain('输入任务，/help 查看命令')
-    expect(initial.filter((line) => line.trim().length > 0)).toHaveLength(4)
+    const text = initial.join('\n')
+    expect(text).not.toContain('╭')
+    expect(text).not.toContain('deepseek-flash')
+    expect(text).not.toContain('v0.0.0')
+    expect(text).toContain('AST · live · ceo · ws-live')
+    expect(text).toContain('·‿· live · ceo · shift+tab · ?')
+    expect(text).toContain('› 输入任务，/help 查看命令')
+    // welcome(1) + rule + input + rule + footer
+    expect(initial.filter((line) => line.trim().length > 0)).toHaveLength(5)
 
     await submit(instance, '/clear')
     const cleared = await waitForFrame(instance, (text) => text.includes('已清屏'))
@@ -221,11 +246,11 @@ describe('mode visibility and startup chrome', () => {
     const clearedText = clearedLines.join('\n')
     expect(clearedText).not.toContain('╭')
     expect(clearedText).toContain('live · ceo')
-    // Confirmation + compact status + prompt + hint; no residual character rows.
-    expect(clearedLines.filter((line) => line.trim().length > 0)).toHaveLength(4)
+    // Confirmation + rule + input + rule + footer; no residual character rows.
+    expect(clearedLines.filter((line) => line.trim().length > 0)).toHaveLength(5)
   })
 
-  it('shortens the resume banner id on a resumed first screen', async () => {
+  it('shows a short resumed welcome without a --resume banner on the first screen', async () => {
     const conductor = replyConductor('unused')
     const harness = makeHarness({ sessionId: 'chat-a5d3b840-03a1-4e00-a64d-08e46781d368' })
     const session = harness.store.save({
@@ -239,47 +264,36 @@ describe('mode visibility and startup chrome', () => {
     })
     await settle()
     const frame = instance.lastFrame() ?? ''
+    expect(frame).toContain('AST Conductor')
+    expect(frame).toContain('· 会话 a5d3b840')
     expect(frame).toContain('已恢复会话 a5d3b840')
     expect(frame).not.toContain('a5d3b840-03a1')
+    expect(frame).not.toContain('--resume')
     expect(frame).toContain('上一轮任务')
+    for (const line of plainLines(frame)) expect(displayWidth(line)).toBeLessThanOrEqual(80)
   })
 
-  it('builds short startup labels for both session ids and workspaces', () => {
+  it('builds short welcome labels and counts the running status line in the active budget', () => {
     const id = 'chat-a5d3b840-03a1-4e00-a64d-08e46781d368'
     expect(shortSessionId(id)).toBe('a5d3b840')
-    expect(formatStartupBanner({ id }, 'live', 100)).toBe('会话 a5d3b840 · live')
-    expect(
-      buildMascotStatusLine({
-        version: '0.0.0',
-        mode: 'live',
-        model: 'deepseek-flash',
-        workspace: '/tmp/ast-visual/ws-live',
-        agent: 'ceo',
-        columns: 100,
-        home: '/Users/daniel',
-      }),
-    ).toBe('live · deepseek-flash · ws-live · ceo')
-    expect(compactStatusLine('live', 'ceo')).toBe('live · ceo')
-    const narrowBudget = computeActiveRowsBudget({
-      windowRows: 20,
-      columns: 46,
-      busy: false,
-      inputRows: 1,
-      hasCompletion: false,
-      hasApproval: false,
-      showHint: true,
-    })
-    const wideBudget = computeActiveRowsBudget({
-      windowRows: 20,
-      columns: 80,
-      busy: false,
-      inputRows: 1,
-      hasCompletion: false,
-      hasApproval: false,
-      showHint: true,
-    })
-    // Narrow keeps only the compact status (1 row + margin) instead of the 6-row mascot block.
-    expect(narrowBudget).toBe(wideBudget + 4)
+    expect(welcomeWorkspaceLine('/tmp/ast-visual/ws-live', id, '/Users/daniel')).toBe('ws-live · 会话 a5d3b840')
+    expect(welcomeModeLine({ mode: 'live', model: 'deepseek-flash', agent: 'ceo' })).toBe(
+      'live · deepseek-flash · ceo',
+    )
+    expect(welcomeModeLine({ mode: 'mock', model: 'mock', agent: 'ceo' })).toBe('mock · ceo')
+
+    const base = { windowRows: 20, columns: 80, inputRows: 1, hasCompletion: false, hasApproval: false }
+    const idleBudget = computeActiveRowsBudget({ ...base, busy: false })
+    const busyBudget = computeActiveRowsBudget({ ...base, busy: true })
+    const approvalBudget = computeActiveRowsBudget({ ...base, busy: true, hasApproval: true })
+    // The running status line sits above the composer and must come out of active rows.
+    expect(idleBudget - busyBudget).toBe(1)
+    expect(approvalBudget).toBeLessThan(busyBudget)
+    // Welcome art is part of Static and no longer steals active rows on narrow terminals.
+    expect(computeActiveRowsBudget({ ...base, columns: 46, busy: false })).toBe(idleBudget)
+    // Completion hints add one row; extra input rows reduce active rows 1:1.
+    expect(computeActiveRowsBudget({ ...base, busy: false, hasCompletion: true })).toBe(idleBudget - 1)
+    expect(computeActiveRowsBudget({ ...base, busy: false, inputRows: 3 })).toBe(idleBudget - 2)
   })
 })
 
@@ -298,15 +312,15 @@ describe('narrow terminal output', () => {
     await settle()
     const lines = plainLines(instance.lastFrame() ?? '')
     const nonEmpty = lines.filter((line) => line.trim().length > 0)
-    expect(nonEmpty).toHaveLength(4)
-    expect(nonEmpty[0]).toContain('会话 ')
-    expect(nonEmpty.some((line) => line === 'mock · ceo')).toBe(true)
-    expect(nonEmpty.some((line) => line.includes('ceo ›'))).toBe(true)
-    expect(nonEmpty.some((line) => line.includes('输入任务，/help 查看命令'))).toBe(true)
+    expect(nonEmpty).toHaveLength(5)
+    expect(nonEmpty[0]).toBe('AST · mock · ceo · ws-mock')
+    expect(nonEmpty[1]).toMatch(/^─+$/)
+    expect(nonEmpty[2]).toBe('› 输入任务，/help 查看命令')
+    expect(nonEmpty[3]).toMatch(/^─+$/)
+    expect(nonEmpty[4]).toBe('·‿· mock · ceo · shift+tab · ?')
     for (const line of lines) expect(displayWidth(line)).toBeLessThanOrEqual(46)
     expect(lines.join('\n')).not.toContain('╭')
     expect(lines.join('\n')).not.toContain('^‿^')
-    expect(lines.join('\n')).not.toContain('·‿·')
   })
 })
 

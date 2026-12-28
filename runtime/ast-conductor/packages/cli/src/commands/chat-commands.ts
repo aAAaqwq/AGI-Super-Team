@@ -34,6 +34,9 @@ import { renderEffectiveReport } from './config.js'
 import { loadEffectiveModelConfig, serializeEffectiveModels } from './config-inspect.js'
 import { resolveConfigTarget, setModelConfigValue } from './config-store.js'
 import { buildDoctorReport, renderDoctorReport, type PartialDoctorDeps } from './doctor.js'
+import { copyAssistantReply } from './chat-copy.js'
+import { copyToClipboard, type ClipboardFn } from '../ui/clipboard.js'
+import { shortcutsText } from '../ui/keymap.js'
 
 /**
  * Slash commands are executed locally against the current session snapshot.
@@ -41,28 +44,69 @@ import { buildDoctorReport, renderDoctorReport, type PartialDoctorDeps } from '.
  * switches are returned as effects so App owns transcript reset semantics.
  */
 
-export const SLASH_COMMANDS = [
-  '/agent',
-  '/ceo',
-  '/ask',
-  '/route',
-  '/team',
-  '/skills',
-  '/memory',
-  '/receipt',
-  '/clear',
-  '/new',
-  '/resume',
-  '/history',
-  '/export',
-  '/model',
-  '/config',
-  '/doctor',
-  '/cost',
-  '/help',
-  '/quit',
-] as const
-export type SlashCommandName = (typeof SLASH_COMMANDS)[number]
+export const COMMAND_GROUPS = ['角色', '查看', '会话', '配置', '帮助'] as const
+export type ChatCommandGroup = (typeof COMMAND_GROUPS)[number]
+
+export interface CommandMetadata {
+  /** Command token with the leading slash, e.g. `/copy`. */
+  readonly name: string
+  /** Argument shape appended to the name in usage rows, or '' for none. */
+  readonly args: string
+  readonly description: string
+  /** Short description used by the 46-column /help layout. */
+  readonly compact: string
+  readonly group: ChatCommandGroup
+}
+
+/**
+ * Single source of truth for slash commands: `/help`, Tab completion, the
+ * slash menu and `/shortcuts` all derive names/descriptions/grouping here.
+ */
+export const COMMAND_METADATA = [
+  { name: '/agent', args: '[id|序号]', description: '查看角色索引、切换角色', compact: '查看索引、切角色', group: '角色' },
+  { name: '/ceo', args: '', description: '切回 CEO', compact: '', group: '角色' },
+  { name: '/ask', args: '<id|序号> <消息>', description: '单次向指定角色提问（不切换当前角色）', compact: '单次问指定角色', group: '角色' },
+  { name: '/route', args: '', description: '查看最近路由假设', compact: '路由假设', group: '查看' },
+  { name: '/team', args: '', description: '查看委派明细', compact: '委派明细', group: '查看' },
+  { name: '/skills', args: '', description: '查看技能加载', compact: '技能加载', group: '查看' },
+  { name: '/memory', args: '', description: '查看待审候选记忆', compact: '待审记忆', group: '查看' },
+  { name: '/receipt', args: '', description: '查看最近一次运行回执', compact: '最近回执', group: '查看' },
+  { name: '/copy', args: '[N]', description: '复制倒数第 N 条回答（默认最近一条）', compact: '复制回答', group: '会话' },
+  { name: '/clear', args: '', description: '清屏（保留记录）', compact: '清屏', group: '会话' },
+  { name: '/new', args: '', description: '新建会话', compact: '新会话', group: '会话' },
+  { name: '/resume', args: '[id]', description: '恢复会话', compact: '恢复', group: '会话' },
+  { name: '/history', args: '[n]', description: '查看最近消息', compact: '最近消息', group: '会话' },
+  { name: '/export', args: '[path]', description: '导出当前会话为 Markdown', compact: '导出 Markdown', group: '会话' },
+  { name: '/model', args: '[name]', description: '查看或设置模型（下次启动生效）', compact: '设模型', group: '配置' },
+  { name: '/config', args: '', description: '查看生效配置', compact: '查看配置', group: '配置' },
+  { name: '/doctor', args: '', description: '环境诊断', compact: '诊断', group: '配置' },
+  { name: '/shortcuts', args: '', description: '查看快捷键', compact: '快捷键', group: '帮助' },
+  { name: '/help', args: '', description: '帮助', compact: '帮助', group: '帮助' },
+  { name: '/quit', args: '', description: '退出（有运行任务时先取消）', compact: '退出（先取消任务）', group: '帮助' },
+] as const satisfies readonly CommandMetadata[]
+
+export type SlashCommandName = (typeof COMMAND_METADATA)[number]['name']
+
+export const SLASH_COMMANDS: readonly SlashCommandName[] = COMMAND_METADATA.map((entry) => entry.name)
+
+export function commandUsage(entry: Pick<CommandMetadata, 'name' | 'args'>): string {
+  return entry.args.length > 0 ? `${entry.name} ${entry.args}` : entry.name
+}
+
+export function findCommandMetadata(name: string): CommandMetadata | undefined {
+  const normalized = (name.startsWith('/') ? name : `/${name}`).toLowerCase()
+  return COMMAND_METADATA.find((entry) => entry.name === normalized)
+}
+
+export function commandsInGroup(): ReadonlyArray<{
+  readonly group: ChatCommandGroup
+  readonly commands: readonly CommandMetadata[]
+}> {
+  return COMMAND_GROUPS.map((group) => ({
+    group,
+    commands: COMMAND_METADATA.filter((entry) => entry.group === group),
+  }))
+}
 
 export type ChatCommandKind = 'info' | 'error'
 
@@ -101,53 +145,60 @@ export interface ChatCommandContext {
   readonly doctorDeps?: PartialDoctorDeps | undefined
   /** Terminal columns for width-aware command output; App should pass its current width. */
   readonly columns?: number | undefined
+  /** Clipboard writer override (tests inject a fake instead of spawning pbcopy/xclip). */
+  readonly clipboard?: ClipboardFn | undefined
 }
 
 /**
- * Wide layout: grouped help rows keep `/help` around 14 lines so the title
- * stays visible in a 30-row viewport. Human copy only: no config keys or
- * implementation terms.
+ * Grouping for `/help` rows only; names, args and descriptions come from
+ * COMMAND_METADATA. Any metadata command missing here falls back to its own
+ * row so adding a command never drops it from help.
  */
-const SLASH_HELP_ROWS: ReadonlyArray<readonly [string, string]> = [
-  ['/agent [id|序号] · /ceo', '查看角色索引、切换角色或切回 CEO'],
-  ['/ask <id|序号> <消息>', '单次向指定角色提问（不切换当前角色）'],
-  ['/route · /team', '查看最近路由假设 / 委派明细'],
-  ['/skills · /memory', '查看技能加载 / 待审候选记忆'],
-  ['/receipt', '查看最近一次运行回执'],
-  ['/clear · /new', '清屏（保留记录） / 新建会话'],
-  ['/resume [id] · /history [n]', '恢复会话 / 查看最近消息'],
-  ['/export [path]', '导出当前会话为 Markdown'],
-  ['/model [name] · /config', '查看或设置模型（下次启动生效） / 查看生效配置'],
-  ['/doctor · /cost', '环境诊断 / 用量与费用（未实现）'],
-  ['/help · /quit', '帮助 / 退出（有运行任务时先取消）'],
+const HELP_ROW_GROUPS: readonly (readonly SlashCommandName[])[] = [
+  ['/agent', '/ceo'],
+  ['/ask'],
+  ['/route', '/team'],
+  ['/skills', '/memory'],
+  ['/receipt', '/copy'],
+  ['/clear', '/new'],
+  ['/resume', '/history'],
+  ['/export'],
+  ['/model', '/config'],
+  ['/doctor'],
+  ['/shortcuts'],
+  ['/help', '/quit'],
 ]
 
-/**
- * Narrow layout (<60 columns): every row is one line at 46 columns so the
- * heading and all commands stay visible in a 46×20 viewport. Commands are
- * merged per row and descriptions shortened; wrapping, if needed at even
- * narrower widths, indents continuations under their command row.
- */
-const SLASH_HELP_COMPACT_ROWS: readonly string[] = [
-  '/agent [id|序号] · /ceo 查看索引、切角色',
-  '/ask <id|序号> <消息> 单次问指定角色',
-  '/route · /team 路由假设、委派明细',
-  '/skills · /memory 技能加载、待审记忆',
-  '/receipt 最近一次运行回执',
-  '/clear 清屏 · /new 新会话',
-  '/resume <id> 恢复 · /history [n] 最近消息',
-  '/export [path] 导出 Markdown',
-  '/model [name] 设模型 · /config 查看配置',
-  '/doctor 诊断 · /cost 用量与费用（未实现）',
-  '/help 帮助 · /quit 退出（先取消任务）',
-]
+function buildHelpRows(): readonly (readonly CommandMetadata[])[] {
+  const rows: CommandMetadata[][] = []
+  const used = new Set<string>()
+  for (const group of HELP_ROW_GROUPS) {
+    const entries: CommandMetadata[] = []
+    for (const name of group) {
+      const entry = COMMAND_METADATA.find((candidate) => candidate.name === name)
+      if (entry === undefined) continue
+      entries.push(entry)
+      used.add(entry.name)
+    }
+    if (entries.length > 0) rows.push(entries)
+  }
+  for (const entry of COMMAND_METADATA) {
+    if (!used.has(entry.name)) rows.push([entry])
+  }
+  return rows
+}
+
+const HELP_ROWS = buildHelpRows()
 
 const HELP_DEFAULT_WIDTH = 100
 const HELP_STACK_BELOW_WIDTH = 60
+/** Breathing room between the command column and its description. */
+const HELP_DESCRIPTION_GAP = 4
 const HELP_HEADING = '可用命令：'
 const HELP_HINT_PREFIX = '提示：'
-const HELP_HINT = '直接输入任务开始运行；Ctrl-C 取消当前回合或退出。'
-const HELP_HINT_COMPACT = '直接输入任务；Ctrl-C 取消回合或退出。'
+// Placeholder and footer already teach input and `?`; only keep the one fact
+// neither shows.
+const HELP_HINT = 'Ctrl-C 取消当前回合。'
 
 function padRightWidth(text: string, width: number): string {
   const gap = width - displayWidth(text)
@@ -201,25 +252,33 @@ export function formatHelp(columns = HELP_DEFAULT_WIDTH): string {
   const width = Math.max(20, Math.floor(columns))
   const lines = [HELP_HEADING]
   if (width < HELP_STACK_BELOW_WIDTH) {
-    for (const row of SLASH_HELP_COMPACT_ROWS) {
-      const rowLines = wrapHelpText(row, width - 2, width - 4)
+    for (const row of HELP_ROWS) {
+      const commands = row.map((entry) => commandUsage(entry)).join(' · ')
+      const descriptions = row
+        .map((entry) => entry.compact)
+        .filter((part) => part.length > 0)
+      const content = descriptions.length > 0 ? `${commands} ${descriptions.join('、')}` : commands
+      const rowLines = wrapHelpText(content, width - 2, width - 4)
       lines.push(`  ${rowLines[0] ?? ''}`)
       for (const continuation of rowLines.slice(1)) lines.push(`    ${continuation}`)
     }
   } else {
-    const commandWidth = Math.max(...SLASH_HELP_ROWS.map(([command]) => displayWidth(command)))
-    const descriptionColumn = 2 + commandWidth + 2
+    const rendered = HELP_ROWS.map((row) => ({
+      command: row.map((entry) => commandUsage(entry)).join(' · '),
+      description: row.map((entry) => entry.description).join(' / '),
+    }))
+    const commandWidth = Math.max(...rendered.map((row) => displayWidth(row.command)))
+    const descriptionColumn = 2 + commandWidth + HELP_DESCRIPTION_GAP
     const descriptionWidth = Math.max(10, width - descriptionColumn)
-    for (const [command, description] of SLASH_HELP_ROWS) {
+    for (const { command, description } of rendered) {
       const descriptionLines = wrapDisplayLines(description, descriptionWidth)
-      lines.push(`  ${padRightWidth(command, commandWidth)}  ${descriptionLines[0] ?? ''}`)
+      lines.push(`  ${padRightWidth(command, commandWidth)}${' '.repeat(HELP_DESCRIPTION_GAP)}${descriptionLines[0] ?? ''}`)
       for (const continuation of descriptionLines.slice(1)) {
         lines.push(`${' '.repeat(descriptionColumn)}${continuation}`)
       }
     }
   }
-  const hint = width < HELP_STACK_BELOW_WIDTH ? HELP_HINT_COMPACT : HELP_HINT
-  const hintLines = wrapHelpText(hint, width - displayWidth(HELP_HINT_PREFIX), width - 4)
+  const hintLines = wrapHelpText(HELP_HINT, width - displayWidth(HELP_HINT_PREFIX), width - 4)
   lines.push('')
   lines.push(`${HELP_HINT_PREFIX}${hintLines[0] ?? ''}`)
   for (const continuation of hintLines.slice(1)) lines.push(`    ${continuation}`)
@@ -773,6 +832,35 @@ export async function executeSlashCommand(
         return { command: '/receipt', kind: 'error', text: `读取回执失败：${formatErrorLine(error)}` }
       }
     }
+    case 'copy': {
+      let index = 1
+      if (parsed.args.length > 1) {
+        return { command: '/copy', kind: 'error', text: `用法：/copy [N] [${AST_ERROR_CODES.AST_SCHEMA_INVALID}]` }
+      }
+      if (parsed.args.length === 1) {
+        const raw = parsed.args[0] ?? ''
+        if (!/^\d+$/.test(raw) || Number(raw) <= 0 || !Number.isSafeInteger(Number(raw))) {
+          return { command: '/copy', kind: 'error', text: `用法：/copy [N] [${AST_ERROR_CODES.AST_SCHEMA_INVALID}]` }
+        }
+        index = Number(raw)
+      }
+      const copied = copyAssistantReply(
+        context.session,
+        index,
+        context.clipboard ?? copyToClipboard,
+      )
+      return {
+        command: '/copy',
+        kind: copied.ok ? 'info' : 'error',
+        text: copied.message,
+      }
+    }
+    case 'shortcuts':
+      return {
+        command: '/shortcuts',
+        kind: 'info',
+        text: shortcutsText(terminalColumns(context, HELP_DEFAULT_WIDTH)),
+      }
     case 'clear':
       return {
         command: '/clear',

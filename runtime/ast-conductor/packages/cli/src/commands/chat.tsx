@@ -21,8 +21,13 @@ import { buildMockDecision, buildMockScripts } from './run.js'
 import { loadWorkspaceContext, resolveRunRoot } from '../workspace.js'
 import { SessionStore, resolveSessionsRoot, type ChatMode, type ChatSession } from '../sessions/store.js'
 import { App } from '../ui/App.js'
+import { formatShortcutLines } from '../ui/keymap.js'
 import { cliVersion } from './version.js'
 import { createMockChatSessionFactory } from './chat-mock.js'
+
+const SHORTCUT_HELP_LINES = formatShortcutLines(100)
+  .map((line) => (line.length > 0 ? `  ${line}` : line))
+  .join('\n')
 
 export const CHAT_HELP = `Usage: ast chat [options]
 
@@ -49,7 +54,10 @@ Options:
 Slash commands inside chat:
   /route /team /skills /memory /receipt /help /quit
   /clear /new /resume /history /export /model /config /doctor /cost
-  /agent [id|序号] /ceo /ask <id|序号> <消息>
+  /agent [id|序号] /ceo /ask <id|序号> <消息> /copy [N] /shortcuts
+
+Keyboard shortcuts (also press ? inside chat, or run /shortcuts):
+${SHORTCUT_HELP_LINES}
 
 Live mode (without --mock) requires model config in ~/.ast/config.json,
 <workspace>/.ast/config.json or AST_CONFIG (models.baseURL / apiKeyEnv /
@@ -57,7 +65,8 @@ defaultModel), the apiKeyEnv environment variable, and a dsh profile. Live
 mode never runs unless you omit --mock explicitly. Session files live under
 <workspace>/.ast/dsh-home/<chat-id>/ and survive Ctrl-C for --resume.
 Ctrl-C cancels the active turn (closing dsh subprocesses) and returns to the
-prompt; when idle, Ctrl-C saves the session state and exits cleanly.
+prompt; when idle, press Ctrl-C twice to exit (or press Ctrl-D). Esc cancels
+the active turn too, and clears a non-empty draft after a second press.
 
 Examples:
   ast chat --workspace examples/project-overlay --mock

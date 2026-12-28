@@ -10,7 +10,11 @@ import {
   type InputState,
 } from './input-model.js'
 import { layoutInput } from './input-layout.js'
+import { matchKey } from './keymap.js'
 import { UI_COLORS } from './theme.js'
+
+export const DEFAULT_PROMPT = '› '
+export const IDLE_PLACEHOLDER = '输入任务，/help 查看命令'
 
 export interface PromptInputProps {
   readonly state: InputState
@@ -19,18 +23,28 @@ export interface PromptInputProps {
   readonly completion?: CompletionConfig
   readonly active?: boolean
   readonly busy?: boolean
-  /** Shown while busy instead of the idle placeholder; Enter is ignored, draft stays. */
-  readonly busyHint?: string
   readonly maxRows?: number
   readonly prompt?: string
+  /** Shown inline on the input row whenever the draft is empty. */
+  readonly placeholder?: string
+  /** Prompt glyph color; defaults to the brand token. */
+  readonly promptColor?: string
+  /** When idle with an empty draft, `?` opens the shortcuts overlay instead of typing. */
+  readonly shortcutsEnabled?: boolean | undefined
+  readonly onShortcuts?: (() => void) | undefined
+  /** App handles Esc centrally (cancel turn / double-press clear input). */
+  readonly escapeToApp?: boolean | undefined
+  /**
+   * The slash menu owns ↑/↓/Tab/Enter while it is open; App handles those keys
+   * and renders the menu, so PromptInput must not also act on them.
+   */
+  readonly slashMenuOpen?: boolean | undefined
 }
 
 const CANDIDATE_MARKER = '▸ '
 const CANDIDATE_SEPARATOR_WIDTH = 2
 const ELLIPSIS = '…'
 const NO_MATCH_MESSAGE = '无匹配命令/角色'
-const IDLE_HINT = '输入任务，/help 查看命令'
-const DEFAULT_BUSY_HINT = '运行中 · 回车暂不可提交 · Ctrl-C 取消'
 
 /** While a turn runs the draft stays editable, but no row shows the reverse-video cursor. */
 export function promptCursorActive(busy: boolean, rowIndex: number, cursorRow: number): boolean {
@@ -213,16 +227,18 @@ function PromptRow({
   prefix,
   prefixColor,
   maxWidth,
+  dimmed = false,
 }: {
   readonly row: { readonly text: string; readonly width: number }
   readonly cursor: { readonly active: boolean; readonly offset: number }
   readonly prefix: string
   readonly prefixColor: string
   readonly maxWidth: number
+  readonly dimmed?: boolean
 }): ReactElement {
   if (!cursor.active) {
     return (
-      <Text>
+      <Text dimColor={dimmed}>
         <Text color={prefixColor}>{prefix}</Text>
         {row.text}
       </Text>
@@ -262,17 +278,34 @@ export function PromptInput({
   completion,
   active = true,
   busy = false,
-  busyHint,
   maxRows,
-  prompt = '› ',
+  prompt = DEFAULT_PROMPT,
+  placeholder = IDLE_PLACEHOLDER,
+  promptColor,
+  shortcutsEnabled = false,
+  onShortcuts,
+  escapeToApp = false,
+  slashMenuOpen = false,
 }: PromptInputProps): ReactElement {
   const promptWidth = displayWidth(prompt)
   const wrapWidth = Math.max(1, width - promptWidth)
   const continuation = ' '.repeat(promptWidth)
-  const prefixColor = busy ? UI_COLORS.secondary : UI_COLORS.accent
+  const resolvedPromptColor = promptColor ?? (busy ? UI_COLORS.secondary : UI_COLORS.brand)
 
   useInput(
     (input, key) => {
+      if (escapeToApp && key.escape === true) return
+      if (slashMenuOpen) {
+        // App owns the menu navigation/accept keys; keep text editing and
+        // Shift/Alt+Enter (newline, closes the menu via whitespace) here.
+        if (key.upArrow === true || key.downArrow === true) return
+        if (key.tab === true && key.shift !== true) return
+        if (key.return === true && key.shift !== true && key.meta !== true) return
+      }
+      if (shortcutsEnabled && onShortcuts !== undefined && matchKey(input, key)?.id === 'app:shortcuts') {
+        onShortcuts()
+        return
+      }
       const action = inputActionForKey(input, key, completion, wrapWidth)
       if (action === null) return
       // Type-ahead stays editable while a turn runs, but Enter must not submit
@@ -293,31 +326,36 @@ export function PromptInput({
     () => layoutInput(state.value, state.cursor, wrapWidth, maxRows !== undefined ? { maxRows } : {}),
     [state.value, state.cursor, wrapWidth, maxRows],
   )
-  const statusHint = busy
-    ? truncateToDisplayWidth(busyHint ?? DEFAULT_BUSY_HINT, wrapWidth)
-    : truncateToDisplayWidth(IDLE_HINT, wrapWidth)
+  const showPlaceholder = state.value.length === 0 && state.completion === undefined
 
   return (
     <Box flexDirection="column">
-      {layout.rows.map((row, index) => (
-        <PromptRow
-          key={index}
-          row={row}
-          cursor={{
-            active: promptCursorActive(busy, index, layout.cursorRow),
-            offset: index === layout.cursorRow ? layout.cursorOffsetInRow : 0,
-          }}
-          prefix={index === 0 ? prompt : continuation}
-          prefixColor={prefixColor}
-          maxWidth={wrapWidth}
-        />
-      ))}
-      <CompletionHint completion={state.completion} maxWidth={wrapWidth} prefix={continuation} />
-      {busy ? (
-        <Text color={UI_COLORS.secondary}>{statusHint}</Text>
-      ) : state.value.length === 0 && state.completion === undefined ? (
-        <Text color={UI_COLORS.secondary}>{statusHint}</Text>
-      ) : null}
+      {showPlaceholder ? (
+        <Text>
+          <Text color={resolvedPromptColor}>{prompt}</Text>
+          <Text color={UI_COLORS.secondary} dimColor={busy}>
+            {truncateToDisplayWidth(placeholder, wrapWidth)}
+          </Text>
+        </Text>
+      ) : (
+        layout.rows.map((row, index) => (
+          <PromptRow
+            key={index}
+            row={row}
+            cursor={{
+              active: promptCursorActive(busy, index, layout.cursorRow),
+              offset: index === layout.cursorRow ? layout.cursorOffsetInRow : 0,
+            }}
+            prefix={index === 0 ? prompt : continuation}
+            prefixColor={resolvedPromptColor}
+            maxWidth={wrapWidth}
+            dimmed={busy}
+          />
+        ))
+      )}
+      {slashMenuOpen ? null : (
+        <CompletionHint completion={state.completion} maxWidth={wrapWidth} prefix={continuation} />
+      )}
     </Box>
   )
 }

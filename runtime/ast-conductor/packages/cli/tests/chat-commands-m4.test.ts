@@ -93,10 +93,12 @@ describe('M4 slash commands', () => {
     for (const command of ['/route', '/team', '/skills', '/memory', '/receipt', '/help', '/quit']) {
       expect(result?.text).toContain(command)
     }
-    for (const command of ['/clear', '/new', '/resume', '/history', '/export', '/model', '/config', '/doctor', '/cost']) {
+    for (const command of ['/clear', '/new', '/resume', '/history', '/export', '/model', '/config', '/doctor']) {
       expect(result?.text).toContain(command)
       expect(SLASH_COMMANDS as readonly string[]).toContain(command)
     }
+    expect(result?.text).not.toContain('/cost')
+    expect(SLASH_COMMANDS as readonly string[]).not.toContain('/cost')
   })
 
   it('/clear returns the clear effect and keeps session persistence intact', async () => {
@@ -331,10 +333,12 @@ describe('M4 slash commands', () => {
     expect(result?.text).not.toContain('只读检查')
   })
 
-  it('/cost states honestly that token usage is not recorded', async () => {
+  it('/cost stays callable with an honest not-implemented message though it is hidden from help/menu', async () => {
     const result = await executeSlashCommand('/cost', context())
     expect(result?.kind).toBe('info')
     expect(result?.text).toContain('不记录 token 用量与费用')
     expect(result?.text).toContain(CLI_ERROR_CODES.AST_NOT_IMPLEMENTED)
+    const help = await executeSlashCommand('/help', context())
+    expect(help?.text).not.toContain('/cost')
   })
 })

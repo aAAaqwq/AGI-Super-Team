@@ -3,6 +3,7 @@ import { Box, Text, useInput } from 'ink'
 import type { ApprovalPromptResult, ApprovalPromptView } from '@ast/conductor/approval'
 import { wrapDisplayLines } from '../render/chat.js'
 import { displayWidth } from '../render/width.js'
+import { KeyHintParts, type KeyHintPart } from './KeyHint.js'
 import { UI_COLORS } from './theme.js'
 
 export type ApprovalChoiceAction =
@@ -25,8 +26,19 @@ const DEFAULT_WIDTH = 80
 const BOX_HORIZONTAL = 4 // border 2 + paddingX 1 each side
 const TITLE_MARK = '⚠ '
 const REASON_LABEL = '原因：'
-const KEY_HINT_PARTS = ['y 批准本次', 'n 拒绝', 'r 填原因', 'Ctrl-C 取消'] as const
-export const APPROVAL_KEY_HINT = KEY_HINT_PARTS.join(' · ')
+/** Approval accepts the same cancel key as the running status line: Esc (and Ctrl-C). */
+export const APPROVAL_KEY_PARTS: readonly KeyHintPart[] = [
+  { key: 'y', label: '批准本次' },
+  { key: 'n', label: '拒绝' },
+  { key: 'r', label: '填原因' },
+  { key: 'esc', label: '取消' },
+]
+export const APPROVAL_KEY_HINT = APPROVAL_KEY_PARTS.map((part) => `${part.key} ${part.label}`).join(' · ')
+export const APPROVAL_REASON_HINT_PARTS: readonly KeyHintPart[] = [
+  { key: 'Enter', label: '提交（留空即拒绝）' },
+  { key: 'Esc', label: '取消' },
+]
+export const APPROVAL_REASON_HINT = APPROVAL_REASON_HINT_PARTS.map((part) => `${part.key} ${part.label}`).join(' · ')
 /** Keep the prompt compact on wide terminals instead of drawing a mostly empty border. */
 export const APPROVAL_MAX_WIDTH = 66
 
@@ -35,41 +47,51 @@ export function approvalBoxWidth(columns: number): number {
   return Math.min(Math.max(1, Math.floor(columns)), APPROVAL_MAX_WIDTH)
 }
 
+function joinedWidth(parts: readonly KeyHintPart[]): number {
+  return displayWidth(parts.map((part) => `${part.key} ${part.label}`).join(' · '))
+}
+
 /**
- * Wraps the key hint at ` · ` boundaries so Ctrl-C is never split across lines;
+ * Wraps key hints at ` · ` boundaries so a chord is never split across lines;
  * two-line splits try to balance the halves instead of leaving a narrow orphan.
  */
-export function approvalKeyHintLines(maxWidth: number): string[] {
+export function approvalKeyHintRows(maxWidth: number, parts: readonly KeyHintPart[] = APPROVAL_KEY_PARTS): KeyHintPart[][] {
   const budget = Math.max(1, Math.floor(maxWidth))
-  if (displayWidth(APPROVAL_KEY_HINT) <= budget) return [APPROVAL_KEY_HINT]
-  let best: { readonly width: number; readonly lines: string[] } | undefined
-  for (let split = 1; split < KEY_HINT_PARTS.length; split += 1) {
-    const left = KEY_HINT_PARTS.slice(0, split).join(' · ')
-    const right = KEY_HINT_PARTS.slice(split).join(' · ')
-    const width = Math.max(displayWidth(left), displayWidth(right))
+  if (joinedWidth(parts) <= budget) return [[...parts]]
+  let best: { readonly width: number; readonly rows: KeyHintPart[][] } | undefined
+  for (let split = 1; split < parts.length; split += 1) {
+    const left = parts.slice(0, split)
+    const right = parts.slice(split)
+    const width = Math.max(joinedWidth(left), joinedWidth(right))
     if (width <= budget && (best === undefined || width < best.width)) {
-      best = { width, lines: [left, right] }
+      best = { width, rows: [[...left], [...right]] }
     }
   }
-  if (best !== undefined) return best.lines
-  const lines: string[] = []
-  let current = ''
-  for (const part of KEY_HINT_PARTS) {
-    const candidate = current.length === 0 ? part : `${current} · ${part}`
-    if (displayWidth(candidate) <= budget) {
+  if (best !== undefined) return best.rows
+  const rows: KeyHintPart[][] = []
+  let current: KeyHintPart[] = []
+  for (const part of parts) {
+    const candidate = [...current, part]
+    if (current.length === 0 || joinedWidth(candidate) <= budget) {
       current = candidate
       continue
     }
-    if (current.length > 0) lines.push(current)
-    if (displayWidth(part) <= budget) {
-      current = part
-      continue
-    }
-    const chunks = wrapDisplayLines(part, budget)
-    lines.push(...chunks.slice(0, -1))
-    current = chunks[chunks.length - 1] ?? ''
+    rows.push(current)
+    current = [part]
   }
-  if (current.length > 0) lines.push(current)
+  if (current.length > 0) rows.push(current)
+  return rows.length > 0 ? rows : [[...parts]]
+}
+
+export function approvalKeyHintLines(maxWidth: number, parts: readonly KeyHintPart[] = APPROVAL_KEY_PARTS): string[] {
+  const budget = Math.max(1, Math.floor(maxWidth))
+  const rows = approvalKeyHintRows(budget, parts)
+  const fits = rows.every((row) => joinedWidth(row) <= budget)
+  if (fits) return rows.map((row) => row.map((part) => `${part.key} ${part.label}`).join(' · '))
+  // Extremely narrow boxes: fall back to plain wrapped text so nothing overflows.
+  const lines: string[] = []
+  const chunks = wrapDisplayLines(parts.map((part) => `${part.key} ${part.label}`).join(' · '), budget)
+  lines.push(...chunks)
   return lines.length > 0 ? lines : [APPROVAL_KEY_HINT]
 }
 
@@ -99,9 +121,9 @@ export interface ApprovalPromptProps {
 
 /**
  * Human-in-the-loop prompt for irreversible actions. `y` grants this call only,
- * `n` rejects, `r` collects a rejection reason. Ctrl-C is handled by App
- * (cancels the pending approval as fail-closed). Timeout is enforced by
- * ApprovalGate; when it fires the prompt is unmounted by App.
+ * `n` rejects, `r` collects a rejection reason. Esc and Ctrl-C cancel the
+ * pending approval via App (fail-closed). Timeout is enforced by ApprovalGate;
+ * when it fires the prompt is unmounted by App.
  */
 export function ApprovalPrompt({ view, onDecision, width = DEFAULT_WIDTH }: ApprovalPromptProps): ReactElement {
   const [mode, setMode] = useState<'choice' | 'reason'>('choice')
@@ -142,8 +164,15 @@ export function ApprovalPrompt({ view, onDecision, width = DEFAULT_WIDTH }: Appr
     humanApprovalReason(view),
     Math.max(4, contentWidth - displayWidth(REASON_LABEL)),
   )
-  const keyLines = approvalKeyHintLines(Math.max(4, contentWidth - 4))
+  const keyBudget = Math.max(4, contentWidth - 4)
+  const keyRows = approvalKeyHintRows(keyBudget)
+  const keyLines = approvalKeyHintLines(keyBudget)
+  const reasonHintBudget = Math.max(4, contentWidth - 2)
+  const reasonHintRows = approvalKeyHintRows(reasonHintBudget, APPROVAL_REASON_HINT_PARTS)
+  const reasonHintLines = approvalKeyHintLines(reasonHintBudget, APPROVAL_REASON_HINT_PARTS)
   const reasonInput = wrapDisplayLines(`拒绝原因：${reason}`, Math.max(4, contentWidth - 1))
+  const coloredKeyRows = keyRows.every((row) => joinedWidth(row) <= keyBudget) && keyRows.length === keyLines.length
+  const coloredReasonRows = reasonHintRows.every((row) => joinedWidth(row) <= reasonHintBudget)
 
   return (
     <Box
@@ -153,6 +182,7 @@ export function ApprovalPrompt({ view, onDecision, width = DEFAULT_WIDTH }: Appr
       borderColor={UI_COLORS.warn}
       paddingX={1}
       marginTop={1}
+      marginBottom={1}
     >
       {titleLines.map((line, index) => (
         <Text key={`title:${index}`} bold color={UI_COLORS.warn}>
@@ -166,11 +196,20 @@ export function ApprovalPrompt({ view, onDecision, width = DEFAULT_WIDTH }: Appr
       ))}
       {view.role !== undefined ? <Text color={UI_COLORS.secondary}>{`角色：${view.role}`}</Text> : null}
       {mode === 'choice' ? (
-        keyLines.map((line, index) => (
-          <Text key={`keys:${index}`} color={UI_COLORS.accent}>
-            {index === 0 ? `  ${line}` : `    ${line}`}
-          </Text>
-        ))
+        coloredKeyRows ? (
+          keyRows.map((row, index) => (
+            <Text key={`keys:${index}`}>
+              <Text color={UI_COLORS.secondary}>{index === 0 ? '  ' : '    '}</Text>
+              <KeyHintParts parts={row} labelColor={UI_COLORS.text} />
+            </Text>
+          ))
+        ) : (
+          keyLines.map((line, index) => (
+            <Text key={`keys:${index}`} color={UI_COLORS.secondary}>
+              {index === 0 ? `  ${line}` : `    ${line}`}
+            </Text>
+          ))
+        )
       ) : (
         <Box flexDirection="column">
           {reasonInput.map((line, index) => (
@@ -179,7 +218,20 @@ export function ApprovalPrompt({ view, onDecision, width = DEFAULT_WIDTH }: Appr
               {index === reasonInput.length - 1 ? '▌' : ''}
             </Text>
           ))}
-          <Text color={UI_COLORS.secondary}>Enter 提交（留空按“用户拒绝”）· Esc 返回</Text>
+          {coloredReasonRows ? (
+            reasonHintRows.map((row, index) => (
+              <Text key={`reason-keys:${index}`}>
+                <Text color={UI_COLORS.secondary}>  </Text>
+                <KeyHintParts parts={row} labelColor={UI_COLORS.text} />
+              </Text>
+            ))
+          ) : (
+            reasonHintLines.map((line, index) => (
+              <Text key={`reason-keys:${index}`} color={UI_COLORS.secondary}>
+                {`  ${line}`}
+              </Text>
+            ))
+          )}
         </Box>
       )}
     </Box>

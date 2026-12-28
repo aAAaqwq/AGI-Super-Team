@@ -6,8 +6,16 @@ import type { ChatTone } from '../render/chat.js'
  * nearest xterm-256 fallback stays readable when truecolor is unavailable.
  */
 export const UI_COLORS = {
+  /**
+   * Claude Code-like warm brand: welcome mascot, user prompt, mode hints.
+   * Brightened from #D97757 so normal-weight brand text clears 4.5:1 on a real
+   * Terminal.app dark background (#2A2E3A), not only ANSI #1e1e1e.
+   */
+  brand: '#E59373',
+  text: '#E6E6E6',
   secondary: '#93A4B5',
-  border: '#6B7A8A',
+  /** Non-text rules/table borders must stay >= 3:1 on the real dark background. */
+  border: '#7A8794',
   error: '#FF6B6B',
   warn: '#FFD166',
   success: '#5CD68A',
@@ -21,8 +29,12 @@ export const UI_COLORS = {
 
 export type UiColorToken = keyof typeof UI_COLORS
 
-/** Representative dark Terminal.app background; used by contrast tests. */
-export const DARK_TERMINAL_BACKGROUND = '#1e1e1e'
+/**
+ * Representative dark Terminal.app background and the darker alternate
+ * profile observed on user setups; contrast tests clear both.
+ */
+export const DARK_TERMINAL_BACKGROUND = '#2A2E3A'
+export const ALT_DARK_TERMINAL_BACKGROUND = '#232733'
 
 /** Process/activity rows: neutral track stays secondary; accent highlights delegation flow. */
 export const PROCESS_COLORS: Record<ChatTone, string> = {
