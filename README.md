@@ -43,6 +43,7 @@ Ask for a landing page. Get a scoped brief, working files, and a review you can 
 <p>
   <a href="https://github.com/aAAaqwq/AGI-Super-Team/actions/workflows/validate-repository.yml"><img src="https://github.com/aAAaqwq/AGI-Super-Team/actions/workflows/validate-repository.yml/badge.svg" alt="Repository contracts"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-2563eb" alt="MIT license"></a>
+  <a href="https://awesome-llm.su/en/projects/aAAaqwq/AGI-Super-Team"><img src="https://awesome-llm.su/badge/aAAaqwq/AGI-Super-Team.svg" alt="Awesome LLM Projects"></a>
   <img src="https://img.shields.io/badge/outcome%20fixture-validation%20pending-64748b" alt="Outcome fixture validation pending">
 </p>
 
