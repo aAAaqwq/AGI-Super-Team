@@ -8,9 +8,9 @@
   "contract": "runtime-manifest",
   "source": {
     "repo": "AGI-Super-Team",
-    "commit": "919be31913238ce0e53b7c60d04b641222156b8c"
+    "commit": "c9bdb22a794449b9a13e04768aea3c25f1a450c5"
   },
-  "contract_hash": "bf6acd4051a3f2d20a4fa74628d8ae507d6795a1f2b570ade779ea4c9c6645d0",
+  "contract_hash": "9bab920cb7ead1b9ffe69dd963a159dc5c2bb348f284b597b91439b1ade116ac",
   "inventory": {
     "roles": 14,
     "skills": 882,
@@ -13744,8 +13744,8 @@
       },
       {
         "path": "config/skill-provenance.json",
-        "sha256": "7ec9428dc9aa35eee0493b08135b19e3de5e5b9c5b9a850f6bbc9e6daf2a72cd",
-        "bytes": 67256
+        "sha256": "73bce041f805de714592943f05bb3da45adc0aaf775c592a6637acb442a87602",
+        "bytes": 67368
       },
       {
         "path": "config/skill-provenance.schema.json",
