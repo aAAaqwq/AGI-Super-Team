@@ -19,7 +19,7 @@ import { UI_COLORS } from './theme.js'
  */
 
 export const MASCOT_MIN_COLUMNS = 60
-export const WELCOME_TITLE = 'AST Conductor'
+export const WELCOME_TITLE = 'AST Agent'
 
 export type MascotState = ChatMascotState
 
@@ -51,7 +51,7 @@ export function mascotColor(state: MascotState): string {
 
 export function mascotLines(state: MascotState): string[] {
   const face = FACES[state]
-  return [' ╭─────╮', ` │ ${face} │`, ' ╰──┬──╯', '    ╱ ╲']
+  return [' ╭─────╮', ` │ ${face} │`, ' ╰──┬──╯', '   ╱ ╲']
 }
 
 export function shouldShowMascot(columns: number): boolean {
@@ -210,8 +210,13 @@ export function Mascot(props: WelcomeProps): ReactElement | null {
         ))}
       </Box>
       <Box flexDirection="column">
-        <Text bold color={UI_COLORS.text}>
-          {truncateRight(WELCOME_TITLE, textWidth)}
+        <Text>
+          <Text bold color={UI_COLORS.text}>
+            {truncateRight(WELCOME_TITLE, textWidth)}
+          </Text>
+          {displayWidth(WELCOME_TITLE) + displayWidth(' · by Daniel Li') <= textWidth ? (
+            <Text color={UI_COLORS.secondary}> · by Daniel Li</Text>
+          ) : null}
         </Text>
         <Text>
           <Text color={UI_COLORS.brand}>●</Text>

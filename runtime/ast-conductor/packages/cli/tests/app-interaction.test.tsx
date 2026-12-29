@@ -277,7 +277,7 @@ describe('error state', () => {
     const cleared = await waitForFrame(instance, (frame) => frame.includes('已清屏'))
     expect(footerFace(cleared)).toBe(mascotFace('waiting'))
     expect(footerFace(cleared)).not.toBe(mascotFace('error'))
-    expect(cleared).not.toContain('AST Conductor')
+    expect(cleared).not.toContain('AST Agent')
   })
 
   it('keeps the done face across read-only slash commands and resets on error or clear', async () => {

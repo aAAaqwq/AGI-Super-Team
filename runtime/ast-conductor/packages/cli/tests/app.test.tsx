@@ -104,7 +104,7 @@ describe('App wiring (Ink)', () => {
 
     const first = instance.lastFrame() ?? ''
     expect(first).toContain(mascotFace('waiting'))
-    expect(first).toContain('AST Conductor')
+    expect(first).toContain('AST Agent')
     expect(first).toContain('● mock · ceo')
     expect(first).toContain('· 会话 chat-initial')
     expect(first).toContain('› 输入任务，/help 查看命令')
@@ -130,7 +130,7 @@ describe('App wiring (Ink)', () => {
     await submit(instance, '/new')
     const afterNew = instance.lastFrame() ?? ''
     expect(afterNew).toContain(mascotFace('waiting'))
-    expect(afterNew).toContain('AST Conductor')
+    expect(afterNew).toContain('AST Agent')
     expect(afterNew).toContain('已新建会话')
     expect(clearCalls).toBe(1)
     expect(store.list()).toHaveLength(2)
@@ -140,7 +140,7 @@ describe('App wiring (Ink)', () => {
     // /resume clears and re-renders the target session's history at the current width.
     await submit(instance, '/resume chat-initial')
     const resumed = instance.lastFrame() ?? ''
-    expect(resumed).toContain('AST Conductor')
+    expect(resumed).toContain('AST Agent')
     expect(resumed).toContain('已恢复会话 chat-initial')
     expect(resumed).not.toContain('--resume')
     expect(clearCalls).toBe(2)
@@ -158,7 +158,7 @@ describe('App wiring (Ink)', () => {
     await submit(instance, '/clear')
     const cleared = instance.lastFrame() ?? ''
     expect(cleared).toContain('已清屏')
-    expect(cleared).not.toContain('AST Conductor')
+    expect(cleared).not.toContain('AST Agent')
     expect(clearCalls).toBe(3)
     expect(rendered.slice(beforeClear)).not.toContain('m1')
     expect(rendered.slice(beforeClear)).not.toContain('m2')

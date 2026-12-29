@@ -152,6 +152,8 @@ export interface ChatSession {
   readonly effort?: string
   /** dsh permission preset for this chat (absent = dsh default workspace-write). */
   readonly permissionMode?: string
+  /** Current working directory when switched mid-chat via /cwd (absent = CLI workspace). */
+  readonly workspace?: string
   /** Last persisted per-role token/context snapshot for /cost and /context. */
   readonly usage?: ChatUsageState
 }
@@ -554,7 +556,7 @@ export function validateChatSession(raw: unknown, expectedId?: string): ChatSess
   }
   const agentSessions = validateAgentSessions(raw['agentSessions'], id)
   const agentSeen = validateAgentSeen(raw['agentSeen'], id)
-  for (const field of ['model', 'effort', 'permissionMode'] as const) {
+  for (const field of ['model', 'effort', 'permissionMode', 'workspace'] as const) {
     const value = raw[field]
     if (value !== undefined && (!isString(value) || value.trim().length === 0)) {
       throw corrupt(id, `${field} 必须是非空字符串`)
@@ -577,6 +579,7 @@ export function validateChatSession(raw: unknown, expectedId?: string): ChatSess
     ...(isString(raw['model']) ? { model: raw['model'].trim() } : {}),
     ...(isString(raw['effort']) ? { effort: raw['effort'].trim() } : {}),
     ...(isString(raw['permissionMode']) ? { permissionMode: raw['permissionMode'].trim() } : {}),
+    ...(isString(raw['workspace']) ? { workspace: raw['workspace'].trim() } : {}),
     ...(usage !== undefined ? { usage } : {}),
   }
 }

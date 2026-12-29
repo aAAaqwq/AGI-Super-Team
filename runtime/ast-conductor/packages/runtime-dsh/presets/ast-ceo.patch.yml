@@ -90,6 +90,20 @@
             config:
               fetch: true
               searchTimeoutMs: 60000
+          - id: "tool-bash"
+            name: "@deepseek-ai/dsh-tool-bash"
+            disabled: !!js process.platform === 'win32'
+          - id: "tool-pwsh"
+            name: "@deepseek-ai/dsh-tool-pwsh"
+            disabled: !!js process.platform !== 'win32'
+          - id: "tool-fs"
+            name: "@deepseek-ai/dsh-tool-fs"
+          - id: "tool-fs-search"
+            name: "@deepseek-ai/dsh-tool-fs-search"
+            config:
+              sampleOverCapGlobResults: false
+          - id: "tool-jobs"
+            name: "@deepseek-ai/dsh-tool-jobs"
           - id: "compaction"
             name: "cordis:group"
             group: true

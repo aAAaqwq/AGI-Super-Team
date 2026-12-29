@@ -1,4 +1,6 @@
 import type { ReactElement } from 'react'
+import { mkdirSync } from 'node:fs'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ChatTurnEvent, ChatTurnHandle, ChatTurnResult, Conductor } from '@ast/conductor'
 import { App } from '../src/ui/App.js'
@@ -13,6 +15,7 @@ import {
   renderApp,
   replyConductor,
   submit,
+  tempDir,
   trackInstance,
   waitForFrame,
   type AppHarness,
@@ -202,5 +205,32 @@ describe('approval mode shortcut and effort picker', () => {
     await submit(instance, '你好')
     await waitForFrame(instance, (frame) => frame.includes('ok'))
     expect(calls[0]?.reasoningEffort).toBe('high')
+  })
+
+  it('switches workspace mid-chat via /cwd and uses it on the next turn', async () => {
+    const harness = makeHarness()
+    const nextWorkspace = join(tempDir('ast-cwd-'), 'project')
+    mkdirSync(nextWorkspace, { recursive: true })
+    const setWorkspace = vi.fn(async (_chatId: string, workspace: string) => workspace)
+    const calls: Parameters<Conductor['chatTurn']>[0][] = []
+    const base = replyConductor('ok', (input) => calls.push(input))
+    const conductor = { ...base, setWorkspace } as unknown as Conductor
+    const instance = renderApp(harness, conductor, { columns: 100, rows: 32 })
+    await settle()
+
+    await submit(instance, `/cwd ${nextWorkspace}`)
+    const switched = await waitForFrame(instance, (frame) => frame.includes(`已切换工作区：${nextWorkspace}`))
+    expect(switched).toContain('project')
+    expect(harness.store.load(harness.session.id).session.workspace).toBe(nextWorkspace)
+    expect(setWorkspace).toHaveBeenCalledWith(harness.session.id, nextWorkspace)
+
+    await submit(instance, '你好')
+    await waitForFrame(instance, (frame) => frame.includes('ok'))
+    expect(calls[0]?.workspace).toBe(nextWorkspace)
+
+    await submit(instance, '/cwd /definitely/not/a/dir')
+    const failed = await waitForFrame(instance, (frame) => frame.includes('工作区不存在'))
+    expect(failed).toContain('AST_SCHEMA_INVALID')
+    expect(harness.store.load(harness.session.id).session.workspace).toBe(nextWorkspace)
   })
 })

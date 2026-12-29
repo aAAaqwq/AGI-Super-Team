@@ -95,6 +95,7 @@ export const COMMAND_METADATA = [
   { name: '/help', args: '', description: '帮助', compact: '帮助', group: '帮助' },
   { name: '/quit', args: '', description: '退出（有运行任务时先取消）', compact: '退出（先取消任务）', group: '帮助' },
   { name: '/rewind', args: '[N]', description: '回到第 N 轮之前（不改文件）', compact: '回退对话', group: '会话' },
+  { name: '/cwd', args: '[path]', description: '查看或切换工作区', compact: '切换工作区', group: '会话' },
   { name: '/effort', args: '[level]', description: '查看或设置思考强度', compact: '思考强度', group: '配置' },
   { name: '/monitor', args: '', description: '查看当前运行状态', compact: '运行状态', group: '查看' },
   { name: '/context', args: '', description: '查看上下文用量与窗口', compact: '上下文用量', group: '查看' },
@@ -140,6 +141,7 @@ export type ChatCommandEffect =
     }
   | { readonly kind: 'set-agent'; readonly agent: string }
   | { readonly kind: 'start-turn'; readonly agent: string; readonly message: string }
+  | { readonly kind: 'set-workspace'; readonly workspace: string }
   /** Interactive UI opens the model picker (App handles arrow/Enter selection). */
   | { readonly kind: 'open-model-picker' }
   /** Interactive UI opens the reasoning-effort picker. */
@@ -198,7 +200,7 @@ export interface ChatRuntimeSnapshot {
  * row so adding a command never drops it from help.
  */
 const HELP_ROW_GROUPS: readonly (readonly SlashCommandName[])[] = [
-  ['/agent', '/ceo'],
+  ['/agent', '/ceo', '/cwd'],
   ['/ask'],
   ['/route', '/team', '/monitor'],
   ['/context', '/cost', '/skills'],
@@ -504,6 +506,7 @@ function newSessionResult(command: string, context: ChatCommandContext): ChatCom
       ...created,
       ...(context.session.model !== undefined ? { model: context.session.model } : {}),
       ...(context.session.effort !== undefined ? { effort: context.session.effort } : {}),
+      ...(context.session.workspace !== undefined ? { workspace: context.session.workspace } : {}),
     })
     return {
       command,
@@ -728,6 +731,49 @@ function effortResult(command: string, args: readonly string[], context: ChatCom
       '用法：/effort <level>；/effort default 恢复模型默认',
     ].join('\n'),
     effect: { kind: 'open-effort-picker' },
+  }
+}
+
+function workspaceResult(command: string, args: readonly string[], context: ChatCommandContext): ChatCommandResult {
+  const current = context.session.workspace ?? context.workspace ?? process.cwd()
+  if (args.length === 0) {
+    return {
+      command,
+      kind: 'info',
+      text: `当前工作区：${current}\n用法：${command} <path>（支持 ~ 和相对路径）`,
+    }
+  }
+  const raw = args.join(' ').trim()
+  if (raw.length === 0) {
+    return {
+      command,
+      kind: 'error',
+      text: `用法：${command} <path> [${AST_ERROR_CODES.AST_SCHEMA_INVALID}]`,
+    }
+  }
+  const home = homeOf(context)
+  const expanded =
+    raw === '~' ? home : raw.startsWith('~/') ? join(home, raw.slice(2)) : resolve(current, raw)
+  try {
+    if (!statSync(expanded).isDirectory()) {
+      return {
+        command,
+        kind: 'error',
+        text: `不是目录：${expanded} [${AST_ERROR_CODES.AST_SCHEMA_INVALID}]`,
+      }
+    }
+  } catch {
+    return {
+      command,
+      kind: 'error',
+      text: `工作区不存在：${expanded} [${AST_ERROR_CODES.AST_SCHEMA_INVALID}]`,
+    }
+  }
+  return {
+    command,
+    kind: 'info',
+    text: `已切换工作区：${expanded}`,
+    effect: { kind: 'set-workspace', workspace: expanded },
   }
 }
 
@@ -1255,6 +1301,10 @@ export async function executeSlashCommand(
       return effortResult('/effort', parsed.args, context)
     case 'permission':
       return permissionResult('/permission', parsed.args, context)
+    case 'cwd':
+    case 'cd':
+    case 'workspace':
+      return workspaceResult(`/${parsed.name}`, parsed.args, context)
     case 'context':
       return contextResult('/context', context)
     case 'cost':

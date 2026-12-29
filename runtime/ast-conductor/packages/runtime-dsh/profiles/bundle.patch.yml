@@ -38,3 +38,15 @@
           - subagent
           - web_search
           - web_fetch
+          - read
+          - read_image
+          - write
+          - edit
+          - apply_patch
+          - glob
+          - grep
+          - bash
+          - pwsh
+          - job_list
+          - job_output
+          - job_kill

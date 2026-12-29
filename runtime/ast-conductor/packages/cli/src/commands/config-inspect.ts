@@ -211,7 +211,7 @@ export const ROLE_ID_PATTERN = '^(?:[a-z0-9]+(?:-[a-z0-9]+)*|(?:local|project):[
 export const MODEL_CONFIG_JSON_SCHEMA = {
   $schema: 'https://json-schema.org/draft/2020-12/schema',
   $id: 'https://ast-conductor.local/schemas/model-config.schema.json',
-  title: 'AST Conductor model config (models block)',
+  title: 'AST Agent model config (models block)',
   description:
     'OpenAI-compatible relay settings. Secrets are never stored; apiKeyEnv names an environment variable.',
   type: 'object',

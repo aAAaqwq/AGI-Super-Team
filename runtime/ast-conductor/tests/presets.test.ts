@@ -11,6 +11,11 @@ import {
   PRESET_GENERATED_HEADER,
   PRESET_PREFIX,
   ROLE_PLUGIN_PACKAGE,
+  TOOL_BASH_PACKAGE,
+  TOOL_FS_PACKAGE,
+  TOOL_FS_SEARCH_PACKAGE,
+  TOOL_JOBS_PACKAGE,
+  TOOL_PWSH_PACKAGE,
   TOOL_RESULT_PRUNER_CONFIG,
   TOOL_RESULT_PRUNER_PACKAGE,
   buildRolePresets,
@@ -127,6 +132,37 @@ describe('role presets generation (T3.2)', () => {
       for (const acceptance of specialist.acceptance) expect(content).toContain(`- ${acceptance}`)
       expect(content).toContain(`partners: ${specialist.partners.join(', ')}`)
       expect(content).toContain(`你是被 ${parentRole?.name}（manager: ${parentId}）调用的叶子专家，不能再委派`)
+    }
+  })
+
+  it('mounts execution tools (fs read/write/edit, search, shell, jobs) in every preset', () => {
+    const presets = buildRolePresets(manifest)
+    for (const preset of presets) {
+      const content = preset.content
+      expect(content, preset.roleId).toContain(`name: ${JSON.stringify(TOOL_BASH_PACKAGE)}`)
+      expect(content, preset.roleId).toContain(`name: ${JSON.stringify(TOOL_PWSH_PACKAGE)}`)
+      expect(content, preset.roleId).toContain(`name: ${JSON.stringify(TOOL_FS_PACKAGE)}`)
+      expect(content, preset.roleId).toContain(`name: ${JSON.stringify(TOOL_FS_SEARCH_PACKAGE)}`)
+      expect(content, preset.roleId).toContain(`name: ${JSON.stringify(TOOL_JOBS_PACKAGE)}`)
+      expect(content, preset.roleId).toContain("disabled: !!js process.platform === 'win32'")
+      expect(content, preset.roleId).toContain("disabled: !!js process.platform !== 'win32'")
+    }
+    const bundle = readFileSync(join(packageRoot, 'profiles', 'bundle.patch.yml'), 'utf8')
+    for (const tool of [
+      'read',
+      'read_image',
+      'write',
+      'edit',
+      'apply_patch',
+      'glob',
+      'grep',
+      'bash',
+      'pwsh',
+      'job_list',
+      'job_output',
+      'job_kill',
+    ]) {
+      expect(bundle).toContain(`          - ${tool}\n`)
     }
   })
 

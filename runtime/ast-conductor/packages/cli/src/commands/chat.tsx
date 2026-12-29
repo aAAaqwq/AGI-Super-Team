@@ -66,7 +66,7 @@ Options:
 
 Slash commands inside chat:
   /route /team /monitor /context /cost /skills /memory /receipt
-  /clear /new /resume /history /export /rewind [N] /help /quit
+  /clear /new /resume /history /export /cwd [path] /rewind [N] /help /quit
   /model [name] /effort [level] /permission [mode] /config /doctor /mcp
   /agent [id|序号] /ceo /ask <id|序号> <消息> /copy [N] /shortcuts
 

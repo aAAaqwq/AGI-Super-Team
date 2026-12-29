@@ -16,7 +16,7 @@ export interface ActiveChatTurn {
   readonly runId: string
   readonly chatId: string
   readonly agent: string
-  readonly workspace: string
+  workspace: string
   readonly recorder: RunRecorder
   readonly linked: LinkedSignal
   readonly children: string[]

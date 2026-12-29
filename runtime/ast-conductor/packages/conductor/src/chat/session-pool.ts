@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { AST_ERROR_CODES, AstError, type RuntimeManifest } from '@ast/contracts'
 import { DELEGATE_TOKEN_ENV, DEFAULT_DELEGATE_TOOL_CALL_TIMEOUT_MS } from '@ast/runtime-dsh/delegate-mcp'
@@ -154,7 +154,10 @@ interface RoleBinding {
 
 interface ChatState {
   readonly chatId: string
-  readonly workspace: string
+  /** Current working directory for this chat; switchable via /cwd. */
+  workspace: string
+  /** True after a mid-chat workspace switch so resumed drivers re-apply it. */
+  workspaceChanged?: boolean
   readonly dshHome: string
   profileInitialized: boolean
   readonly bindings: Map<string, RoleBinding>
@@ -286,6 +289,14 @@ export class PooledRoleSession {
       throw new DshSessionError(DSH_SESSION_ERROR_CODES.AST_DSH_CLOSED, 'Session was closed while starting')
     }
     this.alive = true
+    if (resume && this.state.workspaceChanged === true && driver.setWorkingDirectory !== undefined) {
+      try {
+        await driver.setWorkingDirectory(this.state.workspace)
+      } catch (error) {
+        this.markDead()
+        throw error
+      }
+    }
     this.touch()
   }
 
@@ -393,6 +404,14 @@ export class PooledRoleSession {
     await driver.setPermissionMode(preset)
   }
 
+  /** Apply a working-directory change to the live driver; no-op when unsupported. */
+  async setWorkingDirectory(path: string): Promise<void> {
+    const driver = this.driver
+    if (!this.alive || driver === undefined) return
+    if (driver.setWorkingDirectory === undefined) return
+    await driver.setWorkingDirectory(path)
+  }
+
   /** Terminate the dsh process (protocol has no cancel); persisted home is kept. */
   async cancel(reason?: string): Promise<void> {
     this.clearIdleTimer()
@@ -466,6 +485,7 @@ export class SessionPool {
   private readonly states = new Map<string, ChatState>()
   private readonly pendingRestores = new Map<string, Record<string, string>>()
   private readonly acquiring = new Map<string, Promise<PooledRoleSession>>()
+  private readonly pendingWorkspaces = new Map<string, string>()
   private readonly chatConfigs = new Map<string, ChatRuntimeConfig>()
   private readonly chatUsage = new Map<string, Map<string, ChatRoleUsage>>()
   private closed = false
@@ -608,6 +628,46 @@ export class SessionPool {
     }
   }
 
+  /**
+   * Switch the chat's working directory mid-conversation. Live role sessions
+   * receive dsh `session/working-directory/set`; future/resumed sessions spawn
+   * with the new cwd while the chat dsh-home stays anchored to the original
+   * workspace so persisted agent sessions remain resumable.
+   */
+  async setWorkspace(chatId: string, workspace: string): Promise<string> {
+    this.assertChatId(chatId)
+    const raw = workspace.trim()
+    if (raw.length === 0) {
+      throw new AstError(AST_ERROR_CODES.AST_SCHEMA_INVALID, 'workspace must not be empty')
+    }
+    const requested = resolve(raw)
+    if (!existsSync(requested) || !statSync(requested).isDirectory()) {
+      throw new ChatRuntimeError(
+        DSH_SESSION_ERROR_CODES.AST_DSH_CONFIG_INVALID,
+        `工作区不存在或不是目录：${requested}`,
+        { workspace: requested },
+      )
+    }
+    const state = this.states.get(chatId)
+    if (state === undefined) {
+      this.pendingWorkspaces.set(chatId, requested)
+      return requested
+    }
+    if (state.workspace === requested) return requested
+    state.workspace = requested
+    state.workspaceChanged = true
+    let failure: unknown
+    for (const session of [...state.live.values()]) {
+      try {
+        await session.setWorkingDirectory(requested)
+      } catch (error) {
+        if (failure === undefined) failure = error
+      }
+    }
+    if (failure !== undefined) throw failure instanceof Error ? failure : new Error(String(failure))
+    return requested
+  }
+
   recordUsage(chatId: string, role: string, event: DshSessionEvent): void {
     if (event.type === 'usage') {
       const map = this.chatUsage.get(chatId) ?? new Map<string, ChatRoleUsage>()
@@ -679,6 +739,7 @@ export class SessionPool {
     const state = this.states.get(chatId)
     this.states.delete(chatId)
     this.pendingRestores.delete(chatId)
+    this.pendingWorkspaces.delete(chatId)
     this.chatUsage.delete(chatId)
     if (state === undefined) return
     const live = [...state.live.values()]
@@ -870,11 +931,17 @@ export class SessionPool {
       }
       return existing
     }
-    const dshHome = join(requested, '.ast', 'dsh-home', chatId)
+    const pendingWorkspace = this.pendingWorkspaces.get(chatId)
+    const initialWorkspace = pendingWorkspace ?? requested
+    this.pendingWorkspaces.delete(chatId)
+    // dsh-home stays anchored to the conductor workspace (where the session
+    // file lives) so switching /cwd never strands persisted agent sessions.
+    const dshHome = join(resolve(this.defaultWorkspace), '.ast', 'dsh-home', chatId)
     mkdirSync(dshHome, { recursive: true })
     const state: ChatState = {
       chatId,
-      workspace: requested,
+      workspace: initialWorkspace,
+      ...(initialWorkspace !== resolve(this.defaultWorkspace) ? { workspaceChanged: true } : {}),
       dshHome,
       profileInitialized: false,
       bindings: new Map(),

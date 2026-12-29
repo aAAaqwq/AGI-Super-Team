@@ -55,7 +55,7 @@ MCP 服务器扩展（`ast mcp add` 添加后，模型可直接调用 `mcp__<ser
 |---|---|
 | `@ast/contracts`：Zod schemas、runtime-manifest 编译、sha256 哈希、`.ast/` overlay（命名空间、策略只收紧） | 已落地 |
 | `@ast/conductor`：CEO 默认 `chatTurn`（SessionPool 持久/恢复会话）、`ast_delegate` 委派、上游结果注入、Governor 结构化合规复核、团队/波次组装、SkillBinder、PolicyGuard、ApprovalGate、调度器、RunStore/回执、token/上下文用量、OpenAI 兼容 ChatClient、记忆复核 API | 已落地（旧低置信路由/保守回退/综合器已退役） |
-| `@ast/runtime-dsh`：`ast-conductor` profile、106 个角色 preset（含 `tool-web` 与 `governor.review` 工具）、Cordis host plugin、角色作用域 skill provider（含 `ast skills add` 本地 skill）、subagent bridge、免 Key Bing 搜索 provider、MCP 配置与 dsh-mcp-manager patch、DshSession JSON-RPC 客户端（reasoningEffort/usage/context/resume） | 已落地 |
+| `@ast/runtime-dsh`：`ast-conductor` profile、106 个角色 preset（含 `tool-web`、文件读写/搜索 `tool-fs`/`tool-fs-search`、`tool-bash`/`tool-pwsh`、`tool-jobs` 执行工具与 `governor.review` 工具）、Cordis host plugin、角色作用域 skill provider（含 `ast skills add` 本地 skill）、subagent bridge、免 Key Bing 搜索 provider、MCP 配置与 dsh-mcp-manager patch、DshSession JSON-RPC 客户端（reasoningEffort/usage/context/resume） | 已落地 |
 | `@ast/executors`：`ExecutorAdapter` 接口、MockExecutor、DshExecutor（每角色独立进程、隔离 DSH_HOME） | 已落地 |
 | `@ast/memory`：SQLite WAL+FTS5 存储、迁移、候选抽取、脱敏/风险分类、低风险自动晋升、canonical/vault 待审 diff | 已落地 |
 | `@ast/cli`：`ast chat`（Ink 8 + React 19，Claude Code 风格前端、队列消息、/rewind /model /effort /context /cost /monitor /mcp）、`ast run`、`config`/`configure`、`mcp`、`skills`（list/add/remove 本地 skill）、`doctor`、`sessions`、`receipts`、`memory review`、`version` | 已落地 |
@@ -269,6 +269,8 @@ ast skills remove my-skill
 - `/context` 查看各角色最近一次请求的上下文 token / 窗口占比；`/cost` 查看本会话按角色与总计的输入/输出/缓存/推理 token（不臆造费用）。
 - `/monitor` 查看运行中回合的代理、耗时、当前活动与排队数；状态行也会显示处理中耗时和排队数。
 - `/rewind` 列出可回退的用户轮次，`/rewind <N>` 回到第 N 轮之前（截断消息/运行/审批/事件，清空 `agentSessions`/`agentSeen` 并关闭旧 dsh 会话，下回合以剩余可见对话交接重建）；**不回退工作区文件**。
+- `/cwd [path]`（别名 `/cd`、`/workspace`）在会话中切换工作区：通过 dsh `session/working-directory/set` 更新所有活跃角色会话并在新角色会话启动时沿用；`dsh-home` 仍锚定在原始会话工作区，切换后可继续 `/resume`；下一回合工具与 sandbox `workspace-write` 边界跟随新目录。
+- `ast update [--check] [--json]` 检查 npm 上 `ast-conductor` 最新版本，较新时执行 `npm install -g ast-conductor@latest`（`--check` 只检查不安装）。
 - 保留：`/agent`、`/ceo`、`/ask`、`/team`、`/route`、`/skills`、`/memory`、`/receipt`、`/copy [N]`、`/clear`、`/new`、`/resume`、`/history`、`/export`、`/config`、`/doctor`、`/shortcuts`、`/help`、`/quit`。
 - 委派超时：被委派的子 agent **默认不设超时**（跑到完成或用户 Esc/Ctrl-C 取消）；`--delegate-timeout-ms <ms>` / `AST_DELEGATE_TIMEOUT_MS` / `~/.ast/config.json` 的 `delegate.timeoutMs` 可设子 run 时限（`0` = 不限制）。外层 MCP `ast_delegate` 调用默认安全上限 24 小时，可用 `--delegate-tool-timeout-ms` / `AST_DELEGATE_TOOL_TIMEOUT_MS` / `delegate.toolTimeoutMs` 调整，且必须大于子 run 时限（未显式设置时会自动取更大值）。
 
