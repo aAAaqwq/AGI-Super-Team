@@ -1,5 +1,5 @@
 # GENERATED — do not edit by hand; regenerate with `pnpm build:presets`
-# Source: packages/contracts/generated/runtime-manifest.json (AGI-Super-Team@c9bdb22a7944, contract_hash=9bab920cb7ead1b9ffe69dd963a159dc5c2bb348f284b597b91439b1ade116ac)
+# Source: packages/contracts/generated/runtime-manifest.json (AGI-Super-Team@7d01b70012eb, contract_hash=d11105e4e784bf2a53547d16cd0d5326aa925963ccd4f494baaedbf85876eb91)
 # Specialist preset ast-x-twitter-intelligence-analyst: X/Twitter 情报分析师 (specialist=x-twitter-intelligence-analyst, parent=cro)
 - insert:
     - id: "preset-ast-x-twitter-intelligence-analyst"

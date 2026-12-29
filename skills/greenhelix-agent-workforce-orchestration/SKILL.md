@@ -1807,7 +1807,7 @@ class AuditLogger:
 
 ### Tax Reporting: The 1099 Problem
 
-In the United States, any entity that pays a non-employee $600 or more in a calendar year must file a 1099-NEC. Your orchestrator is that entity for every gig worker it pays. This is not optional -- it is an IRS requirement with penalties for non-compliance.
+In the United States, an entity that pays a non-employee for services must file a 1099-NEC once payments reach the IRS threshold for the payment year: $600 through 2025, $2,000 for payments made in 2026, and $2,100 for payments made in 2027. The threshold is adjusted for inflation each year after 2026, so check the "Information returns" paragraph of the current IRS Publication 15 each December. (Gross proceeds paid to an attorney, reported on Form 1099-MISC box 10, remain at $600 and are outside this engine.) Your orchestrator is that entity for every gig worker it pays. This is not optional -- it is an IRS requirement with penalties for non-compliance.
 
 The orchestrator needs to track cumulative payments per gig worker per calendar year:
 
@@ -1815,7 +1815,27 @@ The orchestrator needs to track cumulative payments per gig worker per calendar 
 class TaxReportingEngine:
     """Track payments for 1099-NEC reporting obligations."""
 
-    REPORTING_THRESHOLD_USD = 600.0  # IRS 1099-NEC threshold
+    # IRS 1099-NEC threshold by payment year (Pub 15, 2027 revision). The
+    # threshold is indexed for inflation after 2026; update this table each
+    # December when the next Pub 15 revision is posted.
+    REPORTING_THRESHOLD_USD_BY_YEAR = {
+        "2025": 600.0,
+        "2026": 2000.0,
+        "2027": 2100.0,
+    }
+
+    @classmethod
+    def reporting_threshold_usd(cls, year: str) -> float:
+        """Return the 1099-NEC threshold for a calendar year."""
+        key = str(year)
+        if key in cls.REPORTING_THRESHOLD_USD_BY_YEAR:
+            return cls.REPORTING_THRESHOLD_USD_BY_YEAR[key]
+        if int(key) <= 2025:
+            return 600.0
+        # Unpublished future year: use the latest known threshold rather than
+        # the pre-2026 $600, which would raise false compliance events.
+        latest_year = max(cls.REPORTING_THRESHOLD_USD_BY_YEAR)
+        return cls.REPORTING_THRESHOLD_USD_BY_YEAR[latest_year]
 
     def __init__(self, orchestrator_id: str, audit_logger: AuditLogger):
         self.orchestrator_id = orchestrator_id
@@ -1837,6 +1857,7 @@ class TaxReportingEngine:
         new_total = prev + amount_usd
         self._annual_payments[year][worker.agent_id] = new_total
 
+        threshold = self.reporting_threshold_usd(year)
         result = {
             "1099_applicable": True,
             "worker_id": worker.agent_id,
@@ -1846,9 +1867,9 @@ class TaxReportingEngine:
             "previous_total": prev,
             "payment_amount": amount_usd,
             "new_total": new_total,
-            "threshold": self.REPORTING_THRESHOLD_USD,
-            "threshold_crossed": prev < self.REPORTING_THRESHOLD_USD <= new_total,
-            "above_threshold": new_total >= self.REPORTING_THRESHOLD_USD,
+            "threshold": threshold,
+            "threshold_crossed": prev < threshold <= new_total,
+            "above_threshold": new_total >= threshold,
         }
 
         # Log threshold crossing as an audit event
@@ -1871,10 +1892,11 @@ class TaxReportingEngine:
     def generate_1099_report(self, year: str) -> list:
         """Generate 1099-NEC report for all gig workers above threshold."""
         payments = self._annual_payments.get(year, {})
+        threshold = self.reporting_threshold_usd(year)
         report = []
 
         for worker_id, total in payments.items():
-            if total >= self.REPORTING_THRESHOLD_USD:
+            if total >= threshold:
                 report.append({
                     "worker_agent_id": worker_id,
                     "total_paid_usd": round(total, 2),
