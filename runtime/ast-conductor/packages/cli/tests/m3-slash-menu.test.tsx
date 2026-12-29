@@ -361,7 +361,7 @@ describe('slash menu (AC13)', () => {
     instance.stdin.type('\r')
     await waitForFrame(instance, (frame) => frame.includes('已复制到剪贴板（第 2 条'))
     expect(copied).toEqual(['更早回答'])
-    const footer = plainLines(instance.lastFrame() ?? '').find((line) => line.includes('shift+tab 切换')) ?? ''
+    const footer = plainLines(instance.lastFrame() ?? '').find((line) => line.includes('shift+tab 审批')) ?? ''
     expect(footer).toContain('mock · ceo')
   })
 

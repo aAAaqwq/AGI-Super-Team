@@ -75,6 +75,8 @@ export interface ChatTurnInput {
   readonly model?: string
   /** Per-chat reasoning effort override (absent = adapter default). */
   readonly reasoningEffort?: string
+  /** Per-chat dsh permission preset (absent = dsh default workspace-write). */
+  readonly permissionMode?: string
 }
 
 export interface ChatTurnDelegation {
@@ -108,4 +110,6 @@ export interface ChatTurnHandle {
   readonly events: AsyncIterable<ChatTurnEvent>
   readonly result: Promise<ChatTurnResult>
   cancel(reason?: string): void
+  /** Queue a follow-up message into this running turn; dsh claims it at the next step. */
+  steer?(message: string): Promise<{ readonly messageId?: string }>
 }

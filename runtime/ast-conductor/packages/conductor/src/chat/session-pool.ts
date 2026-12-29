@@ -164,6 +164,7 @@ interface ChatState {
 interface ChatRuntimeConfig {
   readonly model?: string | undefined
   readonly reasoningEffort?: string | undefined
+  readonly permissionMode?: string | undefined
 }
 
 export interface PooledSessionPromptOptions extends DshPromptOptions {
@@ -372,6 +373,26 @@ export class PooledRoleSession {
     }
   }
 
+  /** Queue follow-up input into the running turn on this live session. */
+  async steer(input: string): Promise<{ readonly messageId?: string }> {
+    const driver = this.driver
+    if (!this.alive || driver === undefined) {
+      throw new DshSessionError(DSH_SESSION_ERROR_CODES.AST_DSH_CLOSED, `Session ${this.sessionId} is not running`)
+    }
+    if (driver.steer === undefined) {
+      throw new DshSessionError(DSH_SESSION_ERROR_CODES.AST_DSH_INVALID_STATE, 'Session driver does not support steering')
+    }
+    return await driver.steer(input)
+  }
+
+  /** Apply a dsh permission preset to the live driver; no-op when the driver does not support it. */
+  async setPermissionMode(preset: string): Promise<void> {
+    const driver = this.driver
+    if (!this.alive || driver === undefined) return
+    if (driver.setPermissionMode === undefined) return
+    await driver.setPermissionMode(preset)
+  }
+
   /** Terminate the dsh process (protocol has no cancel); persisted home is kept. */
   async cancel(reason?: string): Promise<void> {
     this.clearIdleTimer()
@@ -543,11 +564,12 @@ export class SessionPool {
       const trimmed = value.trim()
       return trimmed.length > 0 ? trimmed : undefined
     }
+    const previous = this.chatConfigs.get(chatId)
     const next: ChatRuntimeConfig = {
       model: normalize(config.model),
       reasoningEffort: normalize(config.reasoningEffort),
+      ...(previous?.permissionMode !== undefined ? { permissionMode: previous.permissionMode } : {}),
     }
-    const previous = this.chatConfigs.get(chatId)
     this.chatConfigs.set(chatId, next)
     if (previous?.model === next.model && previous?.reasoningEffort === next.reasoningEffort) return
     const state = this.states.get(chatId)
@@ -555,6 +577,35 @@ export class SessionPool {
     const live = [...state.live.values()]
     state.live.clear()
     await Promise.allSettled(live.map((session) => session.close()))
+  }
+
+  /**
+   * Store the chat's dsh permission preset and apply it to live role sessions
+   * via the native `/permission` command (no process recycling, so a running
+   * turn keeps its work). Future sessions read the stored preset on spawn.
+   */
+  async setPermissionMode(chatId: string, preset: string): Promise<void> {
+    this.assertChatId(chatId)
+    const name = preset.trim()
+    if (name.length === 0) {
+      throw new AstError(AST_ERROR_CODES.AST_SCHEMA_INVALID, 'permissionMode must not be empty')
+    }
+    const previous = this.chatConfigs.get(chatId)
+    this.chatConfigs.set(chatId, { ...(previous ?? {}), permissionMode: name })
+    if (previous?.permissionMode === name) return
+    const state = this.states.get(chatId)
+    if (state === undefined) return
+    let failure: unknown
+    for (const session of [...state.live.values()]) {
+      try {
+        await session.setPermissionMode(name)
+      } catch (error) {
+        if (failure === undefined) failure = error
+      }
+    }
+    if (failure !== undefined) {
+      throw failure instanceof Error ? failure : new Error(String(failure))
+    }
   }
 
   recordUsage(chatId: string, role: string, event: DshSessionEvent): void {
@@ -760,6 +811,7 @@ export class SessionPool {
       modelConfig: dsh.modelConfig as AstModelConfig,
       ...(chatConfig?.model !== undefined ? { model: chatConfig.model } : {}),
       ...(chatConfig?.reasoningEffort !== undefined ? { reasoningEffort: chatConfig.reasoningEffort } : {}),
+      ...(chatConfig?.permissionMode !== undefined ? { permissionMode: chatConfig.permissionMode } : {}),
       sessionId,
       resume,
       agentsHome: join(state.dshHome, 'agents-home', role),

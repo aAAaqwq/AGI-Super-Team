@@ -36,6 +36,11 @@ import {
 import { renderEffectiveReport } from './config.js'
 import { loadEffectiveModelConfig, serializeEffectiveModels } from './config-inspect.js'
 import { AST_REASONING_EFFORT_LEVELS } from '@ast/runtime-dsh/provider-config'
+import {
+  PERMISSION_MODES,
+  permissionModeChoice,
+  normalizePermissionMode,
+} from '../ui/permission-modes.js'
 import { loadMcpServers } from '@ast/runtime-dsh/mcp-config'
 import { listLocalSkillIds } from '@ast/runtime-dsh/skill-provider'
 import { resolveConfigTarget, setModelConfigValue } from './config-store.js'
@@ -137,11 +142,14 @@ export type ChatCommandEffect =
   | { readonly kind: 'start-turn'; readonly agent: string; readonly message: string }
   /** Interactive UI opens the model picker (App handles arrow/Enter selection). */
   | { readonly kind: 'open-model-picker' }
+  /** Interactive UI opens the reasoning-effort picker. */
+  | { readonly kind: 'open-effort-picker' }
   | {
       readonly kind: 'set-session-options'
       /** `null` clears the override; undefined leaves it unchanged. */
       readonly model?: string | null
       readonly effort?: string | null
+      readonly permissionMode?: string | null
     }
 
 export interface ChatCommandResult {
@@ -719,6 +727,54 @@ function effortResult(command: string, args: readonly string[], context: ChatCom
       `可选：${levels.join(' / ')}`,
       '用法：/effort <level>；/effort default 恢复模型默认',
     ].join('\n'),
+    effect: { kind: 'open-effort-picker' },
+  }
+}
+
+function permissionResult(command: string, args: readonly string[], context: ChatCommandContext): ChatCommandResult {
+  const current = normalizePermissionMode(context.session.permissionMode)
+  if (args.length > 1) {
+    return {
+      command,
+      kind: 'error',
+      text: `用法：/permission <mode> [${AST_ERROR_CODES.AST_SCHEMA_INVALID}]`,
+    }
+  }
+  if (args.length === 1) {
+    const raw = (args[0] ?? '').trim().toLowerCase()
+    if (['default', 'reset', '默认'].includes(raw)) {
+      const fallback = PERMISSION_MODES[0]!
+      return {
+        command,
+        kind: 'info',
+        text: `已恢复默认审批模式：${fallback.label}（${fallback.id}）`,
+        effect: { kind: 'set-session-options', permissionMode: fallback.id },
+      }
+    }
+    const match = PERMISSION_MODES.find((mode) => mode.id === raw || mode.label.toLowerCase() === raw)
+    if (match === undefined) {
+      return {
+        command,
+        kind: 'error',
+        text: `未知审批模式：${raw} [${AST_ERROR_CODES.AST_SCHEMA_INVALID}]；可选：${PERMISSION_MODES.map((mode) => mode.id).join(' / ')}`,
+      }
+    }
+    return {
+      command,
+      kind: 'info',
+      text: `已切换审批模式：${match.label}（${match.id}，${match.hint}）`,
+      effect: { kind: 'set-session-options', permissionMode: match.id },
+    }
+  }
+  const active = permissionModeChoice(context.session.permissionMode)
+  return {
+    command,
+    kind: 'info',
+    text: [
+      `审批模式：${active.label}（${active.id}）`,
+      ...PERMISSION_MODES.map((mode) => `- ${mode.id}：${mode.label}（${mode.hint}）`),
+      '快捷键：shift+tab 循环切换',
+    ].join('\n'),
   }
 }
 
@@ -726,14 +782,24 @@ function formatTokenCount(value: number): string {
   return Math.round(value).toLocaleString('en-US')
 }
 
+function contextBar(ratio: number, width = 10): string {
+  const clamped = Math.max(0, Math.min(1, ratio))
+  const filled = Math.round(clamped * width)
+  return `${'█'.repeat(filled)}${'░'.repeat(width - filled)}`
+}
+
 function formatUsageLine(role: string, usage: ChatUsageRecord): string {
   const windowText = usage.contextWindow !== undefined ? ` / ${formatTokenCount(usage.contextWindow)}` : ''
-  const percent =
+  const ratio =
+    usage.contextWindow !== undefined && usage.contextWindow > 0 ? usage.contextTokens / usage.contextWindow : undefined
+  const percent = ratio !== undefined ? `（${(ratio * 100).toFixed(1)}%）` : ''
+  const bar = ratio !== undefined ? ` [${contextBar(ratio)}]` : ''
+  const remaining =
     usage.contextWindow !== undefined && usage.contextWindow > 0
-      ? `（${((usage.contextTokens / usage.contextWindow) * 100).toFixed(1)}%）`
+      ? ` · 剩余 ${formatTokenCount(Math.max(0, usage.contextWindow - usage.contextTokens))}`
       : ''
   const model = usage.model !== undefined ? ` · ${usage.model}` : ''
-  return `${role}：上下文 ${formatTokenCount(usage.contextTokens)}${windowText}${percent} · 累计输入 ${formatTokenCount(usage.inputTokens)} · 输出 ${formatTokenCount(usage.outputTokens)}${model}`
+  return `${role}：上下文 ${formatTokenCount(usage.contextTokens)}${windowText}${percent}${bar}${remaining} · 累计输入 ${formatTokenCount(usage.inputTokens)} · 输出 ${formatTokenCount(usage.outputTokens)}${model}`
 }
 
 function usageOf(context: ChatCommandContext): ChatUsageState | undefined {
@@ -746,14 +812,24 @@ function contextResult(command: string, context: ChatCommandContext): ChatComman
   const usage = usageOf(context)
   const entries = usage === undefined ? [] : Object.entries(usage.roles)
   if (usage === undefined || entries.length === 0) {
-    return { command, kind: 'info', text: '尚无上下文用量；先发送一条消息。' }
+    return {
+      command,
+      kind: 'info',
+      text: `尚无上下文用量；先发送一条消息。当前模型：${context.session.model ?? '配置默认'} · 思考强度：${context.session.effort ?? '默认（模型默认）'}`,
+    }
   }
   const active = context.session.activeAgent
   entries.sort(([left], [right]) => (left === active ? -1 : right === active ? 1 : left.localeCompare(right)))
+  const totals = usage.totals
+  const summary = `合计：累计输入 ${formatTokenCount(totals.inputTokens)} · 输出 ${formatTokenCount(totals.outputTokens)} · 缓存读 ${formatTokenCount(totals.cacheReadTokens)}（${totals.requests} 次请求；各角色上下文独立）`
   return {
     command,
     kind: 'info',
-    text: ['上下文用量（最近一次请求的输入 token）：', ...entries.map(([role, record]) => `- ${formatUsageLine(role, record)}`)].join('\n'),
+    text: [
+      '上下文用量（最近一次模型请求的输入 token，含缓存）：',
+      ...entries.map(([role, record]) => `- ${formatUsageLine(role, record)}`),
+      summary,
+    ].join('\n'),
   }
 }
 
@@ -1177,6 +1253,8 @@ export async function executeSlashCommand(
       return modelResult('/model', parsed.args, context)
     case 'effort':
       return effortResult('/effort', parsed.args, context)
+    case 'permission':
+      return permissionResult('/permission', parsed.args, context)
     case 'context':
       return contextResult('/context', context)
     case 'cost':

@@ -1564,6 +1564,140 @@ describe('dsh session (T3.6)', () => {
     expect(session.stderr).not.toContain('dummy-key-not-used')
   },
   )
+
+  it('declares an explicit session model in the generated provider patch', () => {
+    const root = tempRoot()
+    const fake = makeFakeSpawn()
+    const handle = spawnDshRoleProcess(
+      baseSessionOptions(root, fake.spawnImpl, { model: 'relay-extra-model' }),
+    )
+    try {
+      const patch = readFileSync(handle.patchPath, 'utf8')
+      expect(patch).toContain('relay-extra-model')
+    } finally {
+      handle.cleanup()
+    }
+  })
+
+  it('applies a non-default permissionMode with the native /permission query after initialize', async () => {
+    const root = tempRoot()
+    let queryParams: Record<string, unknown> | undefined
+    const fake = makeFakeSpawn((message, child) => {
+      if (message.method === 'initialize') {
+        child.sendResponse(message.id as string | number, {
+          serverInfo: { name: 'deepseek-harness-sdk-runtime', version: '0.0.1' },
+        })
+        return
+      }
+      if (message.method === 'session/query') {
+        queryParams = message.params
+        child.sendResponse(message.id as string | number, { kind: 'command', execution: {} })
+        return
+      }
+      if (message.method === 'shutdown') {
+        child.sendResponse(message.id as string | number, {})
+        setTimeout(() => child.emitExit(0, null), 0)
+      }
+    })
+    const session = new DshSession(
+      baseSessionOptions(root, fake.spawnImpl, { permissionMode: 'read-only' }),
+    )
+    await session.start()
+    expect(queryParams).toEqual({
+      sessionId: session.sessionId,
+      contentBlocks: [{ type: 'text', text: '/permission read-only' }],
+    })
+    const methods = fake.child.messages.map((message) => message.method)
+    expect(methods.indexOf('session/query')).toBeGreaterThan(methods.indexOf('initialize'))
+    await session.close()
+  })
+
+  it('resume passes permissionMode and steer queues a follow-up session/prompt while active', async () => {
+    const root = tempRoot()
+    let resumeParams: Record<string, unknown> | undefined
+    const resumes = makeFakeSpawn((message, child) => {
+      if (message.method === 'initialize') {
+        child.sendResponse(message.id as string | number, {
+          serverInfo: { name: 'deepseek-harness-sdk-runtime', version: '0.0.1' },
+        })
+        return
+      }
+      if (message.method === 'session/resume') {
+        resumeParams = message.params
+        child.sendResponse(message.id as string | number, {})
+        return
+      }
+      if (message.method === 'shutdown') {
+        child.sendResponse(message.id as string | number, {})
+        setTimeout(() => child.emitExit(0, null), 0)
+      }
+    })
+    const resumed = new DshSession(
+      baseSessionOptions(root, resumes.spawnImpl, {
+        dshHome: root,
+        sessionId: 'ast-cfo-resume',
+        resume: true,
+        permissionMode: 'danger-full-access',
+      }),
+    )
+    await resumed.start()
+    expect(resumeParams).toEqual({ sessionId: 'ast-cfo-resume', permissionMode: 'danger-full-access' })
+    await resumed.close()
+
+    const steerRoot = tempRoot()
+    const promptParams: Record<string, unknown>[] = []
+    let resolveWait: (() => void) | undefined
+    const steered = makeFakeSpawn((message, child) => {
+      if (message.method === 'initialize') {
+        child.sendResponse(message.id as string | number, {
+          serverInfo: { name: 'deepseek-harness-sdk-runtime', version: '0.0.1' },
+        })
+        return
+      }
+      if (message.method === 'session/prompt') {
+        promptParams.push(message.params as Record<string, unknown>)
+        const sessionId = String(message.params?.sessionId ?? '')
+        child.sendResponse(message.id as string | number, { messageId: `m-${promptParams.length}` })
+        if (promptParams.length === 1) {
+          child.sendSessionEvent(sessionId, {
+            type: 'assistant/message',
+            seq: 1,
+            time: 1,
+            data: { turn: 1, step: 1, message: { role: 'assistant', content: [{ type: 'text', text: '第一段' }] } },
+          })
+        }
+        return
+      }
+      if (message.method === 'session/wait') {
+        const sessionId = String(message.params?.sessionId ?? '')
+        resolveWait = () => {
+          child.sendNotification('session.status', { sessionId, status: 'idle' })
+          child.sendResponse(message.id as string | number, {})
+        }
+        return
+      }
+      if (message.method === 'shutdown') {
+        child.sendResponse(message.id as string | number, {})
+        setTimeout(() => child.emitExit(0, null), 0)
+      }
+    })
+    const session = new DshSession(baseSessionOptions(steerRoot, steered.spawnImpl))
+    await session.start()
+    const pending = session.prompt('第一轮', { timeoutMs: 5000 })
+    for (let i = 0; i < 100 && resolveWait === undefined; i += 1) {
+      await new Promise((resolveSleep) => setTimeout(resolveSleep, 5))
+    }
+    expect(resolveWait).toBeDefined()
+    const steerResult = await session.steer('追加：需要 CPO')
+    expect(steerResult).toEqual({ messageId: 'm-2' })
+    expect(promptParams[1]).toEqual({
+      sessionId: session.sessionId,
+      contentBlocks: [{ type: 'text', text: '追加：需要 CPO' }],
+    })
+    resolveWait!()
+    await pending
+    await session.close()
+  })
 })
 
 // ===========================================================================

@@ -67,11 +67,13 @@ Options:
 Slash commands inside chat:
   /route /team /monitor /context /cost /skills /memory /receipt
   /clear /new /resume /history /export /rewind [N] /help /quit
-  /model [name] /effort [level] /config /doctor /mcp
+  /model [name] /effort [level] /permission [mode] /config /doctor /mcp
   /agent [id|序号] /ceo /ask <id|序号> <消息> /copy [N] /shortcuts
 
-While a role is working you can keep typing: Enter queues the message as the
-next turn (or run /model, /effort, /context, /cost, /monitor immediately).
+While a role is working you can keep typing: Enter injects the message into the
+running turn when the runtime supports steering; a message that names another role
+(e.g. 需要cpo… / @cpo) queues a targeted follow-up turn (or run /model, /effort,
+/context, /cost, /monitor immediately).
 
 Keyboard shortcuts (also press ? inside chat, or run /shortcuts):
 ${SHORTCUT_HELP_LINES}

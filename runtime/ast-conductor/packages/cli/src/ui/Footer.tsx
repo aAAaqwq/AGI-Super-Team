@@ -9,8 +9,8 @@ import { UI_COLORS } from './theme.js'
  * Footer under the input box: state face + mode/role plus contextual hints on
  * the left and model · workspace right-aligned on wide terminals. Hints match
  * the active mode so unavailable shortcuts are never advertised:
- *   idle   full: `(shift+tab 切换) · ? 快捷键 · ctrl+y 复制`
- *   idle   medium (60..99): `(shift+tab 切换) · ? 快捷键`
+ *   idle   full: `(shift+tab 审批) · ? 快捷键 · ctrl+y 复制`
+ *   idle   medium (60..99): `(shift+tab 审批) · ? 快捷键`
  *   idle   compact (<60): `shift+tab · ?` when it fits, else `?`
  *   busy: `· esc 取消`
  *   approval: no shortcuts
@@ -44,6 +44,8 @@ export interface FooterInput {
   readonly mode: 'mock' | 'live'
   readonly agent: string
   readonly model: string
+  /** Approval/permission mode label shown next to the active role. */
+  readonly permissionMode?: string | undefined
   readonly workspace: string
   readonly home?: string | undefined
   readonly columns: number
@@ -123,12 +125,19 @@ function truncateSegments(segments: readonly FooterSegment[], maxWidth: number):
 }
 
 function baseSegments(input: FooterInput): FooterSegment[] {
-  return [
+  const base: FooterSegment[] = [
     { text: mascotFace(input.state), color: mascotColor(input.state) },
     { text: ` ${input.mode}`, color: UI_COLORS.brand, bold: true },
     { text: ' · ', color: UI_COLORS.secondary },
     { text: input.agent, color: UI_COLORS.brand },
   ]
+  if (input.permissionMode !== undefined && input.permissionMode.length > 0) {
+    base.push(
+      { text: ' · ', color: UI_COLORS.secondary },
+      { text: `审批:${input.permissionMode}`, color: UI_COLORS.secondary },
+    )
+  }
+  return base
 }
 
 function idleLeftSegments(input: FooterInput, kind: FooterKind): FooterSegment[] {
@@ -144,7 +153,7 @@ function idleLeftSegments(input: FooterInput, kind: FooterKind): FooterSegment[]
   }
   const medium: FooterSegment[] = [
     ...base,
-    { text: ' (shift+tab 切换)', color: UI_COLORS.secondary },
+    { text: ' (shift+tab 审批)', color: UI_COLORS.secondary },
     { text: ' · ? 快捷键', color: UI_COLORS.secondary },
   ]
   if (kind !== 'full') return medium

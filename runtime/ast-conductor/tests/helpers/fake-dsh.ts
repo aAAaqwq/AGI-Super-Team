@@ -84,6 +84,8 @@ export class FakeDshSession implements DshSessionLike {
     recordPrompt(session: FakeDshSession, input: string): number
   }
   readonly prompts: string[] = []
+  readonly steeredInputs: string[] = []
+  readonly permissionModes: string[] = []
   startCount = 0
   closeCount = 0
   cancelCount = 0
@@ -198,6 +200,21 @@ export class FakeDshSession implements DshSessionLike {
       text: result?.text ?? '',
       ...(result?.artifacts !== undefined ? { artifacts: [...result.artifacts] } : {}),
     }
+  }
+
+  async steer(input: string): Promise<{ readonly messageId?: string }> {
+    if (this.closed) {
+      throw new DshSessionError(DSH_SESSION_ERROR_CODES.AST_DSH_CLOSED, 'Session is closed')
+    }
+    if (this.active === undefined) {
+      throw new DshSessionError(DSH_SESSION_ERROR_CODES.AST_DSH_INVALID_STATE, 'No active prompt to steer')
+    }
+    this.steeredInputs.push(input)
+    return { messageId: `steer-${this.steeredInputs.length}` }
+  }
+
+  async setPermissionMode(preset: string): Promise<void> {
+    this.permissionModes.push(preset)
   }
 
   async cancel(reason?: string): Promise<void> {

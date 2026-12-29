@@ -37,7 +37,7 @@ ast chat                              # 进入对话；/help、? 查看全部命
 
 ![model 与 effort 切换](docs/images/cli-model-effort.png)
 
-快捷键浮层（`?` 打开；`shift+tab` 切角色、`ctrl+o` 展开细节、`ctrl+r` 搜索历史、`ctrl+y` 复制回答）：
+快捷键浮层（`?` 打开；`shift+tab` 切审批模式、`ctrl+t` 切角色、`ctrl+o` 展开细节、`ctrl+r` 搜索历史、`ctrl+y` 复制回答）：
 
 ![快捷键浮层](docs/images/cli-shortcuts.png)
 
@@ -264,7 +264,7 @@ ast skills remove my-skill
 
 ## 终端交互与斜杠命令
 
-- 输入框在任务运行中仍可编辑：`Enter` 会把消息排队为下一轮（灰色用户行 + 状态行显示 `排队 N`，当前回合结束/取消后自动按序发送）；`/model`、`/effort`、`/context`、`/cost`、`/monitor` 等只读/即时命令可立即执行。
+- 输入框在任务运行中仍可编辑：`Enter` 会在 dsh 支持时把消息注入当前回合（`session/prompt` 下一步读取）；不可注入或消息点名了另一个角色（如 `需要cpo…`、`@cpo`）时排队为定向下一轮（状态行显示 `排队 N`）。`/model`、`/effort`、`/context`、`/cost`、`/monitor` 等只读/即时命令可立即执行。
 - `/model [name]` 切换当前会话模型（`/model default` 恢复配置默认）；`/effort [off|low|high|max]` 设置思考强度（`/effort default` 清除）。两者持久化当前会话并在下一回合回收 dsh 进程、以新路由 `session/resume`，保留上下文。
 - `/context` 查看各角色最近一次请求的上下文 token / 窗口占比；`/cost` 查看本会话按角色与总计的输入/输出/缓存/推理 token（不臆造费用）。
 - `/monitor` 查看运行中回合的代理、耗时、当前活动与排队数；状态行也会显示处理中耗时和排队数。

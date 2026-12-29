@@ -98,7 +98,9 @@ export function astDelegateToolDefinition(): {
     name: AST_DELEGATE_TOOL_NAME,
     description:
       '把需要专业能力的工作委派给一个或多个 C-suite 角色，由 AST Conductor 调度执行并返回每个任务的结果、产物与复核结论。' +
-      '简单问题不要调用本工具，直接回答。一次任务可多次调用；每次调用生成独立的子 run。' +
+      '简单问题不要调用本工具，直接回答。每次调用只接一个 brief：primary 与 supporting 共同完成同一份任务，' +
+      '不会各自拆分工作线；多条互不依赖的工作线（例如「市场获客」与「官网/前端 UI/UX 规划」）必须分别多次调用 ast_delegate，各自指定主责角色' +
+      '（产品/体验/官网规划主责用 cpo，市场获客用 cmo，销售商机用 cso，研究用 cro；参考意图路由）。' +
       'brief 必须写清背景与期望产出；primary 是主责角色（不能是 ceo）；supporting 是协作角色。' +
       '团队规模由服务端计算，不要传 team_size / confidence / escalation_reason。',
     inputSchema: astDelegateInputJsonSchema(),
