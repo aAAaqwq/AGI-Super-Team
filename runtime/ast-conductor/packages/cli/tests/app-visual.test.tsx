@@ -189,8 +189,8 @@ describe('mode visibility and startup chrome', () => {
     expect(initialLines[0]).toContain('╭─────╮')
     // Only the welcome block carries mascot art; nothing is pinned above the input.
     expect(initialLines.filter((line) => line.includes('╭─────╮'))).toHaveLength(1)
-    expect(initialLines.filter((line) => line.includes('    ╱ ╲'))).toHaveLength(1)
-    expect(initialText(initial)).toContain('AST Conductor')
+    expect(initialLines.filter((line) => line.includes('   ╱ ╲'))).toHaveLength(1)
+    expect(initialText(initial)).toContain('AST Agent')
     expect(initialText(initial)).toContain('● live · deepseek-flash · ceo')
     expect(initialText(initial)).toContain('ws-live · 会话 a5d3b840')
     expect(initialText(initial)).not.toContain('会话 a5d3b840 · live')
@@ -208,7 +208,7 @@ describe('mode visibility and startup chrome', () => {
     const cleared = await waitForFrame(instance, (text) => text.includes('已清屏'))
     const clearedLines = plainLines(cleared)
     expect(initialText(cleared)).not.toContain('会话 a5d3b840')
-    expect(initialText(cleared)).not.toContain('AST Conductor')
+    expect(initialText(cleared)).not.toContain('AST Agent')
     expect(initialText(cleared)).not.toContain('╭')
     expect(clearedLines.some((line) => line.includes('live · ceo'))).toBe(true)
     expect(initialText(cleared)).toContain('deepseek-flash · ws-live')
@@ -264,7 +264,7 @@ describe('mode visibility and startup chrome', () => {
     })
     await settle()
     const frame = instance.lastFrame() ?? ''
-    expect(frame).toContain('AST Conductor')
+    expect(frame).toContain('AST Agent')
     expect(frame).toContain('· 会话 a5d3b840')
     expect(frame).toContain('已恢复会话 a5d3b840')
     expect(frame).not.toContain('a5d3b840-03a1')

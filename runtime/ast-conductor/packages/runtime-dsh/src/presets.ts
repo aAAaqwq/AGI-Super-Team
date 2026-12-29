@@ -48,6 +48,12 @@ export const COMMAND_COMPACT_PACKAGE = '@deepseek-ai/dsh-command-compact'
 export const TOOL_RESULT_PRUNER_PACKAGE = '@deepseek-ai/dsh-compaction-tool-result-pruner'
 export const TOOL_WEB_PACKAGE = '@deepseek-ai/dsh-tool-web'
 export const TOOL_WEB_CONFIG = Object.freeze({ fetch: true, searchTimeoutMs: 60_000 })
+export const TOOL_FS_PACKAGE = '@deepseek-ai/dsh-tool-fs'
+export const TOOL_FS_SEARCH_PACKAGE = '@deepseek-ai/dsh-tool-fs-search'
+export const TOOL_BASH_PACKAGE = '@deepseek-ai/dsh-tool-bash'
+export const TOOL_PWSH_PACKAGE = '@deepseek-ai/dsh-tool-pwsh'
+export const TOOL_JOBS_PACKAGE = '@deepseek-ai/dsh-tool-jobs'
+export const TOOL_FS_SEARCH_CONFIG = Object.freeze({ sampleOverCapGlobResults: false })
 export const TOOL_RESULT_PRUNER_CONFIG = Object.freeze({
   thresholdChars: 8192,
   headChars: 4096,
@@ -102,7 +108,19 @@ export interface WritePresetsResult {
   readonly removed: readonly string[]
 }
 
-type YamlValue = string | number | boolean | null | readonly YamlValue[] | { readonly [key: string]: YamlValue }
+export interface RawYaml {
+  /** Pre-rendered YAML scalar/expression, e.g. a Cordis `!!js` tag. */
+  readonly __rawYaml: string
+}
+type YamlValue = string | number | boolean | null | RawYaml | readonly YamlValue[] | { readonly [key: string]: YamlValue }
+
+function rawYaml(expression: string): RawYaml {
+  return { __rawYaml: expression }
+}
+
+function isRawYaml(value: YamlValue): value is RawYaml {
+  return typeof value === 'object' && value !== null && !Array.isArray(value) && typeof (value as { __rawYaml?: unknown }).__rawYaml === 'string' && Object.keys(value).length === 1
+}
 
 function isRecord(value: unknown): value is Record<string, YamlValue> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -133,6 +151,10 @@ function emitObject(object: Record<string, YamlValue>, indent: number): string[]
   for (const [key, value] of Object.entries(object)) {
     if (value === undefined) continue
     const keyText = YAML_KEY_RE.test(key) ? key : JSON.stringify(key)
+    if (isRawYaml(value)) {
+      lines.push(`${pad}${keyText}: ${value.__rawYaml}`)
+      continue
+    }
     if (typeof value === 'string' && value.includes('\n')) {
       lines.push(`${pad}${keyText}: |-`)
       lines.push(...emitBlockLines(value, indent + 2))
@@ -161,7 +183,9 @@ function emitArray(items: readonly YamlValue[], indent: number): string[] {
   const pad = ' '.repeat(indent)
   const lines: string[] = []
   for (const item of items) {
-    if (isYamlArray(item)) {
+    if (isRawYaml(item)) {
+      lines.push(`${pad}- ${item.__rawYaml}`)
+    } else if (isYamlArray(item)) {
       if (item.length === 0) {
         lines.push(`${pad}- []`)
       } else {
@@ -190,6 +214,7 @@ function emitArray(items: readonly YamlValue[], indent: number): string[] {
 
 /** Deterministic YAML block serializer for the preset data shapes (no external dependency). */
 export function toYaml(value: YamlValue): string {
+  if (isRawYaml(value)) return `${value.__rawYaml}\n`
   if (isYamlArray(value)) return `${emitArray(value, 0).join('\n')}\n`
   if (isRecord(value)) return `${emitObject(value, 0).join('\n')}\n`
   return `${emitScalar(value)}\n`
@@ -326,6 +351,42 @@ export function buildCompactionGroup(): YamlValue {
   }
 }
 
+/**
+ * Execution tools every role preset mounts: filesystem read/write/edit/patch,
+ * glob/grep discovery, shell bash (pwsh on Windows) and background job control.
+ * Host services (sandbox policy, shell env, working directory) stay on the
+ * host plane; AST's declaredTools allowlist in bundle.patch.yml must match.
+ */
+export function executionToolPlugins(): YamlValue[] {
+  return [
+    {
+      id: 'tool-bash',
+      name: TOOL_BASH_PACKAGE,
+      disabled: rawYaml("!!js process.platform === 'win32'"),
+    },
+    {
+      id: 'tool-pwsh',
+      name: TOOL_PWSH_PACKAGE,
+      disabled: rawYaml("!!js process.platform !== 'win32'"),
+    },
+    {
+      id: 'tool-fs',
+      name: TOOL_FS_PACKAGE,
+    },
+    {
+      id: 'tool-fs-search',
+      name: TOOL_FS_SEARCH_PACKAGE,
+      config: {
+        sampleOverCapGlobResults: TOOL_FS_SEARCH_CONFIG.sampleOverCapGlobResults,
+      },
+    },
+    {
+      id: 'tool-jobs',
+      name: TOOL_JOBS_PACKAGE,
+    },
+  ]
+}
+
 function rolePresetSkills(role: Role): RolePresetSkills {
   return {
     required: [...role.skills.required],
@@ -379,6 +440,7 @@ export function buildRolePresetConfig(manifest: RuntimeManifest, role: Role, ind
       name: TOOL_WEB_PACKAGE,
       config: TOOL_WEB_CONFIG,
     },
+    ...executionToolPlugins(),
   ]
 
   if (delegation.mountsSubagentTool) {
@@ -509,6 +571,7 @@ function buildSpecialistPresetConfig(
       name: TOOL_WEB_PACKAGE,
       config: TOOL_WEB_CONFIG,
     },
+    ...executionToolPlugins(),
     buildCompactionGroup(),
   ]
   return {

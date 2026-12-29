@@ -139,6 +139,15 @@ export class ChatController {
     await this.pool.setPermissionMode(chatId, preset)
   }
 
+  /** Switch the chat's working directory; applies to live role sessions and the active turn. */
+  async setWorkspace(chatId: string, workspace: string): Promise<string> {
+    assertSafeChatId(chatId)
+    const resolved = await this.pool.setWorkspace(chatId, workspace)
+    const turn = this.activeTurns.get(chatId)
+    if (turn !== undefined) turn.workspace = resolved
+    return resolved
+  }
+
   /** Drop a chat's live processes and session bindings (conversation rewind). */
   async resetChat(chatId: string): Promise<void> {
     const turn = this.activeTurns.get(chatId)

@@ -1698,6 +1698,39 @@ describe('dsh session (T3.6)', () => {
     await pending
     await session.close()
   })
+
+  it('gets and sets the dsh session working directory through the SDK protocol', async () => {
+    const root = tempRoot()
+    let setParams: Record<string, unknown> | undefined
+    const fake = makeFakeSpawn((message, child) => {
+      if (message.method === 'initialize') {
+        child.sendResponse(message.id as string | number, {
+          serverInfo: { name: 'deepseek-harness-sdk-runtime', version: '0.0.1' },
+        })
+        return
+      }
+      if (message.method === 'session/working-directory/get') {
+        child.sendResponse(message.id as string | number, { cwd: '/tmp/original-cwd' })
+        return
+      }
+      if (message.method === 'session/working-directory/set') {
+        setParams = message.params as Record<string, unknown>
+        child.sendResponse(message.id as string | number, { cwd: (message.params as { path?: string })?.path ?? '' })
+        return
+      }
+      if (message.method === 'shutdown') {
+        child.sendResponse(message.id as string | number, {})
+        setTimeout(() => child.emitExit(0, null), 0)
+      }
+    })
+    const session = new DshSession(baseSessionOptions(root, fake.spawnImpl))
+    await session.start()
+    expect(await session.getWorkingDirectory()).toBe('/tmp/original-cwd')
+    const target = join(root, 'next-workspace')
+    expect(await session.setWorkingDirectory(target)).toBe(target)
+    expect(setParams).toEqual({ sessionId: session.sessionId, path: target })
+    await session.close()
+  })
 })
 
 // ===========================================================================

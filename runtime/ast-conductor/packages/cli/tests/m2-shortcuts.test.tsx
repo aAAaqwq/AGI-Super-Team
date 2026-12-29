@@ -750,7 +750,7 @@ describe('Esc, Ctrl+C, Ctrl+D and Ctrl+L (AC11)', () => {
     instance.stdin.type('\x0c')
     const cleared = await waitForFrame(instance, (frame) => frame.includes(CLEAR_SCREEN_NOTICE))
     expect(clearCalls).toBe(1)
-    expect(cleared).not.toContain('AST Conductor')
+    expect(cleared).not.toContain('AST Agent')
     expect(cleared).not.toContain('› 整理技术方案')
     expect(cleared).not.toContain('已经整理好')
     expect(cleared).toContain('› draft')

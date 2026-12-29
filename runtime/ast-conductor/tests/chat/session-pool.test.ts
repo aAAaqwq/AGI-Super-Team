@@ -258,4 +258,33 @@ describe('SessionPool persistent sessions', () => {
         }),
     ).toThrowError(ChatRuntimeError)
   })
+
+  it('switches workspace mid-chat for live and future sessions while keeping dsh-home anchored', async () => {
+    const runtime = createFakeDshRuntime()
+    const workspace = makeTempRoot()
+    const nextWorkspace = makeTempRoot()
+    const pool = makePool(runtime, { defaultWorkspace: workspace })
+    const ceo = await pool.acquire('chat-cwd', 'ceo')
+    await ceo.prompt('hi')
+    const originalHome = ceo.dshHome
+    expect(originalHome).toBe(join(resolve(workspace), '.ast', 'dsh-home', 'chat-cwd'))
+
+    await pool.setWorkspace('chat-cwd', nextWorkspace)
+    expect((runtime.sessions[0] as unknown as { workingDirectory: string }).workingDirectory).toBe(
+      resolve(nextWorkspace),
+    )
+
+    const cto = await pool.acquire('chat-cwd', 'cto', { workspace: nextWorkspace })
+    await cto.prompt('work')
+    expect(cto.dshHome).toBe(originalHome)
+    expect(runtime.optionsLog[runtime.optionsLog.length - 1]).toMatchObject({
+      roleId: 'cto',
+      workspace: resolve(nextWorkspace),
+      dshHome: originalHome,
+    })
+
+    await expect(pool.setWorkspace('chat-cwd', join(nextWorkspace, 'missing-dir'))).rejects.toMatchObject({
+      code: DSH_SESSION_ERROR_CODES.AST_DSH_CONFIG_INVALID,
+    })
+  })
 })

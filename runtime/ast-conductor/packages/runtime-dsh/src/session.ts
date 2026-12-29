@@ -271,6 +271,10 @@ export interface DshSessionLike {
   steer?(input: TaskPacket | string): Promise<{ readonly messageId?: string }>
   /** Switch the live session's dsh permission preset via the native /permission command. */
   setPermissionMode?(preset: string): Promise<void>
+  /** Read the live dsh session's current working directory. */
+  getWorkingDirectory?(): Promise<string>
+  /** Change the dsh session's working directory (persisted in its log; updates the sandbox boundary). */
+  setWorkingDirectory?(path: string): Promise<string>
 }
 
 export interface DshRoleProcessHandle {
@@ -1146,6 +1150,48 @@ export class DshSession implements DshSessionLike {
         `dsh 未识别 /permission ${name} 命令`,
       )
     }
+  }
+
+  private parseWorkingDirectoryResult(result: unknown, method: string): string {
+    if (!isRecord(result) || typeof result.cwd !== 'string' || result.cwd.trim().length === 0) {
+      throw new DshSessionError(
+        DSH_SESSION_ERROR_CODES.AST_DSH_PROTOCOL_ERROR,
+        `dsh ${method} 响应缺少 cwd`,
+      )
+    }
+    return result.cwd
+  }
+
+  /** Read the session's current working directory through the SDK protocol. */
+  async getWorkingDirectory(): Promise<string> {
+    if (this.state === 'closing' || this.state === 'closed') {
+      throw new DshSessionError(DSH_SESSION_ERROR_CODES.AST_DSH_CLOSED, 'Session is closed')
+    }
+    await this.start()
+    const result = await this.request(
+      'session/working-directory/get',
+      { sessionId: this.sessionId },
+      this.requestTimeoutMs,
+    )
+    return this.parseWorkingDirectoryResult(result, 'session/working-directory/get')
+  }
+
+  /** Switch the session working directory; existing processes keep their own cwd. */
+  async setWorkingDirectory(path: string): Promise<string> {
+    const target = path.trim()
+    if (target.length === 0) {
+      throw new DshSessionError(DSH_SESSION_ERROR_CODES.AST_DSH_CONFIG_INVALID, 'Working directory must not be empty')
+    }
+    if (this.state === 'closing' || this.state === 'closed') {
+      throw new DshSessionError(DSH_SESSION_ERROR_CODES.AST_DSH_CLOSED, 'Session is closed')
+    }
+    await this.start()
+    const result = await this.request(
+      'session/working-directory/set',
+      { sessionId: this.sessionId, path: resolve(target) },
+      this.requestTimeoutMs,
+    )
+    return this.parseWorkingDirectoryResult(result, 'session/working-directory/set')
   }
 
   private async runPromptTurn(active: ActivePrompt, text: string): Promise<void> {

@@ -86,6 +86,8 @@ export class FakeDshSession implements DshSessionLike {
   readonly prompts: string[] = []
   readonly steeredInputs: string[] = []
   readonly permissionModes: string[] = []
+  readonly workingDirChanges: string[] = []
+  workingDirectory: string
   startCount = 0
   closeCount = 0
   cancelCount = 0
@@ -99,6 +101,7 @@ export class FakeDshSession implements DshSessionLike {
     this.runtime = runtime
     this.sessionId = options.sessionId ?? `fake-${options.roleId}`
     this.roleId = options.roleId
+    this.workingDirectory = options.workspace
   }
 
   get isClosed(): boolean {
@@ -215,6 +218,16 @@ export class FakeDshSession implements DshSessionLike {
 
   async setPermissionMode(preset: string): Promise<void> {
     this.permissionModes.push(preset)
+  }
+
+  async getWorkingDirectory(): Promise<string> {
+    return this.workingDirectory
+  }
+
+  async setWorkingDirectory(path: string): Promise<string> {
+    this.workingDirectory = path
+    this.workingDirChanges.push(path)
+    return path
   }
 
   async cancel(reason?: string): Promise<void> {

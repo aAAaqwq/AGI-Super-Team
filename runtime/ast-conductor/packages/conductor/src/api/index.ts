@@ -122,6 +122,8 @@ export interface Conductor {
   getChatUsage(chatId: string): ChatUsageSnapshot
   /** Change a chat's dsh permission preset (applies to live and future role sessions). */
   setPermissionMode(chatId: string, preset: string): Promise<void>
+  /** Switch a chat's working directory mid-conversation (returns the resolved absolute path). */
+  setWorkspace(chatId: string, workspace: string): Promise<string>
   /** Drop a chat's live processes and session bindings so the next turn starts fresh (rewind). */
   resetChat(chatId: string): Promise<void>
   /** Close every chat's delegate server and live dsh processes. */
@@ -293,6 +295,13 @@ class ConductorImpl implements Conductor {
   async setPermissionMode(chatId: string, preset: string): Promise<void> {
     if (this.chatController === undefined) return
     await this.chatController.setPermissionMode(chatId, preset)
+  }
+
+  async setWorkspace(chatId: string, workspace: string): Promise<string> {
+    if (this.chatController === undefined) {
+      throw new AstError(AST_ERROR_CODES.AST_SCHEMA_INVALID, 'chat controller is not configured')
+    }
+    return await this.chatController.setWorkspace(chatId, workspace)
   }
 
   async resetChat(chatId: string): Promise<void> {

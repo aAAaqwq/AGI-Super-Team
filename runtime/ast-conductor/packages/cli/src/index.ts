@@ -11,10 +11,11 @@ import { runSessions } from './commands/sessions.js'
 import { runSkills } from './commands/skills.js'
 import { runMcp } from './commands/mcp.js'
 import { runVersion } from './commands/version.js'
+import { runUpdate } from './commands/update.js'
 import { CLI_ERROR_CODES } from './codes.js'
 import { formatErrorLine } from './errors.js'
 
-export const CLI_USAGE = `ast — AST Conductor CLI
+export const CLI_USAGE = `ast — AST Agent CLI
 
 Usage:
   ast chat [--workspace <dir>] [--kit <id>] [--mock] [--resume <session-id>]
@@ -31,6 +32,7 @@ Usage:
   ast config [<subcommand>] [--scope user|project] [--workspace <dir>] [--json]
   ast configure [--scope user|project] [--workspace <dir>] [--json]
   ast doctor [--json] [--strict] [--init-profile]
+  ast update [--check] [--json]
   ast version [--json]
   ast --help
 
@@ -47,6 +49,7 @@ Commands:
              schema, validate (writes ~/.ast/config.json or project .ast/config.json)
   configure  Guided model config setup (alias: ast config with no subcommand)
   doctor     Read-only check: Node, runtime-manifest, dsh, model config, profile
+  update     Check npm for a newer ast-conductor and install it globally
   version    Print CLI/Node versions and pinned dsh version
 
 Run "ast <command> --help" for command options.`
@@ -90,6 +93,9 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
   }
   if (first === 'doctor') {
     return runDoctor(argv.slice(1))
+  }
+  if (first === 'update') {
+    return runUpdate(argv.slice(1))
   }
   if (first === 'version') {
     return runVersion(argv.slice(1))

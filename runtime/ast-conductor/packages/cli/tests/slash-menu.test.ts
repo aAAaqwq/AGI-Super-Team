@@ -63,6 +63,7 @@ describe('slash menu filtering and grouping', () => {
       '/history',
       '/export',
       '/rewind',
+      '/cwd',
       '/model',
       '/config',
       '/doctor',
@@ -110,7 +111,7 @@ describe('slash menu filtering and grouping', () => {
     expect(agent.entries.map((entry) => entry.name)).toEqual(['/agent'])
 
     const c = buildSlashMenu(stateOf('/C'), config)
-    expect(c.entries.map((entry) => entry.name)).toEqual(['/ceo', '/context', '/cost', '/copy', '/clear', '/config'])
+    expect(c.entries.map((entry) => entry.name)).toEqual(['/ceo', '/context', '/cost', '/copy', '/clear', '/cwd', '/config'])
 
     const none = buildSlashMenu(stateOf('/zz'), config)
     expect(none.visible).toBe(true)

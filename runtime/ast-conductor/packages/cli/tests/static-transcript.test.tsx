@@ -213,7 +213,7 @@ describe('welcome block static stability', () => {
     await settle()
     expect(counts.get(welcome.id)).toBe(1)
     const frame = instance.lastFrame() ?? ''
-    expect(frame).toContain('AST Conductor')
+    expect(frame).toContain('AST Agent')
     expect(frame).toContain('● live · deepseek-flash · ceo')
     expect(frame).toContain('~/Documents/MyVault · 会话 a5d3b840')
     expect(frame).toContain('╭─────╮')

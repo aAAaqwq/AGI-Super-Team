@@ -257,6 +257,9 @@ export const BUSY_IMMEDIATE_COMMANDS: ReadonlySet<string> = new Set([
   '/model',
   '/effort',
   '/permission',
+  '/cwd',
+  '/cd',
+  '/workspace',
   '/context',
   '/cost',
   '/monitor',
@@ -323,15 +326,18 @@ export function App(props: ChatAppProps): ReactElement {
   const [sessionPermissionMode, setSessionPermissionMode] = useState<string | undefined>(initialSession.permissionMode)
   const initialModelLabel = initialSession.model ?? defaultModelLabel
   const initialAgent = resolveSessionAgent(initialSession, manifest, props.activeAgent)
+  const initialWorkspace = initialSession.workspace ?? workspace
+  const [sessionWorkspace, setSessionWorkspace] = useState<string>(initialWorkspace)
+  const workspaceRef = useRef<string>(initialWorkspace)
   const normalizedInitialSession = normalizeSession(initialSession, initialAgent)
   const welcomeChrome = useMemo<WelcomeChrome>(
     () => ({
       model: initialModelLabel,
       agent: initialAgent,
-      workspace,
+      workspace: initialWorkspace,
       ...(props.home !== undefined ? { home: props.home } : {}),
     }),
-    [initialAgent, initialModelLabel, props.home, workspace],
+    [initialAgent, initialModelLabel, props.home, initialWorkspace],
   )
   const sessionRef = useRef<ChatSession>(normalizedInitialSession)
   const [items, setItems] = useState<ChatItem[]>(() =>
@@ -723,7 +729,7 @@ export function App(props: ChatAppProps): ReactElement {
           agent,
           message,
           ...(handover.text.length > 0 ? { handover: handover.text } : {}),
-          workspace,
+          workspace: workspaceRef.current,
           agentSessions: persistedAgentSessions,
           ...(sessionRef.current.model !== undefined ? { model: sessionRef.current.model } : {}),
           ...(sessionRef.current.effort !== undefined ? { reasoningEffort: sessionRef.current.effort } : {}),
@@ -1122,7 +1128,7 @@ export function App(props: ChatAppProps): ReactElement {
           conductor,
           manifest,
           sessionStore,
-          workspace,
+          workspace: workspaceRef.current,
           ...(props.configWorkspace !== undefined ? { configWorkspace: props.configWorkspace } : {}),
           mode,
           columns,
@@ -1169,6 +1175,17 @@ export function App(props: ChatAppProps): ReactElement {
           setSessionModel(normalizedTarget.model)
           setSessionEffort(normalizedTarget.effort)
           setSessionPermissionMode(normalizedTarget.permissionMode)
+          const targetWorkspace =
+            normalizedTarget.workspace ?? (result.command === '/new' ? workspaceRef.current : workspace)
+          workspaceRef.current = targetWorkspace
+          setSessionWorkspace(targetWorkspace)
+          if (typeof conductor.setWorkspace === 'function' && normalizedTarget.workspace !== undefined) {
+            try {
+              await conductor.setWorkspace(normalizedTarget.id, targetWorkspace)
+            } catch {
+              // Session switch still opens; the next turn surfaces any workspace error.
+            }
+          }
           queuedRef.current = []
           setQueuedCount(0)
           const switched = result.effect
@@ -1179,7 +1196,7 @@ export function App(props: ChatAppProps): ReactElement {
           const targetChrome: WelcomeChrome = {
             model: normalizedTarget.model ?? defaultModelLabel,
             agent: targetAgent,
-            workspace,
+            workspace: targetWorkspace,
             ...(props.home !== undefined ? { home: props.home } : {}),
           }
           const baseItems = [
@@ -1241,6 +1258,27 @@ export function App(props: ChatAppProps): ReactElement {
           echoCommand()
           setModelPicker(undefined)
           setEffortPicker({ index: initialEffortPickerIndex(sessionRef.current.effort), current: sessionRef.current.effort })
+          return
+        }
+        if (result.effect?.kind === 'set-workspace') {
+          echoCommand()
+          const target = result.effect.workspace
+          if (typeof conductor.setWorkspace === 'function') {
+            try {
+              await conductor.setWorkspace(sessionRef.current.id, target)
+            } catch (error) {
+              const info = errorInfo(error)
+              appendSystem(`切换工作区失败：${info.message} [${info.code}]`, 'error')
+              return
+            }
+          }
+          const at = new Date().toISOString()
+          mutateSession((session) =>
+            withEvent({ ...session, workspace: target }, { type: 'command', message: `${result.command} ${target}` }, at),
+          )
+          workspaceRef.current = target
+          setSessionWorkspace(target)
+          if (result.text.length > 0) appendSystem(result.text, 'info')
           return
         }
         if (result.effect?.kind === 'set-session-options') {
@@ -1989,7 +2027,7 @@ export function App(props: ChatAppProps): ReactElement {
     agent: agentLabel,
     model: modelDisplay,
     ...(sessionPermissionMode !== undefined ? { permissionMode: permissionLabel } : {}),
-    workspace,
+    workspace: sessionWorkspace,
     ...(props.home !== undefined ? { home: props.home } : {}),
     columns,
     context: footerContext,
