@@ -108,9 +108,9 @@ artifacts: 2 (决策备忘录, 架构决策记录)
 ### 证据要点
 
 - **契约（canonical vs effective）**：
-  - canonical manifest：`contract_hash = 9bab920cb7ead1b9ffe69dd963a159dc5c2bb348f284b597b91439b1ade116ac`，AGI commit `c9bdb22a794449b9a13e04768aea3c25f1a450c5`，14 roles / 882 skills。
-  - 本次 demo 运行在 `examples/project-overlay` 上：overlay 新增本地角色 `project:local-echo`（+1）与本地技能 `project:local-echo-skill`（+1），并把该技能绑定到 `ceo` 与 `project:local-echo`。effective manifest 为 **15 roles / 883 skills**，`contract_hash = 26697ce6abf16bcc8f7074dcfe89bdb6f66b98a2bedd5e41856dfe571c2d1619`（`overlay_hash = fe6089068f32…`）。
-  - `examples/project-overlay/.ast/config.json` 的 `contract.ref` 绑定 AGI commit `c9bdb22a794449b9a13e04768aea3c25f1a450c5`，与 manifest `source.commit` 一致。
+  - canonical manifest：`contract_hash = d11105e4e784bf2a53547d16cd0d5326aa925963ccd4f494baaedbf85876eb91`，AGI commit `7d01b70012eb407d515c2f9440d160e4f905661e`，14 roles / 882 skills。
+  - 本次 demo 运行在 `examples/project-overlay` 上：overlay 新增本地角色 `project:local-echo`（+1）与本地技能 `project:local-echo-skill`（+1），并把该技能绑定到 `ceo` 与 `project:local-echo`。effective manifest 为 **15 roles / 883 skills**，`contract_hash = 4990bb00262c03a9918f4d492bdd5b8f132d10f794a5d4ab6e652478c99c246b`（`overlay_hash = 1c30d40f967d…`）。
+  - `examples/project-overlay/.ast/config.json` 的 `contract.ref` 绑定 AGI commit `7d01b70012eb407d515c2f9440d160e4f905661e`，与 manifest `source.commit` 一致。
   - `policy_hash = 4c0e73b90c52fefa6703268747d9116c75b404034cb95dfe5190b871364d6c5b`：overlay 未改 policy，因此与 canonical 相同。
 - **runId**：`run-<uuid>`，每次运行新生成；示例 `run-682d4f59-c15f-4bfc-941a-074259bbd388`。
 - **回执**：落盘 `<runsDir>/<runId>/receipt.json` + `events.jsonl`，通过 `validateReceipt`；本次演示状态为 `pending`——因为两角色 mock 路由的 plan 没有 Governor 复核任务（`governor_review.required=false`），`deriveReceiptVerification` 在无 Governor 任务时保持原 pending 形状，不伪造 evidence/verified。若 plan 含 Governor 复核任务且结构化 `governor.review` 裁决为 approve、产物 `governor-review.json` 与全部 verification checks 通过，则回执可为 `verified`（见 `pnpm canary --mock`）。

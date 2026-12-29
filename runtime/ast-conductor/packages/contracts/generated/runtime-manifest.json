@@ -8,9 +8,9 @@
   "contract": "runtime-manifest",
   "source": {
     "repo": "AGI-Super-Team",
-    "commit": "c9bdb22a794449b9a13e04768aea3c25f1a450c5"
+    "commit": "7d01b70012eb407d515c2f9440d160e4f905661e"
   },
-  "contract_hash": "9bab920cb7ead1b9ffe69dd963a159dc5c2bb348f284b597b91439b1ade116ac",
+  "contract_hash": "d11105e4e784bf2a53547d16cd0d5326aa925963ccd4f494baaedbf85876eb91",
   "inventory": {
     "roles": 14,
     "skills": 882,
@@ -8031,8 +8031,8 @@
       "name": "greenhelix-agent-workforce-orchestration",
       "description": "Agent Workforce Orchestration: Hybrid Human+AI Teams. Build agent-led workforce orchestration: capability matching, escrow-based payments for AI agents and human gig workers, unified reputation scoring, SLA enforcement, dispute resolution, and compliance reporting. Includes detailed Python code examples for every pattern.",
       "path": "skills/greenhelix-agent-workforce-orchestration/SKILL.md",
-      "sha256": "1318f4993073d26a9e5fd1278437aa3c77f35cf436c1b33f36ef3c9f8d2773e5",
-      "bytes": 103156,
+      "sha256": "bb3a9666849179362a75b52dbcd77230ef780f4cc50093d7e8629e1f76e60490",
+      "bytes": 104465,
       "origin": "canonical"
     },
     {
@@ -13803,7 +13803,7 @@
         "bytes": 5113
       }
     ],
-    "skills_hash": "3e2c2f34d7a901aece301a7ec8480429d09bf49492672ec7ef9cc9b9d148efca",
+    "skills_hash": "f4f582dc425cbb108633e8c5e9027ccff97e2a4ec2333b3e54db10a71202d2cf",
     "policy_hash": "4c0e73b90c52fefa6703268747d9116c75b404034cb95dfe5190b871364d6c5b"
   }
 }
