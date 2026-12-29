@@ -24,7 +24,7 @@ function footerLine(frame: string): string {
     frame
       .replace(ANSI_RE, '')
       .split('\n')
-      .find((line) => line.includes('shift+tab 切换')) ?? ''
+      .find((line) => line.includes('shift+tab 审批')) ?? ''
   )
 }
 

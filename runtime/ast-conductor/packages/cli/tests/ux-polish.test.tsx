@@ -241,7 +241,7 @@ describe('bottom-anchored composer', () => {
     expect(wideLines).toHaveLength(29)
     expect(wideLines[0]).toContain('╭─────╮')
     const wideFooter = wideLines.at(-1) ?? ''
-    expect(wideFooter.startsWith(`${mascotFace('waiting')} mock · ceo (shift+tab 切换) · ? 快捷键 · ctrl+y 复制`)).toBe(true)
+    expect(wideFooter.startsWith(`${mascotFace('waiting')} mock · ceo (shift+tab 审批) · ? 快捷键 · ctrl+y 复制`)).toBe(true)
     expect(wideFooter.endsWith(wideHarness.workspace.split('/').pop() ?? '')).toBe(true)
     expect(wideFooter).not.toMatch(/ {2,}mock · /)
     const wideRuleIndex = wideLines.findIndex((line) => /^─+$/.test(line))
@@ -273,7 +273,7 @@ describe('bottom-anchored composer', () => {
     )
     await settle()
     const lines = plainLines(instance.lastFrame() ?? '')
-    expect(lines.at(-1)).toMatch(/^[^ ]{3} mock · ceo \(shift\+tab 切换\)/)
+    expect(lines.at(-1)).toMatch(/^[^ ]{3} mock · ceo \(shift\+tab 审批\)/)
     expect(lines.filter((line) => line === '› 请给出完整分析')).toHaveLength(1)
     expect(lines.filter((line) => line.includes('╭─────╮'))).toHaveLength(1)
     expect(lines.join('\n')).toContain('第 80 条要点')
@@ -353,7 +353,7 @@ describe('overlay and menu visual hierarchy', () => {
     instance.stdin.type('\x1b')
     const closed = await waitForFrame(instance, (text) => text.includes('› /') && !text.includes('▸ /agent'))
     expect(closed).not.toContain(FOOTER_SLASH_MENU_HINT)
-    expect(footerLine(closed)).toContain('(shift+tab 切换)')
+    expect(footerLine(closed)).toContain('(shift+tab 审批)')
 
     const narrowHarness = makeHarness({ mode: 'mock' })
     const narrow = renderApp(narrowHarness, idleTurns(), { columns: 46, rows: 20, mode: 'mock', model: 'mock' })
@@ -523,7 +523,7 @@ describe('approval and contextual footers in App', () => {
     expect(footer).not.toContain('ctrl+y')
     instance.stdin.type('\x1b')
     const idle = await waitForFrame(instance, (frame) => frame.includes('已取消') && !frame.includes('✻ 思考中'))
-    expect(footerLine(idle)).toContain('(shift+tab 切换)')
+    expect(footerLine(idle)).toContain('(shift+tab 审批)')
     expect(footerLine(idle)).toContain('? 快捷键')
   })
 

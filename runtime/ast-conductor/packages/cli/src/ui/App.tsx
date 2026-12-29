@@ -50,6 +50,9 @@ import { DEFAULT_PROMPT, PromptInput } from './PromptInput.js'
 import { layoutInput } from './input-layout.js'
 import { ShortcutsOverlay } from './ShortcutsOverlay.js'
 import { ModelPicker, buildModelPickerLines, type ModelPickerState } from './ModelPicker.js'
+import { EffortPicker, EFFORT_CHOICES, initialEffortPickerIndex, type EffortChoice, type EffortPickerState } from './EffortPicker.js'
+import { detectRoleMention } from './role-mention.js'
+import { nextPermissionMode, permissionModeChoice, normalizePermissionMode } from './permission-modes.js'
 import { SlashMenu } from './SlashMenu.js'
 import {
   buildSlashMenu,
@@ -253,6 +256,7 @@ export const BUSY_IMMEDIATE_COMMANDS: ReadonlySet<string> = new Set([
   '/shortcuts',
   '/model',
   '/effort',
+  '/permission',
   '/context',
   '/cost',
   '/monitor',
@@ -316,6 +320,7 @@ export function App(props: ChatAppProps): ReactElement {
   const defaultModelLabel = props.model ?? (mode === 'mock' ? 'mock' : '未知模型')
   const [sessionModel, setSessionModel] = useState<string | undefined>(initialSession.model)
   const [sessionEffort, setSessionEffort] = useState<string | undefined>(initialSession.effort)
+  const [sessionPermissionMode, setSessionPermissionMode] = useState<string | undefined>(initialSession.permissionMode)
   const initialModelLabel = initialSession.model ?? defaultModelLabel
   const initialAgent = resolveSessionAgent(initialSession, manifest, props.activeAgent)
   const normalizedInitialSession = normalizeSession(initialSession, initialAgent)
@@ -339,6 +344,7 @@ export function App(props: ChatAppProps): ReactElement {
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [modelPicker, setModelPicker] = useState<ModelPickerState | undefined>(undefined)
   const modelPickerRequestRef = useRef(0)
+  const [effortPicker, setEffortPicker] = useState<EffortPickerState | undefined>(undefined)
   const [historySearch, setHistorySearch] = useState<HistorySearchState | undefined>(undefined)
   const [slashMenuDismissed, setSlashMenuDismissed] = useState(false)
   const [slashMenuSelection, setSlashMenuSelection] = useState<SlashMenuSelection | undefined>(undefined)
@@ -721,6 +727,9 @@ export function App(props: ChatAppProps): ReactElement {
           agentSessions: persistedAgentSessions,
           ...(sessionRef.current.model !== undefined ? { model: sessionRef.current.model } : {}),
           ...(sessionRef.current.effort !== undefined ? { reasoningEffort: sessionRef.current.effort } : {}),
+          ...(sessionRef.current.permissionMode !== undefined
+            ? { permissionMode: sessionRef.current.permissionMode }
+            : {}),
           ...(props.timeoutMs !== undefined ? { timeoutMs: props.timeoutMs } : {}),
         })
       } catch (error) {
@@ -1159,6 +1168,7 @@ export function App(props: ChatAppProps): ReactElement {
           setActiveAgent(targetAgent)
           setSessionModel(normalizedTarget.model)
           setSessionEffort(normalizedTarget.effort)
+          setSessionPermissionMode(normalizedTarget.permissionMode)
           queuedRef.current = []
           setQueuedCount(0)
           const switched = result.effect
@@ -1189,6 +1199,7 @@ export function App(props: ChatAppProps): ReactElement {
         }
         if (result.effect?.kind === 'open-model-picker') {
           echoCommand()
+          setEffortPicker(undefined)
           const requestId = modelPickerRequestRef.current + 1
           modelPickerRequestRef.current = requestId
           setModelPicker({
@@ -1226,6 +1237,12 @@ export function App(props: ChatAppProps): ReactElement {
             })
           return
         }
+        if (result.effect?.kind === 'open-effort-picker') {
+          echoCommand()
+          setModelPicker(undefined)
+          setEffortPicker({ index: initialEffortPickerIndex(sessionRef.current.effort), current: sessionRef.current.effort })
+          return
+        }
         if (result.effect?.kind === 'set-session-options') {
           echoCommand()
           const effect = result.effect
@@ -1240,10 +1257,24 @@ export function App(props: ChatAppProps): ReactElement {
               const { effort: _previousEffort, ...rest } = patched
               patched = effect.effort === null ? rest : { ...rest, effort: effect.effort }
             }
+            if (effect.permissionMode !== undefined) {
+              const { permissionMode: _previousPermission, ...rest } = patched
+              patched =
+                effect.permissionMode === null ? rest : { ...rest, permissionMode: effect.permissionMode }
+            }
             return withEvent(patched, { type: 'command', message: result.command }, at)
           })
           setSessionModel(nextSession.model)
           setSessionEffort(nextSession.effort)
+          setSessionPermissionMode(nextSession.permissionMode)
+          if (effect.permissionMode !== undefined && typeof conductor.setPermissionMode === 'function') {
+            try {
+              await conductor.setPermissionMode(nextSession.id, normalizePermissionMode(nextSession.permissionMode))
+            } catch (error) {
+              const info = errorInfo(error)
+              appendSystem(`审批模式切换失败：${info.message} [${info.code}]`, 'error')
+            }
+          }
           if (result.text.length > 0) appendSystem(result.text, 'info')
           return
         }
@@ -1303,11 +1334,39 @@ export function App(props: ChatAppProps): ReactElement {
         )
         return
       }
+      const mention = detectRoleMention(line, roleIds)
       if (activeRef.current !== undefined) {
-        enqueueTurn(line)
+        const activeRun = activeRef.current
+        // Explicit role mention for a different role: targeted follow-up turn.
+        if (mention !== undefined && mention !== activeRun.agent) {
+          enqueueTurn(line, { agent: mention })
+          return
+        }
+        // Queued input goes into the running turn when dsh supports steering
+        // (Claude Code style); otherwise it stays queued for the next turn.
+        if (typeof activeRun.handle.steer === 'function') {
+          try {
+            await activeRun.handle.steer(line)
+            const at = new Date().toISOString()
+            appendItem({
+              kind: 'user',
+              id: `user-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              text: line,
+              at,
+            })
+            mutateSession((session) => ({
+              ...session,
+              messages: [...session.messages, { id: `msg-user-${Date.now()}`, role: 'user', text: line, at }],
+            }))
+            return
+          } catch {
+            // Steering can fail (session not ready yet); fall back to the queue.
+          }
+        }
+        enqueueTurn(line, mention !== undefined ? { agent: mention } : undefined)
         return
       }
-      const promise = startRun(line)
+      const promise = startRun(line, mention !== undefined ? { agent: mention } : undefined)
       runPromiseRef.current = promise
       try {
         await promise
@@ -1335,6 +1394,7 @@ export function App(props: ChatAppProps): ReactElement {
       props.configWorkspace,
       props.home,
       resetInputState,
+      roleIds,
       sessionStore,
       setItemsSafe,
       startRun,
@@ -1362,6 +1422,30 @@ export function App(props: ChatAppProps): ReactElement {
         choice.value === null
           ? `已恢复默认模型${defaultModel !== null ? `：${defaultModel}` : ''}（下一回合生效）`
           : `已切换当前会话模型：${choice.value}（下一回合生效）`,
+        'info',
+      )
+    },
+    [appendSystem, mutateSession],
+  )
+
+  const applyEffortChoice = useCallback(
+    (choice: EffortChoice): void => {
+      setEffortPicker(undefined)
+      const at = new Date().toISOString()
+      const nextSession = mutateSession((session) => {
+        const { effort: _previousEffort, ...rest } = session
+        const patched: ChatSession = choice.value === null ? rest : { ...rest, effort: choice.value }
+        return withEvent(
+          patched,
+          { type: 'command', message: choice.value === null ? '/effort default' : `/effort ${choice.value}` },
+          at,
+        )
+      })
+      setSessionEffort(nextSession.effort)
+      appendSystem(
+        choice.value === null
+          ? '已恢复默认思考强度（模型默认，下一回合生效）'
+          : `已设置思考强度：${choice.value}（下一回合生效）`,
         'info',
       )
     },
@@ -1560,8 +1644,35 @@ export function App(props: ChatAppProps): ReactElement {
     clearNotice()
     commitInputState(reduceInput(inputStateRef.current, { type: 'clear' }).state)
     setHistorySearch(undefined)
-    commitAgentSwitch(next, `shift+tab → ${next}`, `已切换到 ${next}`)
+    commitAgentSwitch(next, `ctrl+t → ${next}`, `已切换到 ${next}`)
   }, [clearNotice, commitAgentSwitch, commitInputState, roleIds])
+
+  const cyclePermission = useCallback(() => {
+    const next = nextPermissionMode(sessionRef.current.permissionMode)
+    const choice = permissionModeChoice(next)
+    escArmRef.current = undefined
+    ctrlCArmRef.current = undefined
+    clearNotice()
+    const at = new Date().toISOString()
+    const nextSession = mutateSession((session) =>
+      withEvent(
+        { ...session, permissionMode: next },
+        { type: 'command', message: `shift+tab → permission:${next}` },
+        at,
+      ),
+    )
+    setSessionPermissionMode(nextSession.permissionMode)
+    if (typeof conductor.setPermissionMode === 'function') {
+      void conductor.setPermissionMode(nextSession.id, next).catch((error) => {
+        const info = errorInfo(error)
+        appendSystem(`审批模式切换失败：${info.message} [${info.code}]`, 'error')
+      })
+    }
+    appendSystem(
+      `审批模式：${choice.label}（${choice.id}）${choice.hint.length > 0 ? ` · ${choice.hint}` : ''}`,
+      'info',
+    )
+  }, [appendSystem, clearNotice, conductor, mutateSession])
 
   const handleCopyLast = useCallback(() => {
     const copied = copyAssistantReply(sessionRef.current, 1, props.clipboard ?? copyToClipboard)
@@ -1615,6 +1726,34 @@ export function App(props: ChatAppProps): ReactElement {
     if (pendingRef.current !== undefined) {
       if (actionId === 'app:interruptOrExit') handleCtrlC()
       else if (actionId === 'chat:interruptOrEscape') handleEscape()
+      return
+    }
+
+    // Effort picker overlay is modal over the composer.
+    if (effortPicker !== undefined) {
+      if (actionId === 'chat:interruptOrEscape') {
+        setEffortPicker(undefined)
+        return
+      }
+      if (key.upArrow === true) {
+        setEffortPicker((previous) =>
+          previous === undefined ? previous : { ...previous, index: Math.max(0, previous.index - 1) },
+        )
+        return
+      }
+      if (key.downArrow === true) {
+        setEffortPicker((previous) =>
+          previous === undefined
+            ? previous
+            : { ...previous, index: Math.min(EFFORT_CHOICES.length - 1, previous.index + 1) },
+        )
+        return
+      }
+      if ((key.return === true || inputChar === '\r' || inputChar === '\n') && key.shift !== true) {
+        const choice = EFFORT_CHOICES[effortPicker.index]
+        if (choice !== undefined) applyEffortChoice(choice)
+        return
+      }
       return
     }
 
@@ -1713,7 +1852,7 @@ export function App(props: ChatAppProps): ReactElement {
     }
 
     // Slash menu owns navigation/accept keys while it is open; PromptInput
-    // keeps editing text and App's switch still handles Shift+Tab / Esc.
+    // keeps editing text and App's switch still handles Ctrl+T / Shift+Tab / Esc.
     const menu = menuModelFromRef()
     if (menu.visible) {
       const selected = resolveSlashMenuSelection(menu, slashMenuSelectionRef.current)
@@ -1742,6 +1881,9 @@ export function App(props: ChatAppProps): ReactElement {
     switch (actionId) {
       case 'chat:cycleAgent':
         cycleAgent()
+        return
+      case 'chat:cyclePermission':
+        cyclePermission()
         return
       case 'history:search':
         startHistorySearch()
@@ -1839,12 +1981,14 @@ export function App(props: ChatAppProps): ReactElement {
             ? 'slash-menu'
             : 'idle'
   const currentModel = sessionModel ?? defaultModelLabel
+  const permissionLabel = permissionModeChoice(sessionPermissionMode).label
   const modelDisplay = sessionEffort !== undefined ? `${currentModel} · effort ${sessionEffort}` : currentModel
   const footer = {
     state: mascotState,
     mode,
     agent: agentLabel,
     model: modelDisplay,
+    ...(sessionPermissionMode !== undefined ? { permissionMode: permissionLabel } : {}),
     workspace,
     ...(props.home !== undefined ? { home: props.home } : {}),
     columns,
@@ -1895,6 +2039,8 @@ export function App(props: ChatAppProps): ReactElement {
         {approvedView === undefined ? (
           modelPicker !== undefined ? (
             <ModelPicker state={modelPicker} />
+          ) : effortPicker !== undefined ? (
+            <EffortPicker state={effortPicker} />
           ) : shortcutsOpen && shortcutLines !== undefined ? (
             <ShortcutsOverlay width={columns} lines={shortcutLines} />
           ) : historySearch !== undefined ? (

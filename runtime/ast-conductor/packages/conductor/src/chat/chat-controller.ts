@@ -133,6 +133,12 @@ export class ChatController {
     return this.pool.usage(chatId)
   }
 
+  /** Change the chat's dsh permission preset; applies live and to future role sessions. */
+  async setPermissionMode(chatId: string, preset: string): Promise<void> {
+    assertSafeChatId(chatId)
+    await this.pool.setPermissionMode(chatId, preset)
+  }
+
   /** Drop a chat's live processes and session bindings (conversation rewind). */
   async resetChat(chatId: string): Promise<void> {
     const turn = this.activeTurns.get(chatId)
@@ -218,6 +224,7 @@ export class ChatController {
       events,
       result,
       cancel: (reason?: string): void => this.cancelTurn(runId, reason),
+      steer: (message: string): Promise<{ readonly messageId?: string }> => this.steerTurn(runId, message),
     }
   }
 
@@ -251,6 +258,21 @@ export class ChatController {
   // Turn execution
   // -------------------------------------------------------------------------
 
+  private async steerTurn(runId: string, message: string): Promise<{ readonly messageId?: string }> {
+    const turn = this.turnsByRun.get(runId)
+    if (turn === undefined || turn.settled || turn.cancelled) {
+      throw new ChatRuntimeError('AST_TURN_NOT_ACTIVE', '当前回合已结束，无法追加消息')
+    }
+    if (typeof message !== 'string' || message.trim().length === 0) {
+      throw new ChatRuntimeError(AST_ERROR_CODES.AST_SCHEMA_INVALID, '追加消息不能为空')
+    }
+    const session = turn.session
+    if (session === undefined) {
+      throw new ChatRuntimeError('AST_TURN_NOT_ACTIVE', '当前回合尚未建立模型会话，无法追加消息')
+    }
+    return await session.steer(message)
+  }
+
   private cancelTurn(runId: string, reason?: string): void {
     const turn = this.turnsByRun.get(runId)
     if (turn === undefined || turn.settled || turn.cancelled) return
@@ -277,6 +299,10 @@ export class ChatController {
     try {
       if (input.agentSessions !== undefined) {
         this.pool.restoreAgentSessions(input.chatId, input.agentSessions)
+      }
+      if (typeof input.permissionMode === 'string' && input.permissionMode.trim().length > 0) {
+        await this.pool.setPermissionMode(input.chatId, input.permissionMode.trim())
+        this.throwIfCancelled(turn)
       }
       await this.pool.configureChat(input.chatId, {
         model: input.model,

@@ -120,6 +120,8 @@ export interface Conductor {
   closeChat(chatId: string): Promise<void>
   /** In-memory per-role token usage for a chat. */
   getChatUsage(chatId: string): ChatUsageSnapshot
+  /** Change a chat's dsh permission preset (applies to live and future role sessions). */
+  setPermissionMode(chatId: string, preset: string): Promise<void>
   /** Drop a chat's live processes and session bindings so the next turn starts fresh (rewind). */
   resetChat(chatId: string): Promise<void>
   /** Close every chat's delegate server and live dsh processes. */
@@ -286,6 +288,11 @@ class ConductorImpl implements Conductor {
       }
     }
     return this.chatController.getChatUsage(chatId)
+  }
+
+  async setPermissionMode(chatId: string, preset: string): Promise<void> {
+    if (this.chatController === undefined) return
+    await this.chatController.setPermissionMode(chatId, preset)
   }
 
   async resetChat(chatId: string): Promise<void> {

@@ -28,7 +28,7 @@ afterEach(cleanupVisual)
 function footerLine(frame: string): string {
   const lines = plainLines(frame)
   return (
-    lines.find((line) => line.includes('shift+tab 切换')) ??
+    lines.find((line) => line.includes('shift+tab 审批')) ??
     lines.find((line) => /^[^ ]{3} (mock|live) · /.test(line)) ??
     ''
   )

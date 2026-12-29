@@ -860,6 +860,45 @@ describe('Conductor.chatTurn', () => {
     const result = await handle.result
     expect(result.status).toBe('succeeded')
   })
+
+  it('steers a running turn via handle.steer and applies permissionMode live and to new sessions', async () => {
+    const runtime = createFakeDshRuntime()
+    let markStarted!: () => void
+    const started = new Promise<void>((resolveStarted) => {
+      markStarted = resolveStarted
+    })
+    let release!: () => void
+    const gate = new Promise<void>((resolveGate) => {
+      release = resolveGate
+    })
+    runtime.setBehavior('ceo', async ({ input, emit }) => {
+      if (input === '第一轮') {
+        markStarted()
+        await gate
+        emit({ type: 'text', text: '完成' })
+        return { text: '完成' }
+      }
+      return { text: `收到：${input}` }
+    })
+    const harness = makeHarness(runtime)
+    const handle = harness.conductor.chatTurn({
+      chatId: 'chat-steer',
+      message: '第一轮',
+      permissionMode: 'read-only',
+    })
+    await started
+    expect(runtime.optionsLog[0]?.permissionMode).toBe('read-only')
+    const session = runtime.sessions.find((candidate) => candidate.roleId === 'ceo')!
+    await harness.conductor.setPermissionMode('chat-steer', 'danger-full-access')
+    expect(session.permissionModes).toEqual(['danger-full-access'])
+    expect(handle.steer).toBeDefined()
+    await handle.steer!('追加：需要 CPO')
+    expect(session.steeredInputs).toEqual(['追加：需要 CPO'])
+    release()
+    const result = await handle.result
+    expect(result.status).toBe('succeeded')
+    expect(result.text).toBe('完成')
+  })
 })
 
 function AST_CODE(value: unknown): boolean {

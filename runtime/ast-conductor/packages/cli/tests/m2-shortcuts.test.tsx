@@ -37,7 +37,7 @@ function framePlain(instance: InkTestInstance): string {
 }
 
 function footerLine(frame: string): string {
-  return plainLines(frame).find((line) => line.includes('shift+tab 切换')) ?? ''
+  return plainLines(frame).find((line) => line.includes('shift+tab 审批')) ?? ''
 }
 
 function idleConductor(onShutdown?: () => void): Conductor {
@@ -354,7 +354,7 @@ describe('? shortcuts overlay (AC6)', () => {
   })
 })
 
-describe('Shift+Tab role cycling (AC7)', () => {
+describe('Ctrl+T role cycling (AC7)', () => {
   it('cycles manifest roles, persists activeAgent, clears the draft, and leaves Tab completion intact', async () => {
     const roles = buildRoleIndex(manifest).map((entry) => entry.id)
     expect(roles[0]).toBe('ceo')
@@ -364,8 +364,8 @@ describe('Shift+Tab role cycling (AC7)', () => {
     await settle()
     expect(footerLine(framePlain(instance))).toContain('mock · ceo')
 
-    // tmux/xterm back-tab sequence.
-    instance.stdin.type('\x1b[Z')
+    // Ctrl+T cycles roles.
+    instance.stdin.type('\x14')
     const first = await waitForFrame(
       instance,
       (frame) => footerLine(frame).includes(`mock · ${roles[1]}`) && frame.includes(`已切换到 ${roles[1]}`),
@@ -373,10 +373,10 @@ describe('Shift+Tab role cycling (AC7)', () => {
     expect(first).toContain(`已切换到 ${roles[1]}`)
     expect(harness.store.load(harness.session.id).session.activeAgent).toBe(roles[1])
 
-    // Kitty Shift+Tab; the draft is cleared like a submitted /agent command.
+    // Ctrl+T; the draft is cleared like a submitted /agent command.
     instance.stdin.type('draft')
     await settle()
-    instance.stdin.type('\x1b[9;2u')
+    instance.stdin.type('\x14')
     const second = await waitForFrame(
       instance,
       (frame) => footerLine(frame).includes(`mock · ${roles[2]}`) && frame.includes('› 输入任务，/help 查看命令'),
@@ -386,7 +386,7 @@ describe('Shift+Tab role cycling (AC7)', () => {
 
     for (let index = 2; index < roles.length; index += 1) {
       const next = roles[(index + 1) % roles.length] as string
-      instance.stdin.type('\x1b[9;2u')
+      instance.stdin.type('\x14')
       await waitForFrame(instance, (frame) => footerLine(frame).includes(`mock · ${next}`))
     }
     expect(harness.store.load(harness.session.id).session.activeAgent).toBe('ceo')

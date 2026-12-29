@@ -48,7 +48,7 @@ describe('footer layout by terminal width', () => {
     const line = footerPlainText(at120)
     expect(displayWidth(line)).toBe(120)
     expect(line).toContain(`${mascotFace('waiting')} live · ceo`)
-    expect(line).toContain('(shift+tab 切换)')
+    expect(line).toContain('(shift+tab 审批)')
     expect(line).toContain('? 快捷键')
     expect(line).toContain('ctrl+y 复制')
     expect(line.endsWith('deepseek-flash · ~/Documents/MyVault')).toBe(true)
@@ -84,7 +84,7 @@ describe('footer layout by terminal width', () => {
     expect(at99Layout.right).toBeDefined()
     const at99 = footerPlainText(footerInput(99))
     expect(displayWidth(at99)).toBe(99)
-    expect(at99).toContain('shift+tab 切换')
+    expect(at99).toContain('shift+tab 审批')
     expect(at99).toContain('deepseek-flash')
 
     for (const columns of [80, 70, 60]) {
@@ -94,7 +94,7 @@ describe('footer layout by terminal width', () => {
       const text = footerPlainText(footerInput(columns))
       expect(text).not.toContain('ctrl+y')
       expect(text).not.toContain('deepseek-flash')
-      expect(text).toContain('shift+tab 切换')
+      expect(text).toContain('shift+tab 审批')
       expect(text).toContain('? 快捷键')
       expect(displayWidth(text)).toBeLessThanOrEqual(columns)
     }
@@ -195,7 +195,7 @@ describe('footer layout by terminal width', () => {
     const notice = { text: '再按一次 Ctrl+C 退出（或 Ctrl+D）', tone: 'warn' as const }
     const at120 = footerPlainText(footerInput(120, { notice }))
     expect(at120).toContain(notice.text)
-    expect(at120).not.toContain('shift+tab 切换')
+    expect(at120).not.toContain('shift+tab 审批')
     expect(displayWidth(at120)).toBeLessThanOrEqual(120)
 
     const at46 = footerPlainText(footerInput(46, { notice }))
@@ -232,7 +232,7 @@ describe('composer chrome', () => {
     expect(lines[2]).toBe('─'.repeat(60))
     expect(lines[3]).toBe('INPUT')
     expect(lines[4]).toBe('─'.repeat(60))
-    expect(lines[5]).toBe(`${mascotFace('waiting')} live · ceo (shift+tab 切换) · ? 快捷键`)
+    expect(lines[5]).toBe(`${mascotFace('waiting')} live · ceo (shift+tab 审批) · ? 快捷键`)
     expect(lines).toHaveLength(6)
 
     instance.rerender(
@@ -247,7 +247,7 @@ describe('composer chrome', () => {
       '─'.repeat(60),
       'APPROVAL',
       '─'.repeat(60),
-      `${mascotFace('waiting')} live · ceo (shift+tab 切换) · ? 快捷键`,
+      `${mascotFace('waiting')} live · ceo (shift+tab 审批) · ? 快捷键`,
     ])
   })
 

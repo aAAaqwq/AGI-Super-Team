@@ -145,6 +145,8 @@ export interface DshSessionOptions {
   readonly model?: string
   /** Adapter-owned reasoning effort id passed through `initialize.reasoningEffort`. */
   readonly reasoningEffort?: string
+  /** dsh permission preset applied to this session (e.g. read-only / workspace-write / danger-full-access). */
+  readonly permissionMode?: string
   /** User-configured MCP servers (rendered into a host mcp-manager launch patch). */
   readonly mcpServers?: Readonly<Record<string, McpServerConfig>>
   readonly routeName?: string
@@ -265,6 +267,10 @@ export interface DshSessionLike {
   cancel(reason?: string): Promise<void>
   close(): Promise<void>
   events(): AsyncIterable<DshSessionEvent>
+  /** Queue a follow-up user message into the running turn (dsh queues next-step input). */
+  steer?(input: TaskPacket | string): Promise<{ readonly messageId?: string }>
+  /** Switch the live session's dsh permission preset via the native /permission command. */
+  setPermissionMode?(preset: string): Promise<void>
 }
 
 export interface DshRoleProcessHandle {
@@ -508,7 +514,16 @@ export function spawnDshRoleProcess(options: DshSessionOptions): DshRoleProcessH
 
   let patchText: string
   try {
-    patchText = buildRoleModelPatch(options.roleId, options.modelConfig, routeName)
+    const modelConfigForPatch =
+      explicitModel !== undefined &&
+      explicitModel.length > 0 &&
+      options.modelConfig.models?.[explicitModel] === undefined
+        ? {
+            ...options.modelConfig,
+            models: { ...(options.modelConfig.models ?? {}), [explicitModel]: {} },
+          }
+        : options.modelConfig
+    patchText = buildRoleModelPatch(options.roleId, modelConfigForPatch, routeName)
   } catch (error) {
     const cause = error as Partial<AstModelConfigError> | undefined
     throw new DshSessionError(
@@ -838,6 +853,7 @@ export class DshSession implements DshSessionLike {
   private failure: DshSessionError | undefined
   private cancelledReason: string | undefined
   private lastStatus: DshSessionState | undefined
+  private readonly permissionMode: string | undefined
 
   constructor(options: DshSessionOptions) {
     this.options = options
@@ -854,6 +870,8 @@ export class DshSession implements DshSessionLike {
         ? providedId
         : `ast-${options.roleId}-${randomUUID()}`
     this.approvalHandler = options.approvalHandler
+    const permissionMode = options.permissionMode?.trim()
+    this.permissionMode = permissionMode !== undefined && permissionMode.length > 0 ? permissionMode : undefined
     this.requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS
     this.initializeTimeoutMs = options.initializeTimeoutMs ?? DEFAULT_INITIALIZE_TIMEOUT_MS
     this.closeTimeoutMs = options.closeTimeoutMs ?? DEFAULT_CLOSE_TIMEOUT_MS
@@ -937,6 +955,8 @@ export class DshSession implements DshSessionLike {
       this.initialized = true
       if (this.options.resume === true) {
         await this.resumeSession()
+      } else if (this.permissionMode !== undefined && this.permissionMode !== 'workspace-write') {
+        await this.queryNativeCommand(`/permission ${this.permissionMode}`)
       }
       this.state = 'ready'
       this.emitStatus('running')
@@ -954,7 +974,14 @@ export class DshSession implements DshSessionLike {
    */
   private async resumeSession(): Promise<void> {
     try {
-      await this.request('session/resume', { sessionId: this.sessionId }, this.requestTimeoutMs)
+      await this.request(
+        'session/resume',
+        {
+          sessionId: this.sessionId,
+          ...(this.permissionMode !== undefined ? { permissionMode: this.permissionMode } : {}),
+        },
+        this.requestTimeoutMs,
+      )
     } catch (error) {
       const cause = error instanceof DshSessionError ? error : undefined
       const causeCode = cause?.code
@@ -1067,6 +1094,58 @@ export class DshSession implements DshSessionLike {
 
       void this.runPromptTurn(active, text)
     })
+  }
+
+  private async queryNativeCommand(text: string): Promise<unknown> {
+    return await this.request(
+      'session/query',
+      {
+        sessionId: this.sessionId,
+        contentBlocks: [{ type: 'text', text }],
+      },
+      this.requestTimeoutMs,
+    )
+  }
+
+  /**
+   * Queue a follow-up user message into the running turn. dsh's
+   * `session/prompt` accepts durable next-step input while a turn is active;
+   * the agent claims it at the next step/tool boundary.
+   */
+  async steer(input: TaskPacket | string): Promise<{ readonly messageId?: string }> {
+    if (this.promptActive === undefined) {
+      throw new DshSessionError(DSH_SESSION_ERROR_CODES.AST_DSH_INVALID_STATE, 'No active prompt to steer')
+    }
+    const text = typeof input === 'string' ? input : formatTaskPacket(input)
+    if (text.trim().length === 0) {
+      throw new DshSessionError(DSH_SESSION_ERROR_CODES.AST_DSH_INVALID_STATE, 'Steer text must not be empty')
+    }
+    const result = await this.request(
+      'session/prompt',
+      { sessionId: this.sessionId, contentBlocks: [{ type: 'text', text }] },
+      this.requestTimeoutMs,
+    )
+    const messageId = isRecord(result) && typeof result.messageId === 'string' ? result.messageId : undefined
+    return messageId !== undefined ? { messageId } : {}
+  }
+
+  /** Switch the live session permission preset through dsh's native `/permission` command. */
+  async setPermissionMode(preset: string): Promise<void> {
+    const name = preset.trim()
+    if (name.length === 0) {
+      throw new DshSessionError(DSH_SESSION_ERROR_CODES.AST_DSH_CONFIG_INVALID, 'Permission preset must not be empty')
+    }
+    if (this.state === 'closing' || this.state === 'closed') {
+      throw new DshSessionError(DSH_SESSION_ERROR_CODES.AST_DSH_CLOSED, 'Session is closed')
+    }
+    await this.start()
+    const result = await this.queryNativeCommand(`/permission ${name}`)
+    if (!isRecord(result) || result.kind !== 'command') {
+      throw new DshSessionError(
+        DSH_SESSION_ERROR_CODES.AST_DSH_PROTOCOL_ERROR,
+        `dsh 未识别 /permission ${name} 命令`,
+      )
+    }
   }
 
   private async runPromptTurn(active: ActivePrompt, text: string): Promise<void> {

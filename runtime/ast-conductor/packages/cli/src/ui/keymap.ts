@@ -9,6 +9,7 @@ export type KeymapGroup = '对话' | '界面' | '输入'
 
 export type KeymapActionId =
   | 'chat:cycleAgent'
+  | 'chat:cyclePermission'
   | 'chat:copyLast'
   | 'chat:interruptOrEscape'
   | 'chat:newline'
@@ -33,8 +34,15 @@ export interface KeymapAction {
 
 export const ACTIONS = [
   {
-    id: 'chat:cycleAgent',
+    id: 'chat:cyclePermission',
     keys: ['shift+tab'],
+    label: '审批模式',
+    description: '切换审批模式（工作区可写 → 只读 → 完全访问）',
+    group: '对话',
+  },
+  {
+    id: 'chat:cycleAgent',
+    keys: ['ctrl+t'],
     label: '切换角色',
     description: '切换角色（ceo → cco → … → pe → ceo）',
     group: '对话',
@@ -165,7 +173,7 @@ export interface KeyEventLike {
  */
 export function matchKey(input: string, key: KeyEventLike): KeymapAction | undefined {
   if (key.escape === true) return getAction('chat:interruptOrEscape')
-  if (key.tab === true) return key.shift === true ? getAction('chat:cycleAgent') : getAction('completion')
+  if (key.tab === true) return key.shift === true ? getAction('chat:cyclePermission') : getAction('completion')
   if (key.return === true && (key.meta === true || key.shift === true)) return getAction('chat:newline')
   if (key.ctrl === true) {
     switch (input.toLowerCase()) {
@@ -175,6 +183,8 @@ export function matchKey(input: string, key: KeyEventLike): KeymapAction | undef
         return getAction('history:search')
       case 'y':
         return getAction('chat:copyLast')
+      case 't':
+        return getAction('chat:cycleAgent')
       case 'l':
         return getAction('app:clearScreen')
       case 'c':

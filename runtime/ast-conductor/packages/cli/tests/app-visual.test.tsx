@@ -120,7 +120,7 @@ describe('slash command widths and echoes', () => {
     await submit(instance, '/agent cto')
     const switched = await waitForFrame(
       instance,
-      (text) => text.includes('已切换到 cto') && (plainLines(text).find((line) => line.includes('shift+tab 切换')) ?? '').includes('· cto'),
+      (text) => text.includes('已切换到 cto') && (plainLines(text).find((line) => line.includes('shift+tab 审批')) ?? '').includes('· cto'),
     )
     const lines = plainLines(switched)
     const echo = lines.findIndex((line) => line.includes('› /agent cto'))
@@ -128,7 +128,7 @@ describe('slash command widths and echoes', () => {
     expect(echo).toBeGreaterThanOrEqual(0)
     expect(output).toBeGreaterThan(echo)
     // Footer moved to cto while the input prompt stays role-neutral.
-    const footer = lines.find((line) => line.includes('shift+tab 切换')) ?? ''
+    const footer = lines.find((line) => line.includes('shift+tab 审批')) ?? ''
     expect(footer).toContain('mock · cto')
     expect(footer).not.toContain('ceo')
     expect(lines.some((line) => line.includes('› 输入任务'))).toBe(true)
@@ -199,7 +199,7 @@ describe('mode visibility and startup chrome', () => {
     expect(initialText(initial)).not.toContain('v0.0.0')
     expect(initialText(initial)).not.toContain('/tmp/ast-visual/ws-live')
     expect(initialText(initial)).toContain('› 输入任务，/help 查看命令')
-    const footer = initialLines.find((line) => line.includes('shift+tab 切换')) ?? ''
+    const footer = initialLines.find((line) => line.includes('shift+tab 审批')) ?? ''
     expect(footer).toContain('live · ceo')
     expect(footer).toContain('deepseek-flash · ws-live')
     expect(displayWidth(footer)).toBeLessThanOrEqual(100)

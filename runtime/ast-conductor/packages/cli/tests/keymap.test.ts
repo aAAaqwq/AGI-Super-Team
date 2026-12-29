@@ -14,7 +14,8 @@ import {
 import { displayWidth } from '../src/render/width.js'
 
 const REQUIRED: ReadonlyArray<readonly [string, string]> = [
-  ['shift+tab', 'chat:cycleAgent'],
+  ['shift+tab', 'chat:cyclePermission'],
+  ['ctrl+t', 'chat:cycleAgent'],
   ['ctrl+o', 'app:toggleExpanded'],
   ['ctrl+r', 'history:search'],
   ['ctrl+y', 'chat:copyLast'],
@@ -45,7 +46,8 @@ describe('keymap single source', () => {
   })
 
   it('maps Ink key events, including tmux BTab and kitty modifiers', () => {
-    expect(matchKey('', { tab: true, shift: true })?.id).toBe('chat:cycleAgent')
+    expect(matchKey('', { tab: true, shift: true })?.id).toBe('chat:cyclePermission')
+    expect(matchKey('t', { ctrl: true })?.id).toBe('chat:cycleAgent')
     expect(matchKey('', { tab: true })?.id).toBe('completion')
     expect(matchKey('\r', { return: true, meta: true })?.id).toBe('chat:newline')
     expect(matchKey('\r', { return: true, shift: true })?.id).toBe('chat:newline')
