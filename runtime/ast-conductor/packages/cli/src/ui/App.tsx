@@ -51,6 +51,7 @@ import { layoutInput } from './input-layout.js'
 import { ShortcutsOverlay } from './ShortcutsOverlay.js'
 import { ModelPicker, buildModelPickerLines, type ModelPickerState } from './ModelPicker.js'
 import { EffortPicker, EFFORT_CHOICES, initialEffortPickerIndex, type EffortChoice, type EffortPickerState } from './EffortPicker.js'
+import { SessionPicker, SESSION_PICKER_ROWS, type SessionPickerState } from './SessionPicker.js'
 import { detectRoleMention } from './role-mention.js'
 import { nextPermissionMode, permissionModeChoice, normalizePermissionMode } from './permission-modes.js'
 import { SlashMenu } from './SlashMenu.js'
@@ -82,6 +83,8 @@ import {
 export interface ChatAppProps {
   readonly session: ChatSession
   readonly resumed: boolean
+  /** Open the session picker immediately for `ast chat --resume` without an id. */
+  readonly resumePicker?: boolean
   readonly mode: 'mock' | 'live'
   readonly workspace: string
   readonly configWorkspace?: string
@@ -352,6 +355,7 @@ export function App(props: ChatAppProps): ReactElement {
   const [modelPicker, setModelPicker] = useState<ModelPickerState | undefined>(undefined)
   const modelPickerRequestRef = useRef(0)
   const [effortPicker, setEffortPicker] = useState<EffortPickerState | undefined>(undefined)
+  const [sessionPicker, setSessionPicker] = useState<SessionPickerState | undefined>(undefined)
   const [historySearch, setHistorySearch] = useState<HistorySearchState | undefined>(undefined)
   const [slashMenuDismissed, setSlashMenuDismissed] = useState(false)
   const [slashMenuSelection, setSlashMenuSelection] = useState<SlashMenuSelection | undefined>(undefined)
@@ -467,6 +471,18 @@ export function App(props: ChatAppProps): ReactElement {
     },
     [appendItem],
   )
+
+  useEffect(() => {
+    if (props.resumePicker !== true) return
+    try {
+      const sessions = props.sessionStore.list().filter((session) => session.id !== sessionRef.current.id)
+      if (sessions.length > 0) setSessionPicker({ kind: 'resume', sessions, index: 0 })
+      else appendSystem('没有可恢复的会话；已打开新会话。')
+    } catch (error) {
+      const info = errorInfo(error)
+      appendSystem(`读取会话列表失败：${info.message} [${info.code}]`, 'error')
+    }
+  }, [appendSystem, props.resumePicker, props.sessionStore])
 
   const showNotice = useCallback(
     (text: string, tone: FooterNoticeTone = 'warn', durationMs: number = DOUBLE_PRESS_WINDOW_MS) => {
@@ -1272,6 +1288,20 @@ export function App(props: ChatAppProps): ReactElement {
           setEffortPicker({ index: initialEffortPickerIndex(sessionRef.current.effort), current: sessionRef.current.effort })
           return
         }
+        if (result.effect?.kind === 'open-session-picker') {
+          echoCommand()
+          setModelPicker(undefined)
+          setEffortPicker(undefined)
+          setSessionPicker({ kind: 'resume', sessions: result.effect.sessions, index: 0 })
+          return
+        }
+        if (result.effect?.kind === 'open-rewind-picker') {
+          echoCommand()
+          setModelPicker(undefined)
+          setEffortPicker(undefined)
+          setSessionPicker({ kind: 'rewind', session: sessionRef.current, turns: result.effect.turns, index: 0 })
+          return
+        }
         if (result.effect?.kind === 'set-workspace') {
           echoCommand()
           const target = result.effect.workspace
@@ -1779,6 +1809,40 @@ export function App(props: ChatAppProps): ReactElement {
       return
     }
 
+    // Session and rewind pickers are modal over the composer.
+    if (sessionPicker !== undefined) {
+      if (actionId === 'chat:interruptOrEscape') {
+        setSessionPicker(undefined)
+        return
+      }
+      if (key.upArrow === true) {
+        setSessionPicker((previous) =>
+          previous === undefined ? previous : { ...previous, index: Math.max(0, previous.index - 1) },
+        )
+        return
+      }
+      if (key.downArrow === true) {
+        setSessionPicker((previous) => {
+          if (previous === undefined) return previous
+          const total = previous.kind === 'resume' ? previous.sessions.length : previous.turns.length
+          return { ...previous, index: Math.min(total - 1, previous.index + 1) }
+        })
+        return
+      }
+      if (key.return === true || inputChar === '\r' || inputChar === '\n') {
+        const selected = sessionPicker
+        setSessionPicker(undefined)
+        if (selected.kind === 'resume') {
+          const session = selected.sessions[selected.index]
+          if (session !== undefined) void handleSubmit(`/resume ${session.id}`)
+        } else {
+          void handleSubmit(`/rewind ${selected.index + 1}`)
+        }
+        return
+      }
+      return
+    }
+
     // Effort picker overlay is modal over the composer.
     if (effortPicker !== undefined) {
       if (actionId === 'chat:interruptOrEscape') {
@@ -1964,6 +2028,7 @@ export function App(props: ChatAppProps): ReactElement {
     !busy &&
     pendingApproval === undefined &&
     modelPicker === undefined &&
+    sessionPicker === undefined &&
     historySearch === undefined &&
     inputState.value.length === 0
   const shortcutLines = shortcutsOpen ? buildShortcutLines(columns) : undefined
@@ -1974,6 +2039,7 @@ export function App(props: ChatAppProps): ReactElement {
   const slashMenuVisible =
     pendingApproval === undefined &&
     modelPicker === undefined &&
+    sessionPicker === undefined &&
     !shortcutsOpen &&
     historySearch === undefined &&
     slashMenuModel.visible
@@ -1986,17 +2052,20 @@ export function App(props: ChatAppProps): ReactElement {
     maxRows: inputMaxRows,
   }).rows.length
   const inputRows =
-    modelPickerLines !== undefined
-      ? modelPickerLines.length
-      : shortcutLines !== undefined
-        ? shortcutLines.length
-        : searchLines !== undefined
-          ? searchLines.length
-          : normalInputRows
+    sessionPicker !== undefined
+      ? SESSION_PICKER_ROWS
+      : modelPickerLines !== undefined
+        ? modelPickerLines.length
+        : shortcutLines !== undefined
+          ? shortcutLines.length
+          : searchLines !== undefined
+            ? searchLines.length
+            : normalInputRows
   const menuRows = slashMenuVisible ? slashMenuLines.length : 0
   const hasCompletion =
     pendingApproval === undefined &&
     modelPicker === undefined &&
+    sessionPicker === undefined &&
     !shortcutsOpen &&
     historySearch === undefined &&
     !slashMenuVisible &&
@@ -2089,6 +2158,8 @@ export function App(props: ChatAppProps): ReactElement {
         {approvedView === undefined ? (
           modelPicker !== undefined ? (
             <ModelPicker state={modelPicker} />
+          ) : sessionPicker !== undefined ? (
+            <SessionPicker state={sessionPicker} store={props.sessionStore} columns={columns} />
           ) : effortPicker !== undefined ? (
             <EffortPicker state={effortPicker} />
           ) : shortcutsOpen && shortcutLines !== undefined ? (

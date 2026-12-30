@@ -47,6 +47,12 @@ describe('ast chat CLI flags and session persistence (M1c)', () => {
     const workspace = tempDir('ast-chat-ws-')
     expect(parseChatArgs(['--mock']).agent).toBeUndefined()
     expect(parseChatArgs(['--mock', '--agent', 'cto']).agent).toBe('cto')
+    expect(parseChatArgs(['--mock', '--resume'])).toMatchObject({ resume: undefined, resumePicker: true })
+    expect(parseChatArgs(['--mock', '--resume', '-h'])).toMatchObject({ resume: undefined, resumePicker: true, help: true })
+    expect(parseChatArgs(['--mock', '--resume', 'chat-a'])).toMatchObject({ resume: 'chat-a', resumePicker: false })
+    const pickerWorkspace = tempDir('ast-chat-ws-')
+    const picker = buildMockRuntime(pickerWorkspace, ['--resume'])
+    expect(picker.runtime.sessionStore.exists(picker.runtime.session.id)).toBe(false)
 
     const defaults = buildMockRuntime(workspace)
     expect(defaults.runtime.activeAgent).toBe('ceo')

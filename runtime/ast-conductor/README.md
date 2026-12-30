@@ -309,7 +309,8 @@ AST_REVIEW_USD_PER_MTOK='{"demo":{"input":1,"cached":0.1,"output":2}}' ast chat
 - `/model [name]` 切换当前会话模型（`/model default` 恢复配置默认）；`/effort [off|low|high|max]` 设置思考强度（`/effort default` 清除）。两者持久化当前会话并在下一回合回收 dsh 进程、以新路由 `session/resume`，保留上下文。
 - `/context` 查看各角色最近一次请求的上下文 token / 窗口占比；`/cost` 查看本会话按角色与总计的输入/输出/缓存/推理 token（不臆造费用）。
 - `/monitor` 查看运行中回合的代理、耗时、当前活动与排队数；状态行也会显示处理中耗时和排队数。
-- `/rewind` 列出可回退的用户轮次，`/rewind <N>` 回到第 N 轮之前（截断消息/运行/审批/事件，清空 `agentSessions`/`agentSeen` 并关闭旧 dsh 会话，下回合以剩余可见对话交接重建）；**不回退工作区文件**。
+- `/resume` 打开会话选择器，方向键切换并预览最近消息，Enter 恢复；也仍可直接 `/resume <会话 id>`。
+- `/rewind` 打开回退轮次选择器，预览选中轮次的问答，Enter 回到该轮之前；也仍可直接 `/rewind <N>`（截断消息/运行/审批/事件，清空 `agentSessions`/`agentSeen` 并关闭旧 dsh 会话，下回合以剩余可见对话交接重建）；**不回退工作区文件**。
 - `/cwd [path]`（别名 `/cd`、`/workspace`）在会话中切换工作区：通过 dsh `session/working-directory/set` 更新所有活跃角色会话并在新角色会话启动时沿用；`dsh-home` 仍锚定在原始会话工作区，切换后可继续 `/resume`；下一回合工具与 sandbox `workspace-write` 边界跟随新目录。
 - `ast update [--check] [--json]` 检查 npm 上 `ast-conductor` 最新版本，较新时执行 `npm install -g ast-conductor@latest`（`--check` 只检查不安装）；更新会备份并恢复本机新增的 `agents/`、`skills/` 文件，同路径的上游文件以新包为准。
 - 保留：`/agent`、`/ceo`、`/ask`、`/team`、`/route`、`/skills`、`/memory`、`/receipt`、`/copy [N]`、`/clear`、`/new`、`/resume`、`/history`、`/export`、`/config`、`/doctor`、`/shortcuts`、`/help`、`/quit`。
@@ -318,12 +319,13 @@ AST_REVIEW_USD_PER_MTOK='{"demo":{"input":1,"cached":0.1,"output":2}}' ast chat
 ## CLI 命令
 
 ```text
-ast chat [--workspace <dir>] [--kit <id>] [--mock] [--resume <session-id>]
+ast chat [--workspace <dir>] [--kit <id>] [--mock] [--resume [session-id]]
          [--mock-approval <action>] [--approval-timeout-ms <ms>]
          [--delegate-timeout-ms <ms>] [--delegate-tool-timeout-ms <ms>]
          [--timeout-ms <ms>] [--manifest <path>] [--runs-dir <dir>]
          [--sessions-dir <dir>]
 ast sessions list [--workspace <dir>] [--sessions-dir <dir>] [--json]
+ast sessions show <session-id> [--workspace <dir>] [--sessions-dir <dir>] [--json]
 ast run "<goal>" [--workspace <dir>] [--kit <id>] [--mock] [--json]
                  [--timeout-ms <ms>] [--manifest <path>] [--runs-dir <dir>]
 ast receipts show <run-id> [--workspace <dir>] [--runs-dir <dir>] [--json]
@@ -369,7 +371,9 @@ pnpm ast run "梳理内部技术文档结构并给出技术方案" \
 # Ink 交互聊天（流式、路由假设、斜杠命令 /route /team /skills /memory /receipt /help /quit、会话恢复）
 pnpm ast chat --workspace examples/project-overlay --mock
 pnpm ast chat --workspace examples/project-overlay --mock --mock-approval deploy
+pnpm ast chat --workspace examples/project-overlay --mock --resume
 pnpm ast sessions list --workspace examples/project-overlay
+pnpm ast sessions show <session-id> --workspace examples/project-overlay
 pnpm ast receipts show <run-id> --workspace examples/project-overlay
 
 # 模型配置（引导式 / 非交互 / 校验；不打印密钥值）

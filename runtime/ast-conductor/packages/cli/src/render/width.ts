@@ -24,6 +24,18 @@ export function displayWidth(text: string): number {
   return stringWidth(text)
 }
 
+/** Clip to terminal cells without splitting graphemes; reserves one cell for the ellipsis. */
+export function truncateToWidth(text: string, maxWidth: number): string {
+  if (maxWidth <= 0) return ''
+  if (displayWidth(text) <= maxWidth) return text
+  let out = ''
+  for (const segment of segmentGraphemes(text)) {
+    if (displayWidth(out + segment.text) + 1 > maxWidth) break
+    out += segment.text
+  }
+  return `${out}…`
+}
+
 export function segmentGraphemes(text: string): GraphemeSegment[] {
   const result: GraphemeSegment[] = []
   for (const part of segmenter.segment(text)) {

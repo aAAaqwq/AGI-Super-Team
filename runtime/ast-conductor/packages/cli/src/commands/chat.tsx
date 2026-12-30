@@ -53,7 +53,7 @@ Options:
   --agent <id>                Starting chat role (default: ceo)
   --kit <id>                  Starter kit id override (default: project config kit)
   --mock                      Offline mode: scripted reply (no network, no dsh)
-  --resume <session-id>       Resume a local session from <workspace>/.ast/chat-sessions/
+  --resume [session-id]       Resume a local session; without an id, open the session picker
   --mock-approval <action>    Mock only: request approval for <action> before the primary role runs
                               (comma-separated for multiple actions, e.g. deploy,payment)
   --approval-timeout-ms <ms>  Human approval timeout; timeout cancels as denied (default 300000)
@@ -96,7 +96,8 @@ Examples:
   ast chat --workspace examples/project-overlay --mock
   ast chat --workspace examples/project-overlay --mock --agent cto
   ast chat --workspace examples/project-overlay --mock --mock-approval deploy
-  ast chat --workspace examples/project-overlay --mock --resume chat-<id>`
+  ast chat --workspace examples/project-overlay --mock --resume chat-<id>
+  ast chat --workspace examples/project-overlay --mock --resume`
 
 export interface ChatIo {
   writeStdout(text: string): void
@@ -120,6 +121,7 @@ interface ChatFlags {
   readonly kit: string | undefined
   readonly mock: boolean
   readonly resume: string | undefined
+  readonly resumePicker: boolean
   readonly timeoutMs: number | undefined
   readonly approvalTimeoutMs: number | undefined
   readonly delegateTimeoutMs: number | undefined
@@ -132,14 +134,21 @@ interface ChatFlags {
 }
 
 export function parseChatArgs(argv: string[]): ChatFlags {
+  const args = [...argv]
+  for (let index = 0; index < args.length; index += 1) {
+    if (args[index] === '--resume' && (index + 1 >= args.length || args[index + 1]?.startsWith('-') === true)) {
+      args[index] = '--resume-picker'
+    }
+  }
   const parsed = parseArgs({
-    args: argv,
+    args,
     options: {
       workspace: { type: 'string' },
       agent: { type: 'string' },
       kit: { type: 'string' },
       mock: { type: 'boolean' },
       resume: { type: 'string' },
+      'resume-picker': { type: 'boolean' },
       'timeout-ms': { type: 'string' },
       'approval-timeout-ms': { type: 'string' },
       'delegate-timeout-ms': { type: 'string' },
@@ -167,6 +176,7 @@ export function parseChatArgs(argv: string[]): ChatFlags {
     kit: parsed.values.kit,
     mock: parsed.values.mock === true,
     resume: parsed.values.resume,
+    resumePicker: parsed.values['resume-picker'] === true,
     timeoutMs: parsePositiveIntOption('timeout-ms', parsed.values['timeout-ms']),
     approvalTimeoutMs: parsePositiveIntOption('approval-timeout-ms', parsed.values['approval-timeout-ms']),
     delegateTimeoutMs: parseNonNegativeIntOption('delegate-timeout-ms', parsed.values['delegate-timeout-ms']),
@@ -361,7 +371,7 @@ export function buildChatRuntime(
   let session: ChatSession
   if (resumedSession === undefined) {
     session = sessionStore.create({ mode, activeAgent })
-    sessionStore.save(session)
+    if (!flags.resumePicker) sessionStore.save(session)
   } else {
     const normalized: ChatSession = {
       ...resumedSession,
@@ -448,6 +458,7 @@ export async function runChat(argv: string[], deps: ChatDeps = {}, io: ChatIo = 
       session={runtime.session}
       budgets={runtime.budgets}
       resumed={flags.resume !== undefined}
+      resumePicker={flags.resumePicker}
       mode={runtime.mode}
       model={runtime.model}
       version={cliVersion()}

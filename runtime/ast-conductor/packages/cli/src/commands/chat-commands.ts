@@ -24,10 +24,12 @@ import {
   type ChatMode,
   type ChatRunRecord,
   type ChatSession,
+  type ChatSessionSummary,
   type ChatUsageRecord,
   type ChatUsageState,
   type SessionStore,
 } from '../sessions/store.js'
+import { userTurnMessages, type UserTurn } from '../sessions/turns.js'
 import {
   formatRoleIndex,
   resolveRoleTarget,
@@ -146,6 +148,10 @@ export type ChatCommandEffect =
   | { readonly kind: 'open-model-picker' }
   /** Interactive UI opens the reasoning-effort picker. */
   | { readonly kind: 'open-effort-picker' }
+  /** Interactive UI opens the session picker with transcript previews. */
+  | { readonly kind: 'open-session-picker'; readonly sessions: readonly ChatSessionSummary[] }
+  /** Interactive UI opens the rewind picker with exchange previews. */
+  | { readonly kind: 'open-rewind-picker'; readonly turns: readonly UserTurn[] }
   | {
       readonly kind: 'set-session-options'
       /** `null` clears the override; undefined leaves it unchanged. */
@@ -465,17 +471,9 @@ function resumeResult(
   if (store === undefined) return unsupported(command, '当前上下文不支持恢复会话')
   if (args[0] === undefined) {
     try {
-      const sessions = store.list()
+      const sessions = store.list().filter((session) => session.id !== context.session.id)
       if (sessions.length === 0) return { command, kind: 'info', text: '没有可恢复的会话。' }
-      const lines = [`可恢复会话（${sessions.length}）：`]
-      for (const summary of sessions) {
-        const goal = summary.lastGoal !== null ? ` · ${truncate(summary.lastGoal.replace(/\s+/g, ' '), 60)}` : ''
-        lines.push(
-          `- ${summary.id} · ${formatTimestamp(summary.updatedAt)} · ${summary.messageCount} 条消息 · ${summary.runCount} 次运行${goal}`,
-        )
-      }
-      lines.push('用法：/resume <会话 id>')
-      return { command, kind: 'info', text: lines.join('\n') }
+      return { command, kind: 'info', text: '', effect: { kind: 'open-session-picker', sessions } }
     } catch (error) {
       return { command, kind: 'error', text: `读取会话列表失败：${formatErrorLine(error)}` }
     }
@@ -933,17 +931,6 @@ function monitorResult(command: string, context: ChatCommandContext): ChatComman
   return { command, kind: 'info', text: lines.join('\n') }
 }
 
-function userTurnMessages(session: ChatSession): readonly { readonly index: number; readonly text: string; readonly at: string }[] {
-  const turns: { index: number; text: string; at: string }[] = []
-  for (let index = 0; index < session.messages.length; index += 1) {
-    const message = session.messages[index]
-    if (message !== undefined && message.role === 'user') {
-      turns.push({ index, text: message.text, at: message.at })
-    }
-  }
-  return turns
-}
-
 function rewindResult(command: string, args: readonly string[], context: ChatCommandContext): ChatCommandResult {
   const turns = userTurnMessages(context.session)
   if (turns.length === 0) {
@@ -953,13 +940,7 @@ function rewindResult(command: string, args: readonly string[], context: ChatCom
     return { command, kind: 'error', text: `用法：/rewind [N] [${AST_ERROR_CODES.AST_SCHEMA_INVALID}]` }
   }
   if (args.length === 0) {
-    const lines = [`可回退对话（共 ${turns.length} 轮）：`]
-    turns.forEach((turn, offset) => {
-      const oneLine = turn.text.replace(/\s+/g, ' ').trim()
-      lines.push(`${offset + 1}. ${formatTimestamp(turn.at)} · ${truncate(oneLine, 80)}`)
-    })
-    lines.push('用法：/rewind <N> 回到第 N 轮之前（保留前 N-1 轮）；工作区文件不会回退。')
-    return { command, kind: 'info', text: lines.join('\n') }
+    return { command, kind: 'info', text: '', effect: { kind: 'open-rewind-picker', turns } }
   }
   if (context.sessionStore === undefined) {
     return unsupported(command, '当前上下文不支持回退会话')

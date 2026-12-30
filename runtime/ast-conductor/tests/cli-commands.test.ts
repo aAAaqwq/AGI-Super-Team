@@ -439,7 +439,58 @@ describe('ast sessions list', () => {
     expect(unknown.stderr()).toContain(CLI_ERROR_CODES.AST_UNKNOWN_COMMAND)
     const help = captureIo()
     expect(await runSessions(['--help'], { cwd: root, home: root }, help.io)).toBe(0)
-    expect(help.stdout()).toContain('Usage: ast sessions list')
+    expect(help.stdout()).toContain('ast sessions list [options]')
+    expect(help.stdout()).toContain('ast sessions show <session-id>')
+  })
+
+  it('previews a saved session in plain text and JSON', async () => {
+    const root = tempRoot()
+    const sessionsDir = join(root, 'sessions')
+    const store = new SessionStore(sessionsDir)
+    store.save(sampleSession())
+
+    const plain = captureIo()
+    expect(
+      await runSessions(
+        ['show', 'chat-list-test', '--workspace', exampleWorkspace, '--sessions-dir', sessionsDir],
+        { cwd: root, home: root },
+        plain.io,
+      ),
+    ).toBe(0)
+    expect(plain.stdout()).toContain('chat-list-test')
+    expect(plain.stdout()).toContain('你好')
+    expect(plain.stdout()).not.toMatch(ANSI_RE)
+
+    const jsonCapture = captureIo()
+    expect(
+      await runSessions(
+        ['show', 'chat-list-test', '--workspace', exampleWorkspace, '--sessions-dir', sessionsDir, '--json'],
+        { cwd: root, home: root },
+        jsonCapture.io,
+      ),
+    ).toBe(0)
+    expect(JSON.parse(jsonCapture.stdout())).toMatchObject({
+      ok: true,
+      session: { id: 'chat-list-test', messages: [{ text: '你好' }] },
+    })
+
+    const missingId = captureIo()
+    expect(await runSessions(['show'], { cwd: root, home: root }, missingId.io)).toBe(1)
+    expect(missingId.stderr()).toContain(AST_ERROR_CODES.AST_SCHEMA_INVALID)
+
+    const unknown = captureIo()
+    expect(
+      await runSessions(
+        ['show', 'chat-missing', '--workspace', exampleWorkspace, '--sessions-dir', sessionsDir, '--json'],
+        { cwd: root, home: root },
+        unknown.io,
+      ),
+    ).toBe(1)
+    expect(JSON.parse(unknown.stdout())).toMatchObject({ ok: false, error: { code: CLI_ERROR_CODES.AST_SESSION_NOT_FOUND } })
+
+    const help = captureIo()
+    expect(await runSessions(['show', '--help'], { cwd: root, home: root }, help.io)).toBe(0)
+    expect(help.stdout()).toContain('ast sessions show <session-id>')
   })
 })
 
@@ -451,7 +502,7 @@ describe('ast chat help and preconditions', () => {
     expect(capture.stdout()).not.toMatch(ANSI_RE)
     expect(capture.stdout()).toContain('Usage: ast chat [options]')
     expect(capture.stdout()).toContain('--mock')
-    expect(capture.stdout()).toContain('--resume <session-id>')
+    expect(capture.stdout()).toContain('--resume [session-id]')
     expect(capture.stdout()).toContain('--mock-approval <action>')
     expect(capture.stdout()).toContain('/route /team /monitor /context /cost /skills /memory /receipt')
     expect(capture.stdout()).toContain('/rewind [N]')
