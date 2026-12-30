@@ -38,7 +38,7 @@
   "version": 1,
   "contract": {
     "source": "agi-super-team",
-    "ref": "7d01b70012eb407d515c2f9440d160e4f905661e"
+    "ref": "26deb0262d3642dc69852066aca1d128c016dbe4"
   },
   "execution": {
     "executor": "dsh",
@@ -197,7 +197,7 @@ ast config validate                                # 配置/凭据/dsh 版本校
 ```bash
 export PATH="$HOME/.nvm/versions/node/v26.15.1/bin:$PATH"
 
-# 1) 只读检查 effective 配置（expected: applied；roles 14→15；skills 882→883）
+# 1) 只读检查 effective 配置（expected: applied；roles 14→15；skills 883→884）
 pnpm ast doctor --workspace examples/project-overlay --json
 
 # 2) 查看有效角色与技能白名单（ceo 的 optional 含 project:local-echo-skill）
@@ -212,10 +212,10 @@ pnpm ast run "梳理内部技术文档结构并给出技术方案" \
 pnpm demo:ast-run
 ```
 
-预期要点（当前 manifest：AGI commit `7d01b70012eb407d515c2f9440d160e4f905661e`）：
+预期要点（当前 manifest：AGI commit `26deb0262d3642dc69852066aca1d128c016dbe4`）：
 
-- canonical：roles 14 / skills 882，`contract_hash=d11105e4e784…`。
-- effective（project overlay）：roles 15 / skills 883，`contract_hash=4990bb00262c…`，`overlay_hash=1c30d40f967d…`。
+- canonical：roles 14 / skills 883，`contract_hash=f504c07577c7…`。
+- effective（project overlay）：roles 15 / skills 884，`contract_hash=0baec99ea65b…`，`overlay_hash=6d3d5b0b52ae…`。
 - ceo 白名单 15（14 canonical + 1 本地），cto 14；demo 回执 `skills_invoked=28`。
 - `ast doctor` 可能因缺少模型配置或 dsh 版本/`~/.dsh` profile 返回非零退出或警告；overlay 检查本身应为 `ok`。
 

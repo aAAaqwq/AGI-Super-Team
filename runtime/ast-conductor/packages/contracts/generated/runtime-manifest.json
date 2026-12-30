@@ -8,12 +8,12 @@
   "contract": "runtime-manifest",
   "source": {
     "repo": "AGI-Super-Team",
-    "commit": "7d01b70012eb407d515c2f9440d160e4f905661e"
+    "commit": "26deb0262d3642dc69852066aca1d128c016dbe4"
   },
-  "contract_hash": "d11105e4e784bf2a53547d16cd0d5326aa925963ccd4f494baaedbf85876eb91",
+  "contract_hash": "f504c07577c7501f1af81ca4c472ded16860fa49ce76e233059abc0ff751e7fa",
   "inventory": {
     "roles": 14,
-    "skills": 882,
+    "skills": 883,
     "managers": 11,
     "specialists": 92,
     "kits": 8
@@ -9184,6 +9184,15 @@
       "origin": "canonical"
     },
     {
+      "id": "multi-websearch",
+      "name": "multi-websearch",
+      "description": "Use for web search, online research, fact-checking, current docs, competitor research, and finding GitHub projects; routes configurable search APIs.",
+      "path": "skills/multi-websearch/SKILL.md",
+      "sha256": "163021f490c4ecdc39c8561647395c6f7dd106b15885fb1eb70d38cb29365407",
+      "bytes": 9669,
+      "origin": "canonical"
+    },
+    {
       "id": "multimodal-gen",
       "name": "multimodal-gen",
       "description": "多模态内容生成（图片、视频）。当用户需要生成图片、生成图像、生成视频、AI绘画、AI作图、画一张图、做个视频、文生图、文生视频时使用此技能。自动调用 multimodal-agent 进行生成。",
@@ -13794,7 +13803,7 @@
       },
       {
         "path": "config/team-manifest.json",
-        "sha256": "c07d747d41e557a9615ab9cc7bf9125b5b6d17f51fa30d45f45d5e94f870c0f5",
+        "sha256": "cb1ed1050d2ee1504eddec7beee259e99654d38b4f6fb0cabd1c1274b98f206d",
         "bytes": 30766
       },
       {
@@ -13803,7 +13812,7 @@
         "bytes": 5113
       }
     ],
-    "skills_hash": "f4f582dc425cbb108633e8c5e9027ccff97e2a4ec2333b3e54db10a71202d2cf",
+    "skills_hash": "88e920ec24f4bbf3645683daf466ceb7062736156473621dc307634092b7758e",
     "policy_hash": "4c0e73b90c52fefa6703268747d9116c75b404034cb95dfe5190b871364d6c5b"
   }
 }

@@ -143,7 +143,7 @@ describe('AST Conductor canary (CEO chatTurn -> ast_delegate -> Governor, mock o
     expect(report.manifest.sourceCommit).toBe(manifest.source.commit)
     expect(report.manifest.sourceCommit).toMatch(/^[0-9a-f]{40}$/)
     expect(report.manifest.roleCount).toBe(15)
-    expect(report.manifest.skillCount).toBe(883)
+    expect(report.manifest.skillCount).toBe(884)
 
     // Skill whitelist: each child task allowlist and observed skill call stays within its role manifest whitelist.
     expect(report.skills.passed).toBe(true)
