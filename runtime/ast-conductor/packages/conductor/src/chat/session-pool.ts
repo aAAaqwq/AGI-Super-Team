@@ -1,11 +1,14 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, statSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { homedir } from 'node:os'
+import { isAbsolute, join, resolve } from 'node:path'
 import { AST_ERROR_CODES, AstError, type RuntimeManifest } from '@ast/contracts'
 import { DELEGATE_TOKEN_ENV, DEFAULT_DELEGATE_TOOL_CALL_TIMEOUT_MS } from '@ast/runtime-dsh/delegate-mcp'
 import { PROFILE_NAME, initProfile } from '@ast/runtime-dsh/profile'
 import type { AstModelConfig } from '@ast/runtime-dsh/provider-config'
 import type { McpServerConfig } from '@ast/runtime-dsh/mcp-config'
+import { listScopedSkillFiles } from '@ast/runtime-dsh/skill-provider'
+import { flushEventLoop } from './async.js'
 import {
   DSH_SESSION_ERROR_CODES,
   DshSession,
@@ -199,6 +202,20 @@ function abortedError(reason: unknown, fallback = 'Session prompt aborted'): Dsh
   return new DshSessionError(DSH_SESSION_ERROR_CODES.AST_DSH_ABORTED, abortMessage(reason, fallback))
 }
 
+/** dsh freezes both registries at spawn. Only visible skills should trigger a resume. */
+function skillCatalogKey(projectRoot: string, role: string, userRoot: string): string {
+  const entries: string[] = []
+  for (const { id, file } of listScopedSkillFiles(projectRoot, role, userRoot)) {
+    try {
+      const stat = statSync(file, { bigint: true })
+      entries.push(`${id}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}:${stat.ino}`)
+    } catch {
+      entries.push(`${id}:missing`)
+    }
+  }
+  return `${projectRoot}\u0000${entries.join('\u0000')}`
+}
+
 /**
  * One live persistent dsh process for a (chatId, role). Serializes prompts,
  * forwards session events to per-prompt listeners and schedules idle recycling.
@@ -211,6 +228,7 @@ export class PooledRoleSession {
   private readonly recycleIdle: boolean
   private driver: DshSessionLike | undefined
   private alive = false
+  private catalogKey: string | undefined
   private startPromise: Promise<void> | undefined
   private forwarder: Promise<void> | undefined
   private queue: Promise<void> = Promise.resolve()
@@ -240,6 +258,10 @@ export class PooledRoleSession {
     return this.state.chatId
   }
 
+  get workspace(): string {
+    return this.state.workspace
+  }
+
   get dshHome(): string {
     return this.state.dshHome
   }
@@ -250,6 +272,11 @@ export class PooledRoleSession {
 
   isBusy(): boolean {
     return this.pendingPrompts > 0
+  }
+
+  /** True while the frozen local skill catalog matches the chat workspace. */
+  isCatalogCurrent(): boolean {
+    return this.catalogKey !== undefined && this.catalogKey === skillCatalogKey(this.state.workspace, this.roleId, this.pool.userRoot)
   }
 
   /** Start (or resume) the process eagerly so profile/resume failures are loud before prompting. */
@@ -264,6 +291,7 @@ export class PooledRoleSession {
 
   private async doStart(): Promise<void> {
     const resume = this.binding.restored || this.binding.prompted
+    const catalogKey = skillCatalogKey(this.state.workspace, this.roleId, this.pool.userRoot)
     let driver: DshSessionLike
     try {
       driver = this.pool.createDriver(this.state, this.roleId, this.binding.sessionId, resume)
@@ -289,6 +317,7 @@ export class PooledRoleSession {
       throw new DshSessionError(DSH_SESSION_ERROR_CODES.AST_DSH_CLOSED, 'Session was closed while starting')
     }
     this.alive = true
+    this.catalogKey = catalogKey
     if (resume && this.state.workspaceChanged === true && driver.setWorkingDirectory !== undefined) {
       try {
         await driver.setWorkingDirectory(this.state.workspace)
@@ -348,6 +377,12 @@ export class PooledRoleSession {
       if (isSignalAborted(dshOptions.signal)) {
         throw abortedError(dshOptions.signal?.reason)
       }
+      if (this.alive && !this.isCatalogCurrent()) {
+        await this.recycleDriver()
+        if (isSignalAborted(dshOptions.signal)) {
+          throw abortedError(dshOptions.signal?.reason)
+        }
+      }
       await this.ensureStarted()
       if (isSignalAborted(dshOptions.signal)) {
         throw abortedError(dshOptions.signal?.reason)
@@ -367,7 +402,11 @@ export class PooledRoleSession {
       try {
         return await driver.prompt(input, dshOptions)
       } finally {
-        if (listener !== undefined) this.listeners.delete(listener)
+        if (listener !== undefined) {
+          // The driver may resolve with tool/usage events still in the forwarder's queue.
+          await flushEventLoop()
+          this.listeners.delete(listener)
+        }
       }
     } catch (error) {
       if (this.alive) {
@@ -444,11 +483,30 @@ export class PooledRoleSession {
 
   private markDead(): void {
     this.alive = false
+    this.catalogKey = undefined
     this.clearIdleTimer()
     const driver = this.driver
     this.driver = undefined
     this.pool.notifyClosed(this.state, this.roleId, this)
     if (driver !== undefined) void driver.close().catch(() => {})
+  }
+
+  /**
+   * Close the current driver between turns so the next start resumes the same
+   * session with a refreshed skill catalog. The pool's live binding is kept.
+   */
+  private async recycleDriver(): Promise<void> {
+    this.clearIdleTimer()
+    this.alive = false
+    this.catalogKey = undefined
+    const driver = this.driver
+    this.driver = undefined
+    if (driver === undefined) return
+    try {
+      await driver.close()
+    } catch {
+      // Best-effort; ensureStarted spawns a fresh driver on resume.
+    }
   }
 
   /** Refresh the idle deadline after a prompt/acquire. */
@@ -474,6 +532,7 @@ export class PooledRoleSession {
 
 export class SessionPool {
   readonly manifest: RuntimeManifest
+  readonly userRoot: string
   private readonly dsh: ChatDshRuntimeOptions | undefined
   private readonly defaultWorkspace: string
   private readonly idleTtlMs: number
@@ -493,6 +552,9 @@ export class SessionPool {
   constructor(options: SessionPoolOptions) {
     this.manifest = options.manifest
     this.dsh = options.dsh
+    // dsh's isolated HOME cannot locate personal skills; pin the host home across /cwd.
+    const userRoot = options.dsh?.env?.AST_USER_ROOT
+    this.userRoot = userRoot && isAbsolute(userRoot) ? userRoot : homedir()
     this.defaultWorkspace = options.defaultWorkspace ?? process.cwd()
     const idleTtlMs = options.idleTtlMs ?? DEFAULT_IDLE_SESSION_TTL_MS
     if (!Number.isFinite(idleTtlMs) || idleTtlMs < 0) {
@@ -534,6 +596,12 @@ export class SessionPool {
 
   get approvalEnabled(): boolean {
     return this.dsh?.approvalHandler !== undefined
+  }
+
+  /** Stored dsh permission preset for the chat (including presets set before acquire). */
+  permissionMode(chatId: string): string | undefined {
+    this.assertChatId(chatId)
+    return this.chatConfigs.get(chatId)?.permissionMode
   }
 
   /** Current per-role dsh session ids for a chat (persist as ChatSession.agentSessions). */
@@ -781,22 +849,39 @@ export class SessionPool {
       throw new ChatRuntimeError('AST_EXECUTOR_CANCELLED', abortMessage(options.signal?.reason, 'Session acquire cancelled'))
     }
     const state = this.ensureChatState(chatId, options.workspace)
-    const existing = state.live.get(role)
-    if (existing !== undefined) {
-      if (existing.isAlive()) {
-        existing.touch()
-        return existing
-      }
-      state.live.delete(role)
-    }
     const key = `${chatId}\u0000${role}`
     const pendingAcquire = this.acquiring.get(key)
     if (pendingAcquire !== undefined) return pendingAcquire
-    const promise = this.acquireNewSession(state, role, options).finally(() => {
+    const existing = state.live.get(role)
+    if (existing !== undefined && existing.isAlive()) {
+      if (existing.isCatalogCurrent()) {
+        existing.touch()
+        return existing
+      }
+      // Never terminate a process with an active prompt; defer the recycle.
+      if (existing.isBusy()) {
+        existing.touch()
+        return existing
+      }
+    }
+    const promise = this.recycleAndAcquire(state, role, existing, options).finally(() => {
       if (this.acquiring.get(key) === promise) this.acquiring.delete(key)
     })
     this.acquiring.set(key, promise)
     return promise
+  }
+
+  private async recycleAndAcquire(
+    state: ChatState,
+    role: string,
+    existing: PooledRoleSession | undefined,
+    options: { readonly workspace?: string | undefined; readonly signal?: AbortSignal | undefined },
+  ): Promise<PooledRoleSession> {
+    if (existing !== undefined) {
+      if (state.live.get(role) === existing) state.live.delete(role)
+      if (existing.isAlive()) await existing.close()
+    }
+    return this.acquireNewSession(state, role, options)
   }
 
   private async acquireNewSession(
@@ -851,7 +936,13 @@ export class SessionPool {
       )
     }
     const target = role === this.coordinatorId ? this.delegateTarget?.(state.chatId) : undefined
-    const env: Record<string, string | undefined> = { ...(dsh.env ?? {}) }
+    // Always pin the project root to the chat workspace so /cwd moves the
+    // skill/guard discovery root on resume instead of reusing a stale env.
+    const env: Record<string, string | undefined> = {
+      ...(dsh.env ?? {}),
+      AST_PROJECT_ROOT: state.workspace,
+      AST_USER_ROOT: this.userRoot,
+    }
     if (target !== undefined) env[DELEGATE_TOKEN_ENV] = target.token
     const delegateMcp =
       target === undefined

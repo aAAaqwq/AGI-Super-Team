@@ -42,7 +42,7 @@ import {
   normalizePermissionMode,
 } from '../ui/permission-modes.js'
 import { loadMcpServers } from '@ast/runtime-dsh/mcp-config'
-import { listLocalSkillIds } from '@ast/runtime-dsh/skill-provider'
+import { listScopedSkillIds } from '@ast/runtime-dsh/skill-provider'
 import { resolveConfigTarget, setModelConfigValue } from './config-store.js'
 import { buildDoctorReport, renderDoctorReport, type PartialDoctorDeps } from './doctor.js'
 import { copyAssistantReply } from './chat-copy.js'
@@ -1181,7 +1181,7 @@ export async function executeSlashCommand(
     case 'skills': {
       const run = lastRun(context.session)
       const tasks = run?.tasks ?? []
-      const local = listLocalSkillIds(workspaceOf(context))
+      const local = listScopedSkillIds(workspaceOf(context), context.session.activeAgent ?? 'ceo', homeOf(context))
       const localLine = local.length > 0 ? [`本地 skills：${local.join(', ')}`] : []
       if (tasks.length === 0) {
         return { command: '/skills', kind: 'info', text: [...formatSkillsUsageLines(tasks), ...localLine].join('\n') }

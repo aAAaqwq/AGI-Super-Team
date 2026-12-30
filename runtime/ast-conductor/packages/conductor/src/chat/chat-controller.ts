@@ -19,7 +19,7 @@ import {
 } from '../run/receipt.js'
 import { RunRecorder } from '../run/recorder.js'
 import type { RunStore } from '../run/store.js'
-import { flushEventLoop } from './async.js'
+import { SkillLearning, type SkillLearningOptions } from './skill-learning.js'
 import { runDelegateToolCall } from './delegate-turn.js'
 import { formatMemoryRecallBlock, projectIdForWorkspace } from './memory-context.js'
 import {
@@ -53,6 +53,7 @@ export interface DelegateServerRuntimeOptions {
 }
 
 export interface ConductorChatOptions {
+  readonly skillLearning?: SkillLearningOptions
   readonly dsh?: ChatDshRuntimeOptions | undefined
   readonly sessionPool?: SessionPool | undefined
   readonly idleTtlMs?: number | undefined
@@ -86,6 +87,7 @@ export class ChatController {
   private readonly defaultWorkspace: string
   private readonly options: ConductorChatOptions
   private readonly memory: ConductorMemoryAdapter | undefined
+  private readonly learning?: SkillLearning
   private readonly pool: SessionPool
   private readonly delegateServers = new Map<string, DelegateServer>()
   private readonly delegateStarting = new Map<string, Promise<DelegateServer>>()
@@ -103,6 +105,7 @@ export class ChatController {
     this.defaultWorkspace = options.workspace ?? process.cwd()
     this.options = options.options ?? {}
     this.memory = options.memory
+    if (this.options.skillLearning) this.learning = new SkillLearning(this.options.skillLearning, this.manifest)
     this.pool =
       this.options.sessionPool ??
       new SessionPool({
@@ -136,12 +139,14 @@ export class ChatController {
   /** Change the chat's dsh permission preset; applies live and to future role sessions. */
   async setPermissionMode(chatId: string, preset: string): Promise<void> {
     assertSafeChatId(chatId)
+    if (preset.trim() === 'read-only') this.learning?.reset(chatId)
     await this.pool.setPermissionMode(chatId, preset)
   }
 
   /** Switch the chat's working directory; applies to live role sessions and the active turn. */
   async setWorkspace(chatId: string, workspace: string): Promise<string> {
     assertSafeChatId(chatId)
+    this.learning?.reset(chatId)
     const resolved = await this.pool.setWorkspace(chatId, workspace)
     const turn = this.activeTurns.get(chatId)
     if (turn !== undefined) turn.workspace = resolved
@@ -150,6 +155,7 @@ export class ChatController {
 
   /** Drop a chat's live processes and session bindings (conversation rewind). */
   async resetChat(chatId: string): Promise<void> {
+    this.learning?.reset(chatId)
     const turn = this.activeTurns.get(chatId)
     if (turn !== undefined) {
       this.cancelTurn(turn.runId, 'chat rewind')
@@ -246,7 +252,7 @@ export class ChatController {
     const server = this.delegateServers.get(chatId)
     this.delegateServers.delete(chatId)
     if (server !== undefined) await server.close().catch(() => {})
-    await this.pool.closeChat(chatId)
+    await Promise.all([this.pool.closeChat(chatId), this.learning?.drain(chatId)])
     this.knownChats.delete(chatId)
     this.clearMemoryInjection(chatId)
   }
@@ -310,7 +316,7 @@ export class ChatController {
         this.pool.restoreAgentSessions(input.chatId, input.agentSessions)
       }
       if (typeof input.permissionMode === 'string' && input.permissionMode.trim().length > 0) {
-        await this.pool.setPermissionMode(input.chatId, input.permissionMode.trim())
+        await this.setPermissionMode(input.chatId, input.permissionMode.trim())
         this.throwIfCancelled(turn)
       }
       await this.pool.configureChat(input.chatId, {
@@ -340,11 +346,14 @@ export class ChatController {
         signal: linked.signal,
       })
       turn.session = session
+      turn.workspace = session.workspace
       if (linked.signal.aborted) {
         await session.cancel(turn.cancelReason ?? 'Chat turn cancelled').catch(() => {})
       }
       this.throwIfCancelled(turn)
 
+      const learning = this.pool.permissionMode(input.chatId) === 'read-only'
+        ? undefined : this.learning?.begin(input, session.workspace, agent)
       const message = input.message.trim()
       const memoryBlock = await this.memoryBlockFor(turn, agent)
       const handover = typeof input.handover === 'string' ? input.handover : ''
@@ -355,18 +364,21 @@ export class ChatController {
         signal: linked.signal,
         ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
         onEvent: (event) => {
+          learning?.observe(event)
           this.emitSessionEvent(turn, event, (text) => {
             streamedText += text
           })
         },
       })
-      await flushEventLoop()
       await waitForChildren(turn)
       this.throwIfCancelled(turn)
 
       const text = promptResult.text.trim().length > 0 ? promptResult.text : streamedText
       await this.captureTurnMemory(turn, message, text)
-      return this.completeSuccess(turn, text)
+      this.throwIfCancelled(turn)
+      const result = this.completeSuccess(turn, text)
+      learning?.finish(result)
+      return result
     } catch (error) {
       if (turn.terminal) throw error
       const cancelled =

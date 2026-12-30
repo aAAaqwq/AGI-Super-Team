@@ -27,9 +27,9 @@ Usage:
                    [--timeout-ms <ms>] [--manifest <path>] [--runs-dir <dir>]
   ast receipts show <run-id> [--workspace <dir>] [--runs-dir <dir>] [--json]
   ast memory review [--workspace <dir>] [--manifest <path>] [--json]
-  ast skills list|add|remove ... [--workspace <dir>] [--json]
+  ast skills list|add|remove|pin|unpin|curate|restore ... [--scope user|project] [--json]
   ast mcp list|add|remove ... [--workspace <dir>] [--json]
-  ast config [<subcommand>] [--scope user|project] [--workspace <dir>] [--json]
+  ast config [<subcommand>] [--scope user|project|local] [--workspace <dir>] [--json]
   ast configure [--scope user|project] [--workspace <dir>] [--json]
   ast doctor [--json] [--strict] [--init-profile]
   ast update [--check] [--json]
@@ -43,7 +43,7 @@ Commands:
   run        One-shot run: CEO chatTurn -> delegations -> receipt
   receipts   Show a persisted run receipt (ast receipts show <run-id>)
   memory     List candidate memories awaiting review (Phase E seam)
-  skills     List role skill whitelists; add/remove project-local skills
+  skills     List, add, protect, curate or restore user and project skills
   mcp        List/add/remove MCP servers (~/.ast/mcp.json or .ast/mcp.json)
   config     Model config: guided setup, list/show, get, set, unset, patch, file,
              schema, validate (writes ~/.ast/config.json or project .ast/config.json)

@@ -2,6 +2,7 @@ import { homedir } from 'node:os'
 import { parseArgs } from 'node:util'
 import { render } from 'ink'
 import {
+  createChatClient,
   createConductor,
   DEFAULT_IDLE_SESSION_TTL_MS,
   type Conductor,
@@ -314,6 +315,9 @@ export function buildChatRuntime(
       requireCredentials: true,
     })
     const modelConfig = loadedConfig.config
+    const skillLearning = {
+      home, env, client: createChatClient({ ...modelConfig, env, retry: { maxRetries: 0 } }),
+    }
     model = modelConfig.defaultModel
     const mcpServers = loadMcpServers({ workspace: context.effectiveWorkspace, home, env }).servers
     const profile = context.projectConfig?.execution.profile ?? DEFAULT_PROFILE_NAME
@@ -334,9 +338,10 @@ export function buildChatRuntime(
       workspace: context.effectiveWorkspace,
       model: modelConfig.defaultModel,
       chat: {
+        skillLearning,
         dsh: {
           modelConfig,
-          env,
+          env: { ...env, AST_USER_ROOT: home },
           profile,
           approvalHandler: broker.approvalHandler,
           ...(Object.keys(mcpServers).length > 0 ? { mcpServers } : {}),

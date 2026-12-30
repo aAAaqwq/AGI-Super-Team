@@ -1,4 +1,7 @@
 export * from './llm/client.js'
+export { changeLocalSkill, localSkillsRoot, LOCAL_SKILL_NAME_RE, readRegistry } from './skills/local.js'
+export * from './skills/settings.js'
+export { curateSkills, setSkillState } from './skills/maintenance.js'
 export * from './api/events.js'
 export * from './api/index.js'
 export {

@@ -3,7 +3,7 @@
  *
  * This module is intentionally dependency-free: it only uses Node builtins and
  * the shared YAML serializer from `./presets.js`. It is the single place that
- * turns `~/.ast/config.json` / `.ast/config.json` into:
+ * turns `~/.ast/config.json` / `.ast/config.json` / `.ast/config.local.json` into:
  *   - a validated `AstModelConfig` (key env NAME only — never a key value),
  *   - the per-role model id (`roleModels[role] ?? defaultModel`, no silent
  *     model substitution),
@@ -113,7 +113,7 @@ export interface AstModelConfig {
   readonly models?: Readonly<Record<string, AstModelProfile>>
 }
 
-export type ConfigSourceLabel = 'home' | 'project' | 'env'
+export type ConfigSourceLabel = 'home' | 'project' | 'local' | 'env'
 
 export interface LoadAstModelConfigOptions {
   readonly cwd?: string
@@ -131,10 +131,19 @@ export interface LoadedAstModelConfig {
   readonly displayPaths: readonly string[]
 }
 
-const CONFIG_SOURCE_LABELS: Record<ConfigSourceLabel, string> = {
+export const CONFIG_SOURCE_LABELS: Record<ConfigSourceLabel, string> = {
   home: '~/.ast/config.json',
   project: '.ast/config.json',
+  local: '.ast/config.local.json',
   env: 'AST_CONFIG',
+}
+
+export function configFiles(cwd: string, home: string, explicit?: string): { path: string; source: ConfigSourceLabel }[] {
+  if (explicit) return [{ path: resolve(cwd, explicit), source: 'env' }]
+  const personal = { path: join(home, '.ast', 'config.json'), source: 'home' as const }
+  if (resolve(cwd) === resolve(home)) return [personal]
+  return [personal, { path: join(cwd, CONFIG_SOURCE_LABELS.project), source: 'project' },
+    { path: join(cwd, CONFIG_SOURCE_LABELS.local), source: 'local' }]
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -442,13 +451,7 @@ export function loadAstModelConfig(options: LoadAstModelConfigOptions = {}): Loa
   const env = options.env ?? process.env
   const explicit = options.configPath ?? env.AST_CONFIG?.trim()
 
-  const candidates: Array<{ path: string; source: ConfigSourceLabel }> = []
-  if (explicit !== undefined && explicit.length > 0) {
-    candidates.push({ path: resolve(cwd, explicit), source: 'env' })
-  } else {
-    candidates.push({ path: join(home, '.ast', 'config.json'), source: 'home' })
-    candidates.push({ path: join(cwd, '.ast', 'config.json'), source: 'project' })
-  }
+  const candidates = configFiles(cwd, home, explicit)
 
   const found = candidates.filter((candidate) => existsSync(candidate.path))
   if (found.length === 0) {
@@ -464,7 +467,9 @@ export function loadAstModelConfig(options: LoadAstModelConfigOptions = {}): Loa
   const sources: ConfigSourceLabel[] = []
   const displayPaths: string[] = []
   for (const candidate of found) {
-    configs.push(readConfigFile(candidate.path, candidate.source))
+    const partial = readConfigFile(candidate.path, candidate.source)
+    if (candidate.source === 'local' && Object.keys(partial).length === 0) continue
+    configs.push(partial)
     sources.push(candidate.source)
     displayPaths.push(CONFIG_SOURCE_LABELS[candidate.source])
   }

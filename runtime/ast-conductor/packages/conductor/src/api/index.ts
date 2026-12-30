@@ -293,15 +293,11 @@ class ConductorImpl implements Conductor {
   }
 
   async setPermissionMode(chatId: string, preset: string): Promise<void> {
-    if (this.chatController === undefined) return
-    await this.chatController.setPermissionMode(chatId, preset)
+    await this.getChatController().setPermissionMode(chatId, preset)
   }
 
   async setWorkspace(chatId: string, workspace: string): Promise<string> {
-    if (this.chatController === undefined) {
-      throw new AstError(AST_ERROR_CODES.AST_SCHEMA_INVALID, 'chat controller is not configured')
-    }
-    return await this.chatController.setWorkspace(chatId, workspace)
+    return await this.getChatController().setWorkspace(chatId, workspace)
   }
 
   async resetChat(chatId: string): Promise<void> {

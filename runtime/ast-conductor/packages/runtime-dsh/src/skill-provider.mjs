@@ -18,8 +18,9 @@
  */
 
 import { createHash } from 'node:crypto'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -62,50 +63,105 @@ const SHA256_HEX_RE = /^[0-9a-f]{64}$/
 const DSH_SKILL_NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 const SAFE_RELATIVE_PATH_RE =
   /^(?!\/)(?!~)(?![A-Za-z]:)(?!.*\\)(?!.*(?:^|\/)\.\.(?:\/|$))(?!.*(?:^|\/)\.(?:\/|$))[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*$/
-const NAMESPACED_SKILL_ID_RE = /^(project|local):([a-z0-9]+(?:[-_][a-z0-9]+)*)$/
+const NAMESPACED_SKILL_ID_RE = /^(project|local|user):([a-z0-9]+(?:[-_][a-z0-9]+)*)$/
 const LOCAL_SKILL_DIR = '.ast/skills'
+const REGISTRY_PATH = '.ast/skills.json'
 
-/**
- * Namespaced ids for user-added project skills under `<projectRoot>/.ast/skills/<name>/SKILL.md`.
- * Every role may load them; they supplement the manifest whitelist (additive only).
- */
-export function localSkillsConfigPath(projectRoot) {
-  return join(projectRoot, '.ast', 'skills.json')
+export function localSkillsConfigPath(root) {
+  return join(root, REGISTRY_PATH)
 }
 
-/** Read the enabled project-local skill ids recorded in `.ast/skills.json`. */
-export function enabledLocalSkillIds(projectRoot) {
-  if (typeof projectRoot !== 'string' || projectRoot.length === 0) return []
-  let raw
+function physicalRoot(root) {
   try {
-    raw = JSON.parse(readFileSync(localSkillsConfigPath(projectRoot), 'utf8'))
+    return realpathSync(root)
   } catch {
-    return []
+    return resolve(root)
   }
-  const enabled = Array.isArray(raw?.enabled) ? raw.enabled : []
-  return [...new Set(
-    enabled
-      .filter((id) => typeof id === 'string' && id.trim().length > 0)
-      .map((id) => (id.startsWith('local:') ? id : `local:${id.trim()}`)),
-  )]
 }
 
-/**
- * Enabled project-local skill ids that exist under `<projectRoot>/.ast/skills/<name>/SKILL.md`.
- * Only skills registered via `ast skills add` (`.ast/skills.json`) are auto-exposed to roles.
- */
-export function listLocalSkillIds(projectRoot) {
-  if (typeof projectRoot !== 'string' || projectRoot.length === 0) return []
-  const base = join(projectRoot, LOCAL_SKILL_DIR)
-  const ids = []
-  for (const id of enabledLocalSkillIds(projectRoot)) {
-    const bare = id.slice('local:'.length)
-    if (!/^[a-z0-9]+(?:[-_][a-z0-9]+)*$/.test(bare)) continue
-    if (!existsSync(join(base, bare, 'SKILL.md'))) continue
-    ids.push(id)
+// A registry or body must not redirect through a link, even to another file under the same root.
+function isPhysicalFile(root, path) {
+  try {
+    const parts = path.split('/')
+    let dir = root
+    for (const part of parts.slice(0, -1)) {
+      dir = join(dir, part)
+      if (!lstatSync(dir).isDirectory()) return false
+    }
+    const stat = lstatSync(join(root, path))
+    return stat.isFile() && stat.nlink === 1
+  } catch {
+    return false
   }
-  ids.sort()
-  return ids
+}
+
+function resolveUserRoot(explicit, env = process.env) {
+  const home = explicit ?? env.AST_USER_ROOT
+  return typeof home === 'string' && isAbsolute(home) ? home : homedir()
+}
+
+/** Manual additions are shared; automatic ones stay within their originating role. */
+export function parseLocalSkillRegistry(raw) {
+  if (!isPlainObject(raw) || !Array.isArray(raw.enabled) || !raw.enabled.every((id) => typeof id === 'string' && id.trim())) {
+    throw new Error('Invalid .ast/skills.json')
+  }
+  const learnedBy = raw.learnedBy === undefined ? {} : raw.learnedBy
+  if (!isPlainObject(learnedBy) || !Object.values(learnedBy).every((role) => typeof role === 'string' && role.trim())) {
+    throw new Error('Invalid .ast/skills.json learnedBy')
+  }
+  const enabled = [...new Set(raw.enabled.map((id) => id.startsWith('local:') ? id : `local:${id.trim()}`))]
+  const visible = (id, role) => role === undefined || learnedBy[id] === undefined || learnedBy[id] === role
+  return { enabled, visible, learnedBy }
+}
+
+export function localSkillCatalog(projectRoot) {
+  if (!isPhysicalFile(projectRoot, REGISTRY_PATH)) return parseLocalSkillRegistry({ enabled: [] })
+  try {
+    return parseLocalSkillRegistry(JSON.parse(readFileSync(localSkillsConfigPath(projectRoot), 'utf8')))
+  } catch {
+    // Unreadable or malformed ownership must never widen access.
+    return parseLocalSkillRegistry({ enabled: [] })
+  }
+}
+
+export function enabledLocalSkillIds(projectRoot, role) {
+  if (typeof projectRoot !== 'string' || projectRoot.length === 0) return []
+  const catalog = localSkillCatalog(projectRoot)
+  return catalog.enabled.filter((id) => catalog.visible(id, role))
+}
+
+function localSkillPath(name) {
+  return `${LOCAL_SKILL_DIR}/${name}/SKILL.md`
+}
+
+function registeredSkillFiles(root, role, scope) {
+  if (typeof root !== 'string' || root.length === 0) return []
+  const catalog = localSkillCatalog(root)
+  const files = []
+  for (const id of [...catalog.enabled].sort()) {
+    const match = NAMESPACED_SKILL_ID_RE.exec(id)
+    if (!match || match[1] !== 'local' || !catalog.visible(id, role)) continue
+    const path = localSkillPath(match[2])
+    if (!isPhysicalFile(root, path)) continue
+    // Ownership is always keyed by the on-disk local: id, not the public user: alias.
+    files.push({ id: `${scope}:${match[2]}`, file: join(root, path), visible: (owner) => catalog.visible(id, owner) })
+  }
+  return files
+}
+
+export function listLocalSkillIds(root, role) {
+  return registeredSkillFiles(root, role, 'local').map(({ id }) => id)
+}
+
+export function listScopedSkillFiles(projectRoot, role, home) {
+  const userRoot = resolveUserRoot(home)
+  const personal = registeredSkillFiles(userRoot, role, 'user')
+  if (physicalRoot(projectRoot) === physicalRoot(userRoot)) return personal
+  return [...registeredSkillFiles(projectRoot, role, 'local'), ...personal]
+}
+
+export function listScopedSkillIds(projectRoot, role, home = homedir()) {
+  return listScopedSkillFiles(projectRoot, role, home).map(({ id }) => id)
 }
 
 /** Fail-loud error carrying a stable AST error code (same shape as @ast/contracts AstError). */
@@ -202,6 +258,9 @@ export function assertManifestShape(manifest) {
   for (const entry of manifest.skills) {
     if (!isPlainObject(entry) || typeof entry.id !== 'string' || entry.id.length === 0) {
       throw new SkillProviderError(SKILL_ERROR_CODES.MANIFEST_INVALID, 'manifest skill entry is missing a string id')
+    }
+    if (entry.id.startsWith('user:')) {
+      throw new SkillProviderError(SKILL_ERROR_CODES.MANIFEST_INVALID, 'Only the personal skill registry can define user: IDs')
     }
     if (typeof entry.path !== 'string' || !isSafeRelativePath(entry.path)) {
       throw new SkillProviderError(
@@ -329,8 +388,8 @@ export function hashSkillContent(relativePath, content) {
 
 /**
  * Map a manifest skill id to a dsh-valid kebab-case skill name.
- * Namespaced local ids (`project:foo` / `local:foo`) become `project-foo` /
- * `local-foo`; collisions are rejected by the allowlist builder.
+ * Namespaced IDs such as `user:team_notes` become `user-team-notes`;
+ * collisions are rejected by the allowlist builder.
  * @param {string} skillId
  */
 export function toDshSkillName(skillId) {
@@ -445,7 +504,7 @@ function assertRoleSkillConfigMatchesManifest(manifestRoleEntry, config, roleId,
   }
 }
 
-function discoverLocalSkill(skillId, projectRoot) {
+function discoverLocalSkill(skillId, projectRoot, registeredFile) {
   const match = NAMESPACED_SKILL_ID_RE.exec(skillId)
   if (match === null) {
     throw new SkillProviderError(SKILL_ERROR_CODES.SKILL_MISSING, `Skill ${skillId} is not in the manifest`, {
@@ -454,15 +513,19 @@ function discoverLocalSkill(skillId, projectRoot) {
   }
   const namespace = match[1]
   const bare = match[2]
-  const relativePath = `${LOCAL_SKILL_DIR}/${bare}/SKILL.md`
-  const absolutePath = join(projectRoot, '.ast', 'skills', bare, 'SKILL.md')
+  const relativePath = localSkillPath(bare)
+  // Only legacy project: bindings can refer to a file outside the registries.
+  if (namespace !== 'project' && registeredFile === undefined) {
+    throw new SkillProviderError(SKILL_ERROR_CODES.SKILL_NOT_ALLOWED, `Skill ${skillId} is not enabled for this role`)
+  }
+  const absolutePath = registeredFile ?? join(projectRoot, relativePath)
   let bytes
   try {
     bytes = readFileSync(absolutePath)
   } catch {
     throw new SkillProviderError(
       SKILL_ERROR_CODES.SKILL_MISSING,
-      `Local skill ${skillId} is not present at ${relativePath} under the project root`,
+      `Skill ${skillId} is not present at ${relativePath} under its root`,
       { skill: skillId, path: relativePath },
     )
   }
@@ -472,7 +535,7 @@ function discoverLocalSkill(skillId, projectRoot) {
   const description =
     typeof frontmatter.description === 'string' && frontmatter.description.length > 0
       ? frontmatter.description
-      : (firstParagraph(markdown) ?? `Project-local skill ${bare}`)
+      : (firstParagraph(markdown) ?? `Skill ${skillId}`)
   return {
     id: skillId,
     name,
@@ -485,7 +548,8 @@ function discoverLocalSkill(skillId, projectRoot) {
 }
 
 function toAllowedSkill(entry, tier, projectRoot) {
-  const base = entry.path.startsWith('.ast/') || entry.origin === 'project' || entry.origin === 'local' ? 'project' : 'agi'
+  const projectLocal = entry.path.startsWith('.ast/') || entry.origin === 'project' || entry.origin === 'local'
+  const base = entry.id.startsWith('user:') ? 'user' : projectLocal ? 'project' : 'agi'
   if (base === 'project' && (typeof projectRoot !== 'string' || projectRoot.length === 0)) {
     throw new SkillProviderError(
       SKILL_ERROR_CODES.SCHEMA_INVALID,
@@ -522,6 +586,7 @@ function toAllowedSkill(entry, tier, projectRoot) {
  *   skills?: Record<string, unknown>,
  *   layer?: string,
  *   projectRoot?: string,
+ *   userRoot?: string,
  *   agiRoot?: string,
  * }} input
  */
@@ -555,7 +620,10 @@ export function buildAllowedSkills(input) {
     }
     config = normalizeRoleSkills(roleEntry.skills)
   }
-  const localSkillIds = listLocalSkillIds(projectRoot).filter(
+  const registeredFiles = new Map(
+    listScopedSkillFiles(projectRoot, roleId, input.userRoot).map(({ id, file }) => [id, file]),
+  )
+  const localSkillIds = [...registeredFiles.keys()].filter(
     (id) => !config.required.includes(id) && !config.optional.includes(id) && !config.harness_specific.includes(id),
   )
   if (localSkillIds.length > 0) {
@@ -572,7 +640,7 @@ export function buildAllowedSkills(input) {
       let entry = byId.get(skillId)
       if (entry === undefined) {
         if (NAMESPACED_SKILL_ID_RE.test(skillId)) {
-          entry = discoverLocalSkill(skillId, projectRoot)
+          entry = discoverLocalSkill(skillId, projectRoot, registeredFiles.get(skillId))
           byId.set(skillId, entry)
         } else {
           throw new SkillProviderError(
@@ -619,6 +687,7 @@ export function buildAllowedSkills(input) {
  *   skill: Record<string, any>,
  *   agiRoot: string,
  *   projectRoot?: string,
+ *   userRoot?: string,
  *   signal?: AbortSignal,
  *   readFileImpl?: (path: string) => Promise<string | Uint8Array>,
  * }} input
@@ -639,7 +708,8 @@ export async function readSkillBody(input) {
       { skill: skill.skill_id, path: skill.path },
     )
   }
-  const base = skill.base === 'project' ? input.projectRoot : input.agiRoot
+  const base = skill.base === 'user' ? resolveUserRoot(input.userRoot)
+    : skill.base === 'project' ? input.projectRoot : input.agiRoot
   if (typeof base !== 'string' || base.length === 0) {
     throw new SkillProviderError(
       SKILL_ERROR_CODES.SCHEMA_INVALID,
@@ -658,6 +728,12 @@ export async function readSkillBody(input) {
     )
   }
 
+  if (skill.base === 'user') {
+    const match = NAMESPACED_SKILL_ID_RE.exec(skill.skill_id)
+    if (match?.[1] !== 'user' || skill.path !== localSkillPath(match[2]) || !isPhysicalFile(root, skill.path)) {
+      throw new SkillProviderError(SKILL_ERROR_CODES.ABSOLUTE_PATH_FORBIDDEN, `Unsafe personal skill path: ${skill.path}`)
+    }
+  }
   const reader = input.readFileImpl ?? ((path) => readFile(path))
   let rawBytes
   try {
@@ -702,6 +778,7 @@ export async function readSkillBody(input) {
  *   manifestPath?: string,
  *   agiRoot?: string,
  *   projectRoot?: string,
+ *   userRoot?: string,
  *   role: string,
  *   preset?: string,
  *   skills?: Record<string, unknown>,
@@ -731,7 +808,9 @@ export function createRoleSkillProvider(options) {
     ...(effectiveManifestPath !== undefined ? { manifestPath: effectiveManifestPath } : {}),
     ...(options.env !== undefined ? { env: options.env } : {}),
   })
-  const projectRoot = options.projectRoot ?? options.env?.AST_PROJECT_ROOT ?? process.cwd()
+  const env = options.env ?? process.env
+  const projectRoot = options.projectRoot ?? env.AST_PROJECT_ROOT ?? process.cwd()
+  const userRoot = resolveUserRoot(options.userRoot, env)
   const providerName = options.providerName ?? SKILL_PROVIDER_NAME
   const layer = options.layer ?? DEFAULT_SKILL_LAYER
   const allowedSkills = buildAllowedSkills({
@@ -740,6 +819,7 @@ export function createRoleSkillProvider(options) {
     skills: options.skills,
     layer,
     projectRoot,
+    userRoot,
     agiRoot,
   })
   const events = Array.isArray(options.events) ? options.events : []
@@ -829,6 +909,7 @@ export function createRoleSkillProvider(options) {
       skill,
       agiRoot,
       projectRoot,
+      userRoot,
       ...(lookupOptions?.signal !== undefined ? { signal: lookupOptions.signal } : {}),
       ...(options.readFileImpl !== undefined ? { readFileImpl: options.readFileImpl } : {}),
     })
