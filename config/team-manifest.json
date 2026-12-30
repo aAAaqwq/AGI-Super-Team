@@ -3,7 +3,7 @@
   "schemaVersion": 1,
   "inventory": {
     "agentCount": 14,
-    "physicalSkillCount": 882,
+    "physicalSkillCount": 883,
     "skillEntrypoint": "SKILL.md",
     "symlinkPolicy": "forbid"
   },

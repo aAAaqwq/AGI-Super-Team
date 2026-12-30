@@ -1,0 +1,13 @@
+{
+  "sources": [
+    {
+      "id": "my_search",
+      "enabled": false,
+      "command": ["python3", "-I", "/absolute/path/to/my_search.py"],
+      "timeout_env": "MY_SEARCH_TIMEOUT",
+      "env": {
+        "MY_SEARCH_API_KEY": "${MY_SEARCH_API_KEY}"
+      }
+    }
+  ]
+}

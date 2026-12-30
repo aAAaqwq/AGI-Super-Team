@@ -41,7 +41,7 @@ Choose a reviewed origin boundary before browsing by outcome. Provenance and cur
 | [Project original](#project-original-skills) | Digest-backed first-party work with reviewed authorship. | 78 |
 | [Adapted](#adapted-skills) | Modified from a named source with the adaptation recorded. | 0 |
 | [Collected](#collected-skills) | Preserved from a named source with provenance recorded. | 0 |
-| [Unknown origin](#unknown-origin-skills) | Source review is incomplete; inspect before use. | 804 |
+| [Unknown origin](#unknown-origin-skills) | Source review is incomplete; inspect before use. | 805 |
 
 <a id="project-original-skills"></a>
 ### Project original
@@ -148,18 +148,18 @@ No entries currently meet this provenance contract.
 
 Source review is incomplete; inspect before use.
 
-804 entries are awaiting source review. Use the [machine-readable index](./skill-index.json) or browse by outcome below; they are not promoted as curated recommendations.
+805 entries are awaiting source review. Use the [machine-readable index](./skill-index.json) or browse by outcome below; they are not promoted as curated recommendations.
 
 ## 🗂️ Browse by outcome
 
-This revision contains 882 canonical catalog entries. The number is generated here rather than used as a product claim.
+This revision contains 883 canonical catalog entries. The number is generated here rather than used as a product claim.
 
 | Category | Use it for | Entries |
 |---|---|---:|
 | [🤖 AI Agents & Orchestration](#ai-agents-orchestration) | Coordinate agents, context, memory, models, prompts, and tool protocols. | 81 |
 | [💻 Software Engineering](#software-engineering) | Build, test, review, debug, and maintain applications and developer tooling. | 86 |
 | [☁️ Cloud, DevOps & Reliability](#cloud-devops-reliability) | Deploy, observe, troubleshoot, and operate cloud and local infrastructure. | 35 |
-| [📊 Data, Analytics & Research](#data-analytics-research) | Collect evidence, search sources, analyze data, and communicate findings. | 82 |
+| [📊 Data, Analytics & Research](#data-analytics-research) | Collect evidence, search sources, analyze data, and communicate findings. | 83 |
 | [🛡️ Security, Privacy & Legal](#security-privacy-legal) | Review security, privacy, compliance, permissions, contracts, and legal risk. | 34 |
 | [🎨 Product, Design & UX](#product-design-ux) | Shape product requirements, interfaces, design systems, and user experience. | 25 |
 | [📈 Marketing, SEO & Growth](#marketing-seo-growth) | Acquire audiences through positioning, campaigns, search, ads, and social growth. | 52 |
@@ -452,6 +452,7 @@ Collect evidence, search sources, analyze data, and communicate findings.
 | [`model-usage`](../skills/model-usage/) | Use CodexBar CLI local cost usage to summarize per-model usage for Codex | Unknown · unreviewed | Unscored | Catalog only |
 | [`model-usage-linux`](../skills/model-usage-linux/) | Track OpenClaw AI token usage and cost per model on Linux by parsing session JSONL files. Use when asked about: token usage, API cost, how much has been spent, which model was… | Unknown · unreviewed | Unscored | Catalog only |
 | [`multi-search-engine`](../skills/multi-search-engine/) | Description needs review; inspect source. | Unknown · unreviewed | Unscored | Catalog only |
+| [`multi-websearch`](../skills/multi-websearch/) | Use for web search, online research, fact-checking, current docs, competitor research, and finding GitHub projects; routes configurable search APIs. | Unknown · unreviewed | Unscored | Catalog only |
 | [`news-aggregation`](../skills/news-aggregation/) | Aggregate and deduplicate recent news from multiple sources into concise topic summaries. | Unknown · unreviewed | Unscored | Catalog only |
 | [`news-predictor`](../skills/news-predictor/) | 你是Quant的新闻风控层。目标：在约120-180秒内完成新闻风险更新，输出人能直接看懂的结构化简报。 | Unknown · unreviewed | Unscored | Catalog only |
 | [`pharmgx-reporter`](../skills/pharmgx-reporter/) | Pharmacogenomic report from DTC genetic data (23andMe/AncestryDNA) | Unknown · unreviewed | Unscored | Catalog only |

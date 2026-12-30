@@ -23,7 +23,7 @@
       "title": "Cloud, DevOps & Reliability"
     },
     {
-      "count": 82,
+      "count": 83,
       "description": "Collect evidence, search sources, analyze data, and communicate findings.",
       "emoji": "📊",
       "id": "data-analytics-research",
@@ -100,7 +100,7 @@
       "title": "Specialized Domains & Utilities"
     }
   ],
-  "inventoryCount": 882,
+  "inventoryCount": 883,
   "inventorySemantics": "tracked physical top-level directories with SKILL.md",
   "schemaVersion": 2,
   "skills": [
@@ -22051,6 +22051,45 @@
       },
       "review_signals": [],
       "skill_id": "multi-search-engine",
+      "support_level": "catalog",
+      "used_by": []
+    },
+    {
+      "assignments": [],
+      "category_id": "data-analytics-research",
+      "classification": "slug:search;metadata:frontmatter",
+      "classification_details": {
+        "matched_signals": [
+          "search"
+        ],
+        "method": "slug",
+        "resolution_status": "rule-match",
+        "review_state": "unreviewed",
+        "runner_ups": [],
+        "winner": {
+          "category_id": "data-analytics-research",
+          "match_count": 1,
+          "matched_signals": [
+            "search"
+          ],
+          "priority": 95,
+          "tie_detected": false
+        }
+      },
+      "curation": {
+        "runtime_evidence": "pending",
+        "status": "unscored"
+      },
+      "description": "Use for web search, online research, fact-checking, current docs, competitor research, and finding GitHub projects; routes configurable search APIs.",
+      "description_status": "source-text",
+      "path": "skills/multi-websearch/SKILL.md",
+      "portability_class": "catalog-only",
+      "provenance": {
+        "origin_kind": "unknown",
+        "review_state": "unreviewed"
+      },
+      "review_signals": [],
+      "skill_id": "multi-websearch",
       "support_level": "catalog",
       "used_by": []
     },
