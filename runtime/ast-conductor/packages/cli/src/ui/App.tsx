@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { homedir } from 'node:os'
 import { Box, Text, useApp, useInput, useStdout, useWindowSize } from 'ink'
-import type { ChatTurnDelegation, ChatTurnEvent, ChatTurnHandle, ChatTurnResult, Conductor } from '@ast/conductor'
+import { roleBudgetStatus, type RoleBudgets, type ChatTurnDelegation, type ChatTurnEvent, type ChatTurnHandle, type ChatTurnResult, type Conductor } from '@ast/conductor'
 import type { ApprovalPromptResult, ApprovalPromptView } from '@ast/conductor/approval'
 import type { Receipt, RuntimeManifest } from '@ast/contracts'
 import type { ChatRunRecord, ChatRunStatus, ChatSession, ChatSessionEvent, ChatUsageState, SessionStore } from '../sessions/store.js'
@@ -90,6 +90,7 @@ export interface ChatAppProps {
   readonly conductor: Conductor
   readonly broker: ApprovalBroker
   readonly sessionStore: SessionStore
+  readonly budgets?: RoleBudgets
   readonly manifest: RuntimeManifest
   readonly shutdownSignal?: AbortSignal
   readonly model?: string
@@ -731,6 +732,7 @@ export function App(props: ChatAppProps): ReactElement {
           ...(handover.text.length > 0 ? { handover: handover.text } : {}),
           workspace: workspaceRef.current,
           agentSessions: persistedAgentSessions,
+          ...(sessionRef.current.usage !== undefined ? { priorUsage: sessionRef.current.usage } : {}),
           ...(sessionRef.current.model !== undefined ? { model: sessionRef.current.model } : {}),
           ...(sessionRef.current.effort !== undefined ? { reasoningEffort: sessionRef.current.effort } : {}),
           ...(sessionRef.current.permissionMode !== undefined
@@ -978,6 +980,16 @@ export function App(props: ChatAppProps): ReactElement {
         }
         activeRef.current = undefined
         broker.endRun(runId)
+        const usage = turnResult?.usage ?? safeGetChatUsage(conductor, chatId)
+        if (props.budgets && usage) {
+          for (const [role, record] of Object.entries(usage.roles)) {
+            const status = roleBudgetStatus(role, record.totalTokens, props.budgets)
+            const before = sessionRef.current.usage?.roles[role]?.totalTokens ?? 0
+            if (status?.reached && before < status.limit) {
+              appendSystem(`${role} 已用 ${record.totalTokens} / ${status.limit} token${status.blocked ? '，已暂停该角色的新任务' : '，可用 /cost 查看'}`, 'warn')
+            }
+          }
+        }
         mutateSession((session) => {
           const agentSessions = {
             ...(session.agentSessions ?? {}),
@@ -1001,7 +1013,6 @@ export function App(props: ChatAppProps): ReactElement {
             runStatus === 'succeeded'
               ? { ...(session.agentSeen ?? {}), [agent]: countVisibleMessages(finalMessages) }
               : (session.agentSeen ?? {})
-          const usage = turnResult?.usage ?? safeGetChatUsage(conductor, chatId)
           const next: ChatSession = {
             ...withRunPatch(session, runId, {
               status: runStatus,
@@ -1128,6 +1139,7 @@ export function App(props: ChatAppProps): ReactElement {
           conductor,
           manifest,
           sessionStore,
+          ...(props.budgets ? { budgets: props.budgets } : {}),
           workspace: workspaceRef.current,
           ...(props.configWorkspace !== undefined ? { configWorkspace: props.configWorkspace } : {}),
           mode,

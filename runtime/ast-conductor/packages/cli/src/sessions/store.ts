@@ -12,6 +12,7 @@ import {
   unlinkSync,
   writeSync,
 } from 'node:fs'
+import { addReviewUsage, isReviewUsage, type ModelUsage, type ReviewUsage } from '@ast/conductor'
 import { isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
 import { AST_ERROR_CODES, validateRoutingDecision, type ReceiptStatus, type RoutingDecision } from '@ast/contracts'
 import type { ApprovalOutcome, ApprovalRecord } from '@ast/conductor/approval'
@@ -156,6 +157,7 @@ export interface ChatSession {
   readonly workspace?: string
   /** Last persisted per-role token/context snapshot for /cost and /context. */
   readonly usage?: ChatUsageState
+  readonly reviewUsage?: ReviewUsage
 }
 
 /**
@@ -563,6 +565,8 @@ export function validateChatSession(raw: unknown, expectedId?: string): ChatSess
     }
   }
   const usage = validateUsageState(raw['usage'], id)
+  const reviewUsage = raw['reviewUsage']
+  if (reviewUsage !== undefined && !isReviewUsage(reviewUsage)) throw corrupt(id, '复盘用量无效')
   return {
     schemaVersion: CHAT_SESSION_SCHEMA_VERSION,
     id,
@@ -581,6 +585,7 @@ export function validateChatSession(raw: unknown, expectedId?: string): ChatSess
     ...(isString(raw['permissionMode']) ? { permissionMode: raw['permissionMode'].trim() } : {}),
     ...(isString(raw['workspace']) ? { workspace: raw['workspace'].trim() } : {}),
     ...(usage !== undefined ? { usage } : {}),
+    ...(reviewUsage !== undefined ? { reviewUsage } : {}),
   }
 }
 
@@ -643,8 +648,24 @@ export class SessionStore {
     return file
   }
 
+  private readonly reviews = new Map<string, ReviewUsage>()
+
+  reviewUsage(id: string): ReviewUsage | undefined {
+    return this.reviews.get(id)
+  }
+
+  recordReview(id: string, usage: ModelUsage | null, model: string, env: Readonly<Record<string, string | undefined>>): void {
+    // A review can finish after the user has switched chats. Never patch the active chat by accident.
+    const { session } = this.load(id)
+    const reviewUsage = addReviewUsage(session.reviewUsage, usage, model, env.AST_REVIEW_USD_PER_MTOK)
+    this.save({ ...session, reviewUsage })
+    this.reviews.set(id, reviewUsage)
+  }
+
   save(session: ChatSession): ChatSession {
-    const validated = validateChatSession(session)
+    const latest = this.reviews.get(session.id)
+    const validated = validateChatSession(latest && latest.requests > (session.reviewUsage?.requests ?? 0)
+      ? { ...session, reviewUsage: latest } : session)
     const file = this.pathFor(validated.id)
     this.ensureRoot()
     const temp = resolve(this.root, `.${validated.id}.${process.pid}.${randomUUID()}.tmp`)
@@ -697,7 +718,9 @@ export class SessionStore {
     } catch {
       throw corrupt(safeId, '不是合法 JSON')
     }
-    return { session: validateChatSession(parsed, safeId), path: file }
+    const session = validateChatSession(parsed, safeId)
+    if (session.reviewUsage) this.reviews.set(safeId, session.reviewUsage)
+    return { session, path: file }
   }
 
   exists(id: string): boolean {

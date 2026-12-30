@@ -1,7 +1,7 @@
 import { mkdirSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import type { Conductor } from '@ast/conductor'
+import { parseRoleBudgets, roleBudgetStatus, type Conductor, type RoleBudgets } from '@ast/conductor'
 import { AST_ERROR_CODES, type RuntimeManifest } from '@ast/contracts'
 import { CLI_ERROR_CODES } from '../codes.js'
 import { redactPersonalPath } from '../config.js'
@@ -163,10 +163,11 @@ export interface ChatCommandResult {
 }
 
 export interface ChatCommandContext {
+  readonly budgets?: RoleBudgets
   readonly session: ChatSession
   readonly conductor: Pick<Conductor, 'getReceipt' | 'memoryReview'>
   readonly manifest: RuntimeManifest
-  readonly sessionStore?: Pick<SessionStore, 'create' | 'save' | 'load' | 'list'> | undefined
+  readonly sessionStore?: (Pick<SessionStore, 'create' | 'save' | 'load' | 'list'> & Partial<Pick<SessionStore, 'reviewUsage'>>) | undefined
   readonly workspace?: string | undefined
   /** Project workspace holding `.ast/config.json` (defaults to `workspace`). */
   readonly configWorkspace?: string | undefined
@@ -879,25 +880,34 @@ function contextResult(command: string, context: ChatCommandContext): ChatComman
   }
 }
 
+function cacheShare(usage: ChatUsageRecord): string {
+  const input = usage.inputTokens + usage.cacheReadTokens + usage.cacheWriteTokens
+  return input > 0 ? ` · 缓存读占比 ${(100 * usage.cacheReadTokens / input).toFixed(1)}%` : ''
+}
+
 function costResult(command: string, context: ChatCommandContext): ChatCommandResult {
   const usage = usageOf(context)
-  if (usage === undefined || usage.totals.requests === 0) {
-    return { command, kind: 'info', text: '尚无 token 用量；先发送一条消息。' }
-  }
-  const t = usage.totals
-  const lines = [
-    `本会话 token：输入 ${formatTokenCount(t.inputTokens)} · 输出 ${formatTokenCount(t.outputTokens)} · 缓存读 ${formatTokenCount(t.cacheReadTokens)} · 缓存写 ${formatTokenCount(t.cacheWriteTokens)} · 推理 ${formatTokenCount(t.reasoningTokens)} · 合计 ${formatTokenCount(t.totalTokens)}（${t.requests} 次请求）`,
-  ]
-  const entries = Object.entries(usage.roles)
-  if (entries.length > 1) {
-    lines.push('按角色：')
-    for (const [role, record] of entries) {
-      lines.push(
-        `- ${role}：输入 ${formatTokenCount(record.inputTokens)} · 输出 ${formatTokenCount(record.outputTokens)} · 合计 ${formatTokenCount(record.totalTokens)}（${record.requests} 次）`,
-      )
+  const review = context.sessionStore?.reviewUsage?.(context.session.id) ?? context.session.reviewUsage
+  const t = usage?.totals
+  const lines: string[] = []
+  if (t?.requests) {
+    lines.push(`本会话 token：输入 ${formatTokenCount(t.inputTokens)} · 输出 ${formatTokenCount(t.outputTokens)} · 缓存读 ${formatTokenCount(t.cacheReadTokens)} · 缓存写 ${formatTokenCount(t.cacheWriteTokens)} · 推理 ${formatTokenCount(t.reasoningTokens)} · 合计 ${formatTokenCount(t.totalTokens)}（${t.requests} 次请求）${cacheShare(t)}`)
+    const budgets = context.budgets ?? parseRoleBudgets(envOf(context))
+    for (const [role, record] of Object.entries(usage?.roles ?? {})) {
+      const status = roleBudgetStatus(role, record.totalTokens, budgets)
+      const limit = status ? ` · 预算 ${formatTokenCount(status.limit)}${status.reached ? (status.blocked ? '（暂停新任务）' : '（已达到）') : ''}` : ''
+      lines.push(`- ${role}：输入 ${formatTokenCount(record.inputTokens)} · 输出 ${formatTokenCount(record.outputTokens)} · 合计 ${formatTokenCount(record.totalTokens)}（${record.requests} 次）${cacheShare(record)}${limit}`)
     }
   }
-  lines.push('费用取决于模型定价，当前不估算。')
+  if (review?.requests) {
+    const missing = review.unreported ? ` · ${review.unreported} 次未返回用量` : ''
+    const known = review.unreported === review.requests ? '' : ` · 已报 ${formatTokenCount(review.totalTokens)} token（含缓存读 ${formatTokenCount(review.cacheReadTokens)}）`
+    lines.push(`后台复盘：${review.requests} 次请求${known}${missing}`)
+    if (review.priced) lines.push(`复盘估算：$${review.estimatedUsd.toFixed(6)}（按配置单价，${review.priced}/${review.requests} 次）`)
+    if (t?.requests && review.requests > review.unreported) lines.push(`前台与复盘已报合计：${formatTokenCount(t.totalTokens + review.totalTokens)} token`)
+  }
+  if (!lines.length) return { command, kind: 'info', text: '尚无 token 用量；先发送一条消息。' }
+  if (!review?.priced) lines.push('费用取决于模型定价，当前不估算。')
   return { command, kind: 'info', text: lines.join('\n') }
 }
 

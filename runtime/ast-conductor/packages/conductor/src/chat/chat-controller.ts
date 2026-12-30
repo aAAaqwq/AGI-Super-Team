@@ -7,6 +7,7 @@ import {
 } from '@ast/contracts'
 import { extractMemoryCandidates } from '@ast/memory'
 import type { DshSessionEvent } from '@ast/runtime-dsh/session'
+import type { PolicyGuard } from '../policy/guard.js'
 import type { ConductorMemoryAdapter } from '../api/memory.js'
 import type { ConductorEventBus } from '../api/events.js'
 import { delegateToolErrorResult, type DelegateToolResult } from '../delegate/result.js'
@@ -64,6 +65,7 @@ export interface ConductorChatOptions {
 }
 
 export interface ChatControllerOptions {
+  readonly policyGuard?: PolicyGuard | undefined
   readonly manifest: RuntimeManifest
   readonly store: RunStore
   readonly bus: ConductorEventBus
@@ -109,6 +111,7 @@ export class ChatController {
     this.pool =
       this.options.sessionPool ??
       new SessionPool({
+        policyGuard: options.policyGuard,
         manifest: this.manifest,
         dsh: this.options.dsh,
         defaultWorkspace: this.defaultWorkspace,
@@ -312,6 +315,7 @@ export class ChatController {
   ): Promise<ChatTurnResult> {
     const { recorder, linked } = turn
     try {
+      if (input.priorUsage !== undefined) this.pool.restoreUsage(input.chatId, input.priorUsage)
       if (input.agentSessions !== undefined) {
         this.pool.restoreAgentSessions(input.chatId, input.agentSessions)
       }
@@ -654,6 +658,7 @@ export class ChatController {
     const serverOptions = this.options.delegateServer
     const promise = DelegateServer.start({
       chatId,
+      runRoot: this.store.root,
       handler: (args) => this.handleDelegateCall(chatId, args),
       ...(serverOptions?.host !== undefined ? { host: serverOptions.host } : {}),
       ...(serverOptions?.port !== undefined ? { port: serverOptions.port } : {}),

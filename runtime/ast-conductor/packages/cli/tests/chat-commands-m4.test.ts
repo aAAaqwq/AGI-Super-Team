@@ -404,6 +404,19 @@ describe('M4 slash commands', () => {
     expect(costResult?.kind).toBe('info')
     expect(costResult?.text).toContain('合计 7,667（1 次请求）')
     expect(costResult?.text).toContain('不估算')
+    expect(costResult?.text).toContain('缓存读占比 76.1%')
+    const priced = await executeSlashCommand('/cost', context({
+      env: { AST_ROLE_TOKEN_BUDGETS: '{"ceo":7000}' },
+      session: { ...makeSession({}), usage, reviewUsage: {
+        requests: 2, unreported: 1, inputTokens: 30, outputTokens: 30, cacheReadTokens: 90,
+        reasoningTokens: 15, totalTokens: 150, priced: 1, estimatedUsd: 0.000099,
+      } },
+    }))
+    expect(priced?.text).toContain('后台复盘')
+    expect(priced?.text).toContain('1 次未返回用量')
+    expect(priced?.text).toContain('7,817')
+    expect(priced?.text).toContain('0.000099')
+    expect(priced?.text).toContain('预算 7,000')
 
     const help = await executeSlashCommand('/help', context())
     expect(help?.text).toContain('/cost')

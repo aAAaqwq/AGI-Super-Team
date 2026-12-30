@@ -6,6 +6,8 @@
  * 400/422, strict JSON + schema validation, retry on 429/5xx/network/timeout,
  * and terminal AbortSignal cancellation without retry.
  */
+import { normalizeUsage, type ModelUsage } from './usage.js'
+
 export type ChatRole = 'system' | 'user' | 'assistant'
 export interface ChatMessage {
   role: ChatRole
@@ -54,6 +56,8 @@ export type StructuredValidator<T> =
   | ((value: unknown) => ValidationResult<T>)
   | { safeParse(input: unknown): { success: true; data: T } | { success: false; error: unknown } }
 export interface CompleteStructuredRequest<T> {
+  /** One observation per transport attempt, including format fallback and correction. */
+  onUsage?: ((usage: ModelUsage | null, model: string) => void) | undefined
   /** Explicit model id. Overrides roleModels[role] and defaultModel. */
   model?: string | undefined
   /** Optional role id used to resolve roleModels[role]. */
@@ -343,7 +347,7 @@ interface AttemptContext {
   sanitize: (text: string) => string
 }
 type AttemptOutcome =
-  | { kind: 'ok'; status: number; content: string }
+  | { kind: 'ok'; status: number; content: string; usage: ModelUsage | null }
   | { kind: 'http_error'; status: number; headers: FetchHeadersLike; error: UpstreamErrorInfo }
   | { kind: 'network_error'; message: string }
   | { kind: 'invalid_response'; status: number; message: string }
@@ -447,7 +451,7 @@ async function attemptOnce(ctx: AttemptContext): Promise<AttemptOutcome> {
     const first = choices[0]
     const message = isRecord(first) ? first['message'] : undefined
     const content = isRecord(message) && typeof message['content'] === 'string' ? message['content'] : ''
-    return { kind: 'ok', status: response.status, content }
+    return { kind: 'ok', status: response.status, content, usage: normalizeUsage(isRecord(data) ? data.usage : undefined) }
   } finally {
     clearTimeout(timer)
     if (ctx.signal !== undefined) ctx.signal.removeEventListener('abort', onExternalAbort)
@@ -550,6 +554,7 @@ function resolveModel(config: NormalizedConfig, request: CompleteStructuredReque
   return config.defaultModel
 }
 interface ChatCompletionRequest {
+  onUsage: CompleteStructuredRequest<unknown>['onUsage']
   model: string
   messages: ChatMessage[]
   responseFormat: Record<string, unknown> | undefined
@@ -610,6 +615,7 @@ async function requestChat(config: NormalizedConfig, request: ChatCompletionRequ
       fetchImpl: config.fetchImpl,
       sanitize,
     })
+    request.onUsage?.(outcome.kind === 'ok' ? outcome.usage : null, request.model)
     if (outcome.kind === 'aborted') throw abortedError()
     if (outcome.kind === 'timeout') {
       if (retryCount < policy.maxRetries) {
@@ -738,6 +744,7 @@ export function createChatClient(config: ChatClientConfig): ChatClient {
         try {
           response = await requestChat(normalized, {
             model,
+            onUsage: request.onUsage,
             messages: modeMessages,
             responseFormat: buildResponseFormat(mode, request.schema, request.schemaName),
             signal: request.signal,

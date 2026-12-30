@@ -199,6 +199,31 @@ describe('chat procedural learning', () => {
     expect(readFileSync(file, 'utf8').includes('按编号分组')).toBe(scope === 'user')
   })
 
+  it('keeps a stable skill index before the changing evidence, excluding irrelevant full bodies', async () => {
+    const { turn, review, conductor, workspace } = harness()
+    const ids = ['local:learned-csv', 'local:learned-images']
+    for (const id of ids) {
+      const name = id.slice(6)
+      const body = `---\nname: ${name}\ndescription: ${name === 'learned-csv' ? '核对去重结果' : '图片像素'}\n---\n${name === 'learned-csv' ? 'CSV 方法细节' : 'UNRELATED FULL BODY'}`
+      for (const [dir, filename] of [['skills', 'SKILL.md'], ['skill-history', '00000001-run-abc.md']] as const) {
+        const dest = join(workspace, '.ast', dir, name)
+        mkdirSync(dest, { recursive: true })
+        writeFileSync(join(dest, filename), body)
+      }
+    }
+    writeFileSync(join(workspace, '.ast/skills.json'), JSON.stringify({ enabled: ids, learnedBy: Object.fromEntries(ids.map(id => [id, 'pe'])) }))
+    review.mockResolvedValue({ action: 'skip' })
+    await turn('核对去重结果 A')
+    await turn('核对去重结果 B')
+    await conductor.shutdown()
+    const [a,b] = review.mock.calls.map((args) => JSON.parse(JSON.stringify(args[0])).messages[1].content as string)
+    expect(a).toContain('图片像素')
+    expect(a).toContain('CSV 方法细节')
+    expect(a).not.toContain('UNRELATED FULL BODY')
+    expect(a!.indexOf('图片像素')).toBeLessThan(a!.indexOf('核对去重结果 A'))
+    expect(a!.split('"turns":')[0]).toEqual(b!.split('"turns":')[0])
+  })
+
   it('caps previous instructions in a review rather than replaying eight full bodies', async () => {
     const { turn, review, conductor, workspace } = harness()
     const ids = Array.from({ length: 8 }, (_, i) => `local:learned-notes-${i}`)

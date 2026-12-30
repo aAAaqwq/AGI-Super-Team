@@ -4,6 +4,9 @@ import { render } from 'ink'
 import {
   createChatClient,
   createConductor,
+  parseRoleBudgets,
+  type RoleBudgets,
+  type ModelUsage,
   DEFAULT_IDLE_SESSION_TTL_MS,
   type Conductor,
 } from '@ast/conductor'
@@ -180,6 +183,7 @@ export function parseChatArgs(argv: string[]): ChatFlags {
 }
 
 export interface ChatRuntime {
+  readonly budgets: RoleBudgets
   readonly session: ChatSession
   readonly conductor: Conductor
   readonly broker: ApprovalBroker
@@ -220,6 +224,7 @@ export function buildChatRuntime(
   const cwd = deps.cwd ?? process.cwd()
   const home = deps.home ?? homedir()
   const env = deps.env ?? process.env
+  const budgets = parseRoleBudgets(env)
   const context = loadWorkspaceContext({
     cwd,
     home,
@@ -317,6 +322,8 @@ export function buildChatRuntime(
     const modelConfig = loadedConfig.config
     const skillLearning = {
       home, env, client: createChatClient({ ...modelConfig, env, retry: { maxRetries: 0 } }),
+      onUsage: (chatId: string, usage: ModelUsage | null, modelId: string) =>
+        sessionStore.recordReview(chatId, usage, modelId, env),
     }
     model = modelConfig.defaultModel
     const mcpServers = loadMcpServers({ workspace: context.effectiveWorkspace, home, env }).servers
@@ -369,6 +376,7 @@ export function buildChatRuntime(
   }
 
   return {
+    budgets,
     session,
     conductor,
     broker,
@@ -438,6 +446,7 @@ export async function runChat(argv: string[], deps: ChatDeps = {}, io: ChatIo = 
   const app = render(
     <App
       session={runtime.session}
+      budgets={runtime.budgets}
       resumed={flags.resume !== undefined}
       mode={runtime.mode}
       model={runtime.model}

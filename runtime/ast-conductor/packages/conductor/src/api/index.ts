@@ -205,6 +205,7 @@ class ConductorImpl implements Conductor {
   private readonly memory: ConductorMemoryAdapter | undefined
   private readonly workspace: string | undefined
   private readonly chatOptions: ConductorChatOptions | undefined
+  private readonly policyGuard: PolicyGuard | undefined
   private readonly runner: DecisionRunner
   private readonly activeRuns = new Set<string>()
   private chatController: ChatController | undefined
@@ -215,6 +216,7 @@ class ConductorImpl implements Conductor {
     this.memory = config.memory
     this.workspace = config.workspace
     this.chatOptions = config.chat
+    this.policyGuard = config.policyGuard
     this.runner = new DecisionRunner({
       manifest: config.manifest,
       executor: config.executor,
@@ -397,6 +399,7 @@ class ConductorImpl implements Conductor {
     if (this.chatController === undefined) {
       const chatOptions = this.chatOptions
       this.chatController = new ChatController({
+        policyGuard: this.policyGuard,
         manifest: this.manifest,
         store: this.store,
         bus: this.bus,

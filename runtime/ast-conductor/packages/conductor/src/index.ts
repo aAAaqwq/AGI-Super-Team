@@ -1,4 +1,6 @@
 export * from './llm/client.js'
+export * from './llm/usage.js'
+export { parseRoleBudgets, roleBudgetStatus, type RoleBudgets } from './chat/role-budget.js'
 export { changeLocalSkill, localSkillsRoot, LOCAL_SKILL_NAME_RE, readRegistry } from './skills/local.js'
 export * from './skills/settings.js'
 export { curateSkills, setSkillState } from './skills/maintenance.js'
