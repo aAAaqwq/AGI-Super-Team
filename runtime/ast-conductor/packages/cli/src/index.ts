@@ -18,11 +18,12 @@ import { formatErrorLine } from './errors.js'
 export const CLI_USAGE = `ast — AST Agent CLI
 
 Usage:
-  ast chat [--workspace <dir>] [--kit <id>] [--mock] [--resume <session-id>]
+  ast chat [--workspace <dir>] [--kit <id>] [--mock] [--resume [session-id]]
            [--mock-approval <action>] [--approval-timeout-ms <ms>]
            [--timeout-ms <ms>] [--manifest <path>] [--runs-dir <dir>]
            [--sessions-dir <dir>]
   ast sessions list [--workspace <dir>] [--sessions-dir <dir>] [--json]
+  ast sessions show <session-id> [--workspace <dir>] [--sessions-dir <dir>] [--json]
   ast run "<goal>" [--workspace <dir>] [--kit <id>] [--mock] [--json]
                    [--timeout-ms <ms>] [--manifest <path>] [--runs-dir <dir>]
   ast receipts show <run-id> [--workspace <dir>] [--runs-dir <dir>] [--json]
@@ -39,7 +40,7 @@ Usage:
 Commands:
   chat       Interactive Ink chat: streaming, delegation lines, slash commands,
              session resume, human approval for irreversible actions
-  sessions   List local chat sessions (ast sessions list)
+  sessions   List or preview local chat sessions (ast sessions list|show)
   run        One-shot run: CEO chatTurn -> delegations -> receipt
   receipts   Show a persisted run receipt (ast receipts show <run-id>)
   memory     List candidate memories awaiting review (Phase E seam)

@@ -42,7 +42,7 @@ const agiRoot = resolve(runtimeRoot, '..', '..')
 const outDir = join(runtimeRoot, 'dist-package')
 
 const PACKAGE_NAME = 'ast-conductor'
-const PACKAGE_VERSION = '0.2.0'
+const PACKAGE_VERSION = '1.0.0'
 const EXTERNAL_PACKAGES = ['ink', 'react', 'react/jsx-runtime', 'react/jsx-dev-runtime', 'zod', 'zod/v4']
 const DEPENDENCY_SOURCES = [
   { name: 'ink', pkg: 'packages/cli/package.json' },

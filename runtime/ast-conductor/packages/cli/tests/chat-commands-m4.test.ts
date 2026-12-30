@@ -138,9 +138,11 @@ describe('M4 slash commands', () => {
 
     const listed = await executeSlashCommand('/resume', ctx)
     expect(listed?.kind).toBe('info')
-    expect(listed?.text).toContain('chat-a')
-    expect(listed?.text).toContain('chat-b')
-    expect(listed?.text).toContain('/resume <会话 id>')
+    expect(listed?.text).toBe('')
+    expect(listed?.effect).toMatchObject({ kind: 'open-session-picker' })
+    if (listed?.effect?.kind === 'open-session-picker') {
+      expect(listed.effect.sessions.map((session) => session.id)).toEqual(['chat-b', 'chat-a'])
+    }
 
     const loaded = await executeSlashCommand('/resume chat-b', ctx)
     expect(loaded?.effect?.kind).toBe('switch-session')
@@ -444,9 +446,11 @@ describe('M4 slash commands', () => {
     })
     const listed = await executeSlashCommand('/rewind', context({ session: saved, sessionStore: store }))
     expect(listed?.kind).toBe('info')
-    expect(listed?.text).toContain('第一轮问题')
-    expect(listed?.text).toContain('第二轮问题')
-    expect(listed?.text).toContain('/rewind <N>')
+    expect(listed?.text).toBe('')
+    expect(listed?.effect).toMatchObject({ kind: 'open-rewind-picker' })
+    if (listed?.effect?.kind === 'open-rewind-picker') {
+      expect(listed.effect.turns.map((turn) => turn.text)).toEqual(['第一轮问题', '第二轮问题'])
+    }
 
     const beforeSecond = await executeSlashCommand('/rewind 2', context({ session: saved, sessionStore: store }))
     expect(beforeSecond?.kind).toBe('info')
