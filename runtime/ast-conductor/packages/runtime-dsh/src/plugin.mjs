@@ -227,7 +227,7 @@ function callableTargetIds(delegation) {
  * specialists (B, managers only), other roles' specialists (C, names only), and
  * callable markers (D) derived from the shared delegation policy.
  */
-export function buildTeamSection(manifest, role, delegation = buildRoleDelegationPolicy(manifest, role.id)) {
+export function buildTeamSection(manifest, role, delegation = buildRoleDelegationPolicy(manifest, role.id), { compact = false } = {}) {
   const roleEntries = (Array.isArray(manifest.roles) ? manifest.roles : []).filter(
     (entry) => isRecord(entry) && typeof entry.id === 'string',
   )
@@ -271,13 +271,18 @@ export function buildTeamSection(manifest, role, delegation = buildRoleDelegatio
       return { groupId, specialists }
     })
   const otherCount = otherGroups.reduce((sum, group) => sum + group.specialists.length, 0)
-  lines.push(`### C. 其他角色的下属专家（共 ${otherCount} 位，按所属角色分组；只列名称，由所属角色管理）`)
-  if (otherGroups.length === 0) lines.push('- (无)')
-  for (const { groupId, specialists } of otherGroups) {
-    const owner = rolesById.get(groupId)
-    const ownerLabel = owner === undefined ? groupId : `${groupId} ${manifestField(owner.name)}`
-    const names = specialists.map((specialist) => manifestField(specialist.name)).join('、') || '(无)'
-    lines.push(`- ${ownerLabel}（${specialists.length} 位）: ${names}`)
+  if (compact) {
+    const counts = otherGroups.map(({ groupId, specialists }) => `${groupId}:${specialists.length}`)
+    lines.push(`### C. 其他角色的下属专家（共 ${otherCount} 位，由所属角色管理）`, counts.join(' · '))
+  } else {
+    lines.push(`### C. 其他角色的下属专家（共 ${otherCount} 位，按所属角色分组；只列名称，由所属角色管理）`)
+    if (otherGroups.length === 0) lines.push('- (无)')
+    for (const { groupId, specialists } of otherGroups) {
+      const owner = rolesById.get(groupId)
+      const ownerLabel = owner === undefined ? groupId : `${groupId} ${manifestField(owner.name)}`
+      const names = specialists.map((specialist) => manifestField(specialist.name)).join('、') || '(无)'
+      lines.push(`- ${ownerLabel}（${specialists.length} 位）: ${names}`)
+    }
   }
 
   lines.push('### D. 我能直接调用谁')
@@ -308,7 +313,7 @@ export function buildTeamSection(manifest, role, delegation = buildRoleDelegatio
  * Build the stable section (cached system prompt) and dynamic context (runtime
  * user snapshot) text for one role.
  */
-export function buildRolePrompt(manifest, roleId, evaluator) {
+export function buildRolePrompt(manifest, roleId, evaluator, options = {}) {
   const roles = manifestRolesById(manifest)
   const role = roles.get(roleId)
   if (role === undefined) {
@@ -362,7 +367,7 @@ export function buildRolePrompt(manifest, roleId, evaluator) {
     `允许 skill 目录（仅这些可加载）: ${allowedSkills.join(', ') || '(无)'}`,
     `记忆引用（只读）: ${memoryRef}；运行时不得修改 AGI canonical MEMORY.md 或 vault 全局知识库，候选记忆只写入项目 .ast/。`,
     '执行约束: 只使用本角色 scope 白名单内的 skill/工具/子代理；未声明项一律拒绝；不可逆动作必须等待人类批准。',
-    ...buildTeamSection(manifest, role, delegation),
+    ...buildTeamSection(manifest, role, delegation, options),
   ].join('\n')
 
   const dynamic = [
@@ -522,7 +527,7 @@ export function createAstHooks({ manifest, config = {}, ctx, env = process.env, 
       })
       return
     }
-    const prompt = buildRolePrompt(manifest, role, evaluator)
+    const prompt = buildRolePrompt(manifest, role, evaluator, { compact: env.AST_TEAM_CONTEXT === 'compact' })
     systemPrompt.section({
       name: prompt.sectionName,
       order: prompt.sectionOrder,

@@ -94,6 +94,20 @@ function sectionFor(roleId: string): { prompt: any; sections: TeamSections } {
 }
 
 describe('team cognition in role prompts (AC-T4)', () => {
+  it('compact mode only shortens indirect specialist lists, never instructions or callable targets', () => {
+    for (const role of roles) {
+      const full = extractTeamSections(buildRolePrompt(manifest, role.id, evaluator).stable)
+      const compact = extractTeamSections(pluginModule.buildRolePrompt(manifest, role.id, evaluator, { compact: true }).stable)
+      expect(compact.a).toBe(full.a)
+      expect(compact.b).toBe(full.b)
+      expect(compact.d).toBe(full.d)
+      expect(compact.c.length).toBeLessThan(full.c.length / 3)
+      for (const [id, group] of Object.entries(specialistGroups)) {
+        if (id !== role.id) expect(compact.c).toContain(`${id}:${group.specialists.length}`)
+      }
+    }
+  })
+
   it('derives A/B/C/D from the manifest for all 14 roles (14 core roles, 92 specialists)', () => {
     expect(roleIds).toHaveLength(14)
     expect(totalSpecialists).toBe(92)

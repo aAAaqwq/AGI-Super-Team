@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -286,5 +286,175 @@ describe('SessionPool persistent sessions', () => {
     await expect(pool.setWorkspace('chat-cwd', join(nextWorkspace, 'missing-dir'))).rejects.toMatchObject({
       code: DSH_SESSION_ERROR_CODES.AST_DSH_CONFIG_INVALID,
     })
+  })
+
+  it('reloads changed project-local skills on the next acquire without gratuitous restarts', async () => {
+    const runtime = createFakeDshRuntime()
+    const workspace = makeTempRoot()
+    const pool = makePool(runtime, { defaultWorkspace: workspace })
+
+    const ceo = await pool.acquire('chat-skills', 'ceo')
+    await ceo.prompt('first')
+    expect(runtime.optionsLog[0]?.env?.AST_PROJECT_ROOT).toBe(resolve(workspace))
+
+    // Unchanged catalog: reuse the same live session.
+    expect(await pool.acquire('chat-skills', 'ceo')).toBe(ceo)
+    expect(runtime.sessions).toHaveLength(1)
+
+    const skillDir = join(workspace, '.ast', 'skills', 'team-notes')
+    mkdirSync(skillDir, { recursive: true })
+    writeFileSync(join(workspace, '.ast', 'skills.json'), JSON.stringify({ enabled: ['local:team-notes'] }))
+    writeFileSync(
+      join(skillDir, 'SKILL.md'),
+      '---\nname: team-notes\ndescription: Team notes\n---\n# Notes\nv1\n',
+    )
+
+    const refreshed = await pool.acquire('chat-skills', 'ceo')
+    expect(refreshed).not.toBe(ceo)
+    expect(refreshed.sessionId).toBe(ceo.sessionId)
+    expect(runtime.sessions).toHaveLength(2)
+    expect(runtime.sessions[0]?.closeCount).toBe(1)
+    expect(runtime.optionsLog[runtime.optionsLog.length - 1]).toMatchObject({
+      roleId: 'ceo',
+      sessionId: ceo.sessionId,
+      resume: true,
+    })
+    await refreshed.prompt('second')
+    expect(runtime.historyBySessionId.get(ceo.sessionId)).toEqual(['first', 'second'])
+
+    // Same catalog contents again: no extra restart.
+    const unchanged = await pool.acquire('chat-skills', 'ceo')
+    expect(unchanged).toBe(refreshed)
+    expect(runtime.sessions).toHaveLength(2)
+    expect(runtime.sessions[1]?.startCount).toBe(1)
+
+    // Revised SKILL.md body: the frozen catalog must be reloaded next usage.
+    writeFileSync(
+      join(skillDir, 'SKILL.md'),
+      '---\nname: team-notes\ndescription: Team notes\n---\n# Notes\nversion two with more detail\n',
+    )
+    const revised = await pool.acquire('chat-skills', 'ceo')
+    expect(revised).not.toBe(refreshed)
+    expect(revised.sessionId).toBe(ceo.sessionId)
+    expect(runtime.sessions).toHaveLength(3)
+    expect(runtime.sessions[1]?.closeCount).toBe(1)
+    expect(runtime.optionsLog[runtime.optionsLog.length - 1]).toMatchObject({
+      roleId: 'ceo',
+      sessionId: ceo.sessionId,
+      resume: true,
+    })
+  })
+
+  it('refreshes a held session handle on its next prompt when SKILL.md changed', async () => {
+    const runtime = createFakeDshRuntime()
+    const workspace = makeTempRoot()
+    const pool = makePool(runtime, { defaultWorkspace: workspace })
+    const ceo = await pool.acquire('chat-held-skills', 'ceo')
+    await ceo.prompt('first')
+
+    const skillDir = join(workspace, '.ast', 'skills', 'team-notes')
+    mkdirSync(skillDir, { recursive: true })
+    writeFileSync(join(workspace, '.ast', 'skills.json'), JSON.stringify({ enabled: ['local:team-notes'] }))
+    writeFileSync(join(skillDir, 'SKILL.md'), '---\nname: team-notes\n---\nbody\n')
+
+    await ceo.prompt('second')
+    expect(runtime.sessions).toHaveLength(2)
+    expect(runtime.sessions[0]?.closeCount).toBe(1)
+    expect(runtime.optionsLog[runtime.optionsLog.length - 1]).toMatchObject({
+      roleId: 'ceo',
+      sessionId: ceo.sessionId,
+      resume: true,
+    })
+    expect(runtime.historyBySessionId.get(ceo.sessionId)).toEqual(['first', 'second'])
+    expect(await pool.acquire('chat-held-skills', 'ceo')).toBe(ceo)
+  })
+
+  it('defers stale-session recycling until the active prompt finishes', async () => {
+    let releasePrompt!: () => void
+    const gate = new Promise<void>((resolveGate) => {
+      releasePrompt = resolveGate
+    })
+    const runtime = createFakeDshRuntime({
+      defaultBehavior: async ({ input }) => {
+        if (input === 'hold') await gate
+        return { text: input }
+      },
+    })
+    const workspace = makeTempRoot()
+    const pool = makePool(runtime, { defaultWorkspace: workspace })
+    const ceo = await pool.acquire('chat-busy-skills', 'ceo')
+
+    const active = ceo.prompt('hold')
+    await runtime.waitUntil(() => runtime.sessions[0]?.prompts.length === 1)
+
+    const skillDir = join(workspace, '.ast', 'skills', 'team-notes')
+    mkdirSync(skillDir, { recursive: true })
+    writeFileSync(join(workspace, '.ast', 'skills.json'), JSON.stringify({ enabled: ['local:team-notes'] }))
+    writeFileSync(join(skillDir, 'SKILL.md'), '---\nname: team-notes\n---\nbody\n')
+
+    // An acquire during the active prompt must not kill the live process.
+    expect(await pool.acquire('chat-busy-skills', 'ceo')).toBe(ceo)
+    expect(runtime.sessions[0]?.closeCount).toBe(0)
+    releasePrompt()
+    await active
+
+    const refreshed = await pool.acquire('chat-busy-skills', 'ceo')
+    expect(refreshed).not.toBe(ceo)
+    expect(refreshed.sessionId).toBe(ceo.sessionId)
+    expect(runtime.sessions).toHaveLength(2)
+    expect(runtime.sessions[0]?.closeCount).toBe(1)
+    expect(runtime.optionsLog[runtime.optionsLog.length - 1]).toMatchObject({
+      roleId: 'ceo',
+      sessionId: ceo.sessionId,
+      resume: true,
+    })
+  })
+
+  it('keeps AST_PROJECT_ROOT aligned with the /cwd workspace on acquire and resume', async () => {
+    const runtime = createFakeDshRuntime()
+    const workspace = makeTempRoot()
+    const nextWorkspace = makeTempRoot()
+    const pool = makePool(runtime, {
+      defaultWorkspace: workspace,
+      dsh: { env: { AST_PROJECT_ROOT: resolve(workspace) } },
+    })
+
+    const ceo = await pool.acquire('chat-root', 'ceo')
+    await ceo.prompt('hi')
+    expect(runtime.optionsLog[0]?.env?.AST_PROJECT_ROOT).toBe(resolve(workspace))
+
+    await pool.setWorkspace('chat-root', nextWorkspace)
+    const resumed = await pool.acquire('chat-root', 'ceo')
+    expect(resumed.sessionId).toBe(ceo.sessionId)
+    expect(runtime.optionsLog[runtime.optionsLog.length - 1]).toMatchObject({
+      roleId: 'ceo',
+      workspace: resolve(nextWorkspace),
+      sessionId: ceo.sessionId,
+      resume: true,
+    })
+    expect(runtime.optionsLog[runtime.optionsLog.length - 1]?.env?.AST_PROJECT_ROOT).toBe(resolve(nextWorkspace))
+
+    const cto = await pool.acquire('chat-root', 'cto')
+    expect(cto.sessionId).toMatch(/^ast-cto-/)
+    expect(runtime.optionsLog[runtime.optionsLog.length - 1]?.env?.AST_PROJECT_ROOT).toBe(resolve(nextWorkspace))
+  })
+
+  it('exposes the stored permission mode for the chat, including before acquire and after reconfig', async () => {
+    const runtime = createFakeDshRuntime()
+    const pool = makePool(runtime)
+
+    expect(pool.permissionMode('chat-perm')).toBeUndefined()
+    await pool.setPermissionMode('chat-perm', 'read-only')
+    expect(pool.permissionMode('chat-perm')).toBe('read-only')
+
+    const ceo = await pool.acquire('chat-perm', 'ceo')
+    await ceo.prompt('hi')
+    expect(runtime.optionsLog[0]?.permissionMode).toBe('read-only')
+
+    await pool.configureChat('chat-perm', { model: 'other-model' })
+    expect(pool.permissionMode('chat-perm')).toBe('read-only')
+
+    await pool.setPermissionMode('chat-perm', 'workspace-write')
+    expect(pool.permissionMode('chat-perm')).toBe('workspace-write')
   })
 })

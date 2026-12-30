@@ -448,6 +448,42 @@ const ProjectRolePathSchema = z
   .string()
   .regex(/^\.ast\/roles\/[a-z0-9]+(?:-[a-z0-9]+)*$/, 'must be a relative .ast/roles/<id> path')
 
+export const LEARNING_CONFIG_FIELDS = [
+  'reviewInterval',
+  'autoEdit',
+  'userAutoEdit',
+  'curatorEnabled',
+  'intervalDays',
+  'staleDays',
+  'archiveDays',
+  'idleMinutes',
+] as const
+
+export type LearningConfigField = (typeof LEARNING_CONFIG_FIELDS)[number]
+
+const LEARNING_COMMON_FIELDS = {
+  reviewInterval: z.number().int().min(0).optional(),
+  autoEdit: z.boolean().optional(),
+  curatorEnabled: z.boolean().optional(),
+  intervalDays: z.number().int().min(1).optional(),
+  staleDays: z.number().int().min(1).optional(),
+  archiveDays: z.number().int().min(1).optional(),
+  idleMinutes: z.number().int().min(0).optional(),
+}
+
+/**
+ * `learning` block overlay: every field is optional per config file and merged
+ * by precedence. `userAutoEdit` is only valid in the user config file; project
+ * configs use {@link ProjectLearningConfigSchema} and cannot grant it.
+ */
+export const LearningConfigSchema = z.strictObject({
+  ...LEARNING_COMMON_FIELDS,
+  userAutoEdit: z.boolean().optional(),
+})
+
+/** Project/local learning overlay: `userAutoEdit` is not expressible here. */
+export const ProjectLearningConfigSchema = z.strictObject(LEARNING_COMMON_FIELDS)
+
 export const ProjectConfigSchema = z.strictObject({
   version: z.literal(1),
   contract: z.strictObject({
@@ -478,6 +514,7 @@ export const ProjectConfigSchema = z.strictObject({
     })
     .optional(),
   policy: PolicyOverlaySchema.optional(),
+  learning: ProjectLearningConfigSchema.optional(),
   models: z
     .strictObject({
       baseURL: HttpUrlSchema,
@@ -569,5 +606,6 @@ export type ReceiptError = z.infer<typeof ReceiptErrorSchema>
 export type ReceiptExtension = z.infer<typeof ReceiptExtensionSchema>
 export type Receipt = z.infer<typeof ReceiptSchema>
 export type MemoryEntry = z.infer<typeof MemoryEntrySchema>
+export type LearningConfig = z.infer<typeof LearningConfigSchema>
 export type ProjectConfig = z.infer<typeof ProjectConfigSchema>
 export type DiyPlugin = z.infer<typeof DiyPluginSchema>

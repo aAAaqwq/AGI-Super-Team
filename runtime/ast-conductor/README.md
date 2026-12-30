@@ -260,7 +260,32 @@ ast skills list                           # 同时列出角色白名单与本地
 ast skills remove my-skill
 ```
 
-本地 skill 复制到 `<workspace>/.ast/skills/<id>/` 并登记在 `.ast/skills.json`；所有角色自动可加载（命名空间 `local:<id>`，dsh 侧名为 `local-<id>`），guard 同步放行；不会修改 AGI canonical `skills/` 与 manifest 计数。
+`ast skills add` 默认复制到 `<workspace>/.ast/skills/<id>/`，加 `--scope user` 则复制到 `~/.ast/skills/<id>/`，各自登记到同层 `skills.json`。手动添加的技能按项目 `local:<id>` 和个人 `user:<id>` 区分（dsh 名称分别为 `local-<id>` 和 `user-<id>`）。同名可以共存。仅把文件放进目录不会启用，须从独立来源目录执行 `add`。`ast skills list` 和 `/skills` 会显示已启用技能。
+
+模型和学习配置优先级从低到高：`~/.ast/config.json`（`user`）、`.ast/config.json`（`project`）、`.ast/config.local.json`（`local`，请加入项目的 Git 忽略规则）。设置 `AST_CONFIG` 时只使用该文件。`ast config get learning` 显示生效值及来源。全局自动维护必须由 `~/.ast/config.json` 明确开启，不能通过项目文件或 `AST_CONFIG` 授予。
+
+### `ast chat` 自动复盘
+
+真实聊天默认按会话、工作区和角色累计 **15 次模型迭代**（缺少 usage 时按工具完成数估算）。只累计有工具核对记录的成功回合。回复后，当前模型在后台判断是否有可复用的方法，优先修订同类方法，否则新建或跳过。不会每轮都写，也不要求手动 `ast skills add`。`--mock`、`ast run`、只读、取消和失败回合不触发。
+
+- 复盘使用同一模型配置，**会额外消耗 token**，不计入前台 dsh 的 `/cost`。最多取近期 6 个合格回合的截断问题、回答、核对工具名、用过的 Skill 名与最多 8 份自动技能（已有正文合计不超过 6,000 个 UTF-16 码元）。不会另附手写技能原文、原始工具参数或返回值。复盘没有执行工具；风险筛查不等于对模型结论的独立验证。
+- 自动生成 `.ast/skills/learned-<主题>/SKILL.md`，只向生成它的角色提供。完成登记后的下一轮刷新，无须重启。用 `ast skills list --role pe` 查看 PE 可加载的技能。
+- 成功调用过的项目手写技能默认允许复盘更新，限 `SKILL.md` 中的 `AST:LESSON` 经验段，不改原文、脚本、附件及内置库。修改前的版本位于同层 `.ast/skill-history/<id>/`，复制回 `SKILL.md` 可回退正文。`/rewind` 不撤销文件操作。
+- 默认首次建立使用记录，之后每 7 天在聊天空闲 120 分钟后或下次符合条件的聊天结束时检查。14 天未用标记为低频，30 天未用归档；只有同作用域、同角色可见性、除名称外正文与元数据相同且无附件的技能才自动合并，保留较常用的一份。归档仅停用登记，保留原目录和附件。无常驻进程，不为整理调用模型。锁定的技能不自动修改、合并或归档。
+
+```bash
+ast config set learning.autoEdit false --scope local    # 本项目不自动改手写技能
+ast config set learning.userAutoEdit true --scope user # 允许维护个人技能（默认关闭）
+ast config set learning.curatorEnabled false           # 关闭周期整理
+ast skills pin notes                                   # 解锁用 unpin
+ast skills curate                                      # 只预览；加 --apply 执行
+ast skills list --archived                             # 个人库加 --scope user
+ast skills restore notes                               # 恢复并锁定
+AST_TEAM_CONTEXT=compact ast chat                     # 非直属专家只发所属角色和人数，保留直属委派信息
+AST_SKILL_REVIEW_INTERVAL=0 ast chat  # 关闭自动复盘
+AST_SKILL_REVIEW_INTERVAL=3 ast chat  # 调整触发间隔
+NODE_DEBUG=ast-learning ast chat      # 查看复盘结果和 run ID
+```
 
 ## 终端交互与斜杠命令
 
@@ -270,7 +295,7 @@ ast skills remove my-skill
 - `/monitor` 查看运行中回合的代理、耗时、当前活动与排队数；状态行也会显示处理中耗时和排队数。
 - `/rewind` 列出可回退的用户轮次，`/rewind <N>` 回到第 N 轮之前（截断消息/运行/审批/事件，清空 `agentSessions`/`agentSeen` 并关闭旧 dsh 会话，下回合以剩余可见对话交接重建）；**不回退工作区文件**。
 - `/cwd [path]`（别名 `/cd`、`/workspace`）在会话中切换工作区：通过 dsh `session/working-directory/set` 更新所有活跃角色会话并在新角色会话启动时沿用；`dsh-home` 仍锚定在原始会话工作区，切换后可继续 `/resume`；下一回合工具与 sandbox `workspace-write` 边界跟随新目录。
-- `ast update [--check] [--json]` 检查 npm 上 `ast-conductor` 最新版本，较新时执行 `npm install -g ast-conductor@latest`（`--check` 只检查不安装）。
+- `ast update [--check] [--json]` 检查 npm 上 `ast-conductor` 最新版本，较新时执行 `npm install -g ast-conductor@latest`（`--check` 只检查不安装）；更新会备份并恢复本机新增的 `agents/`、`skills/` 文件，同路径的上游文件以新包为准。
 - 保留：`/agent`、`/ceo`、`/ask`、`/team`、`/route`、`/skills`、`/memory`、`/receipt`、`/copy [N]`、`/clear`、`/new`、`/resume`、`/history`、`/export`、`/config`、`/doctor`、`/shortcuts`、`/help`、`/quit`。
 - 委派超时：被委派的子 agent **默认不设超时**（跑到完成或用户 Esc/Ctrl-C 取消）；`--delegate-timeout-ms <ms>` / `AST_DELEGATE_TIMEOUT_MS` / `~/.ast/config.json` 的 `delegate.timeoutMs` 可设子 run 时限（`0` = 不限制）。外层 MCP `ast_delegate` 调用默认安全上限 24 小时，可用 `--delegate-tool-timeout-ms` / `AST_DELEGATE_TOOL_TIMEOUT_MS` / `delegate.toolTimeoutMs` 调整，且必须大于子 run 时限（未显式设置时会自动取更大值）。
 

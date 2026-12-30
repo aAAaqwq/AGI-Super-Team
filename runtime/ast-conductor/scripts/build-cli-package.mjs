@@ -299,7 +299,8 @@ ast version [--json]
   密钥使用 \`\${credential:ENV_NAME}\` 模板，明文密钥会被拒绝。工具以 \`mcp__<server>__<tool>\` 暴露，下一轮对话生效。
   示例：\`ast mcp add files --transport stdio --command npx --arg=-y --arg=@modelcontextprotocol/server-filesystem --arg=.\`
 - **本地 skill**：\`ast skills add <dir>\` 复制到 \`<workspace>/.ast/skills/<id>/\` 并登记 \`.ast/skills.json\`，所有角色下一轮自动可加载；
-  \`ast skills list\` 同时列出角色白名单与本地 skills。
+  \`ast skills add <dir> --scope user\` 注册个人技能；\`ast skills list\` 列出两层技能。\`ast skills pin <id>\` 保护技能不被自动修改；\`ast skills curate\` 预览整理。
+- **[聊天自动复盘](https://github.com/aAAaqwq/AGI-Super-Team/tree/main/runtime/ast-conductor#ast-chat-自动复盘)**：真实对话会额外调用当前模型总结方法，自动技能仅生成它的角色可用。\`AST_SKILL_REVIEW_INTERVAL=0 ast chat\` 可关闭。
 
 ## 包内容
 

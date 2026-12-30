@@ -13,8 +13,8 @@ import * as core from './skill-provider.mjs'
 
 export type SkillLayer = 'core' | 'standard' | 'full'
 export type SkillTier = 'required' | 'optional' | 'harness_specific'
-export type SkillOrigin = 'canonical' | 'project' | 'local' | (string & {})
-export type SkillBase = 'agi' | 'project'
+export type SkillOrigin = 'canonical' | 'project' | 'local' | 'user' | (string & {})
+export type SkillBase = 'agi' | 'project' | 'user'
 
 export interface RoleSkillConfig {
   readonly required?: readonly string[] | undefined
@@ -83,6 +83,7 @@ export interface BuildAllowedSkillsInput {
   readonly skills?: RoleSkillConfig
   readonly layer?: SkillLayer
   readonly projectRoot?: string
+  readonly userRoot?: string
   readonly agiRoot?: string
 }
 
@@ -168,6 +169,7 @@ export interface ReadSkillBodyInput {
   readonly skill: AllowedSkill
   readonly agiRoot: string
   readonly projectRoot?: string
+  readonly userRoot?: string
   readonly signal?: AbortSignal
   readonly readFileImpl?: (path: string) => Promise<string | Uint8Array>
 }
@@ -188,6 +190,7 @@ export interface CreateRoleSkillProviderOptions {
   readonly manifestPath?: string
   readonly agiRoot?: string
   readonly projectRoot?: string
+  readonly userRoot?: string
   readonly role: string
   readonly preset?: string
   readonly skills?: RoleSkillConfig
@@ -289,12 +292,34 @@ export function hashSkillContent(relativePath: string, content: string | Uint8Ar
   return call<string>('hashSkillContent', [relativePath, content])
 }
 
-export function listLocalSkillIds(projectRoot: string): string[] {
-  return call<string[]>('listLocalSkillIds', [projectRoot])
+export function listLocalSkillIds(projectRoot: string, role?: string): string[] {
+  return call<string[]>('listLocalSkillIds', [projectRoot, role])
 }
 
-export function enabledLocalSkillIds(projectRoot: string): string[] {
-  return call<string[]>('enabledLocalSkillIds', [projectRoot])
+export function listScopedSkillIds(projectRoot: string, role?: string, home?: string): string[] {
+  return call<string[]>('listScopedSkillIds', [projectRoot, role, home])
+}
+
+export function listScopedSkillFiles(projectRoot: string, role: string, home: string): readonly {
+  readonly id: string
+  readonly file: string
+}[] {
+  return call('listScopedSkillFiles', [projectRoot, role, home])
+}
+
+export function enabledLocalSkillIds(projectRoot: string, role?: string): string[] {
+  return call<string[]>('enabledLocalSkillIds', [projectRoot, role])
+}
+
+export function localSkillCatalog(projectRoot: string): {
+  readonly enabled: readonly string[]
+  readonly learnedBy: Readonly<Record<string, string>>
+} {
+  return call('localSkillCatalog', [projectRoot])
+}
+
+export function parseLocalSkillRegistry(raw: unknown): ReturnType<typeof localSkillCatalog> {
+  return call('parseLocalSkillRegistry', [raw])
 }
 
 export function localSkillsConfigPath(projectRoot: string): string {

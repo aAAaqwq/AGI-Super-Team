@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { CONFIG_SOURCE_LABELS, configFiles } from '@ast/runtime-dsh/provider-config'
 import { AST_ERROR_CODES, RoleIdSchema } from '@ast/contracts'
 import { CLI_ERROR_CODES } from './codes.js'
 
@@ -10,6 +10,7 @@ import { CLI_ERROR_CODES } from './codes.js'
  * Sources, in merge order (later wins, roleModels keys merge):
  *   1. `~/.ast/config.json`
  *   2. `<cwd>/.ast/config.json`
+ *   3. `<cwd>/.ast/config.local.json` (private project override)
  * If `AST_CONFIG` is set it is the sole source (explicit override).
  *
  * Secrets never live in config: only the env var NAME (`apiKeyEnv`) is stored.
@@ -34,12 +35,6 @@ export const MODEL_CONFIG_FIELDS = [
 ] as const
 
 export type ModelConfigField = (typeof MODEL_CONFIG_FIELDS)[number]
-
-const CONFIG_SOURCE_LABELS = {
-  home: '~/.ast/config.json',
-  project: '.ast/config.json',
-  env: 'AST_CONFIG',
-} as const
 
 export type ConfigSource = keyof typeof CONFIG_SOURCE_LABELS
 
@@ -312,14 +307,7 @@ export function loadConfig(options: LoadConfigOptions = {}): LoadedConfig {
   const home = options.home ?? homedir()
   const env = options.env ?? process.env
 
-  const explicit = env.AST_CONFIG?.trim()
-  const candidates: Array<{ path: string; source: ConfigSource }> = []
-  if (explicit !== undefined && explicit.length > 0) {
-    candidates.push({ path: resolve(cwd, explicit), source: 'env' })
-  } else {
-    candidates.push({ path: join(home, '.ast', 'config.json'), source: 'home' })
-    candidates.push({ path: join(cwd, '.ast', 'config.json'), source: 'project' })
-  }
+  const candidates = configFiles(cwd, home, env.AST_CONFIG?.trim())
 
   const issues: ConfigIssue[] = []
   const partialEntries: Array<{ source: ConfigSource; partial: PartialModels }> = []
@@ -349,6 +337,7 @@ export function loadConfig(options: LoadConfigOptions = {}): LoadedConfig {
       continue
     }
     if (fieldResult.partial !== undefined) {
+      if (candidate.source === 'local' && Object.keys(fieldResult.partial).length === 0) continue
       partialEntries.push({ source: candidate.source, partial: fieldResult.partial })
       sources.push(candidate.source)
       displayPaths.push(CONFIG_SOURCE_LABELS[candidate.source])

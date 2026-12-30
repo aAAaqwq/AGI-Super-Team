@@ -25,6 +25,13 @@ import { CliError } from '../errors.js'
 import { DSH_EXPECTED_VERSION } from '../paths.js'
 import type { DshProbeResult } from './doctor.js'
 import type { ParsedConfigKey } from './config-store.js'
+import {
+  SkillSettingsError,
+  loadSkillSettingsReport,
+  type SkillSettings,
+  type SkillSettingsReport,
+  type SkillSettingsSource,
+} from '@ast/conductor'
 
 /** Removes home paths and secret env values from any diagnostic text. */
 export function sanitizeConfigText(
@@ -147,6 +154,9 @@ export function getConfigValue(report: EffectiveModelReport, parsed: ParsedConfi
   const models = report.models
   if (models === null) {
     throw new CliError(CLI_ERROR_CODES.AST_CONFIG_MISSING, '模型配置未加载')
+  }
+  if (parsed.kind === 'learning' || parsed.kind === 'learningBlock') {
+    throw new CliError(CLI_ERROR_CODES.AST_CONFIG_INVALID, 'learning 配置键由 learning 配置解析器处理')
   }
   if (parsed.kind === 'roleModels') {
     return {
@@ -279,6 +289,8 @@ export interface ConfigValidationReport {
     readonly code: string | null
     readonly detail: string
   }
+  readonly learning: SkillSettings | null
+  readonly learningSources: Record<keyof SkillSettings, SkillSettingsSource> | null
   readonly issues: ConfigValidationIssue[]
 }
 
@@ -353,6 +365,27 @@ export function validateModelConfig(options: ValidateModelConfigOptions): Config
     }
   }
 
+  let learningReport: SkillSettingsReport | null = null
+  try {
+    learningReport = loadSkillSettingsReport({
+      workspace: options.workspace,
+      home: options.home,
+      env: options.env,
+    })
+  } catch (error) {
+    const code =
+      error instanceof SkillSettingsError
+        ? CLI_ERROR_CODES.AST_CONFIG_INVALID
+        : error instanceof Error && typeof (error as Error & { code?: unknown }).code === 'string'
+          ? ((error as Error & { code: string }).code)
+          : CLI_ERROR_CODES.AST_CONFIG_INVALID
+    issues.push({
+      code,
+      severity: 'error',
+      message: sanitizeConfigText(error instanceof Error ? error.message : String(error), options.env, options.home),
+    })
+  }
+
   const probe = options.probeDsh(options.env)
   let dsh: ConfigValidationReport['dsh']
   if (!probe.found) {
@@ -396,6 +429,8 @@ export function validateModelConfig(options: ValidateModelConfigOptions): Config
     config: configView,
     credentials,
     dsh,
+    learning: learningReport?.settings ?? null,
+    learningSources: learningReport?.fieldSources ?? null,
     issues,
   }
 }

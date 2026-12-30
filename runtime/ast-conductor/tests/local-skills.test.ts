@@ -73,11 +73,22 @@ describe('project-local skills', () => {
     expect(evaluator.evaluateToolCall({ role: 'ceo', toolName: 'skill', args: { name: 'local:team-notes' } }).decision).toBe('allow')
 
     const listed = await captureSkills(['list', '--workspace', workspace], { cwd: workspace })
-    expect(listed.stdout).toContain('本地 skills（1，所有角色可用）：local:team-notes')
+    expect(listed.stdout).toContain('本地 skills（1）：local:team-notes')
 
     const removed = await captureSkills(['remove', 'local:team-notes', '--workspace', workspace, '--json'], { cwd: workspace })
     expect(removed.code, removed.stderr).toBe(0)
     expect(listLocalSkillIds(workspace)).toEqual([])
+  })
+
+  it('never deletes an in-place source when asked to force-add it', async () => {
+    const workspace = tempDir()
+    const dir = join(workspace, '.ast/skills/notes')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'SKILL.md'), 'manual')
+    for (const source of [dir, join(dir, 'SKILL.md')]) {
+      expect((await captureSkills(['add', source, '--force'], { cwd: workspace })).code).toBe(1)
+      expect((await import('node:fs')).readFileSync(join(dir, 'SKILL.md'), 'utf8')).toBe('manual')
+    }
   })
 
   it('refuses to overwrite an existing local skill without --force', async () => {
