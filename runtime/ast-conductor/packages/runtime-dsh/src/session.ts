@@ -21,7 +21,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
-import type { RuntimeManifest, TaskPacket } from '@ast/contracts'
+import { renderTaskPrompt, type RuntimeManifest, type TaskPacket } from '@ast/contracts'
 import { probeDsh, initProfile } from './profile.js'
 import {
   DEFAULT_RELAY_ROUTE,
@@ -404,45 +404,7 @@ function abortReasonMessage(reason: unknown, fallback: string): string {
 
 /** Serialize a TaskPacket into the text block sent through `session/prompt`. */
 export function formatTaskPacket(task: TaskPacket): string {
-  const lines: string[] = [
-    `# Task ${task.task_id}`,
-    `Role: ${task.role}`,
-    `Run: ${task.run_id}`,
-    `Parent: ${task.parent_task_id ?? 'none'}`,
-    `Depth: ${task.depth} | Wave: ${task.wave}`,
-    '',
-    '## Goal',
-    task.goal,
-  ]
-  if (task.inputs.length > 0) {
-    lines.push('', '## Inputs')
-    for (const input of task.inputs) {
-      const parts = [`- [${input.kind}]`]
-      if (input.ref !== undefined) parts.push(`ref=${input.ref}`)
-      if (input.description !== undefined) parts.push(input.description)
-      if (input.content !== undefined) parts.push(`\n${input.content}`)
-      lines.push(parts.join(' '))
-    }
-  }
-  if (task.allowed_sources.length > 0) {
-    lines.push('', '## Allowed sources', ...task.allowed_sources.map((source) => `- ${source}`))
-  }
-  lines.push('', '## Required artifacts')
-  for (const artifact of task.artifacts) {
-    const required = artifact.required === true ? ' (required)' : ''
-    const description = artifact.description !== undefined ? ` — ${artifact.description}` : ''
-    lines.push(`- ${artifact.name}${required}${description}`)
-  }
-  lines.push('', '## Boundaries', ...task.boundaries.map((boundary) => `- ${boundary}`))
-  lines.push('', '## Acceptance', ...task.acceptance.map((criterion) => `- ${criterion}`))
-  if (task.dependencies.length > 0) {
-    lines.push('', '## Dependencies', ...task.dependencies.map((dependency) => `- ${dependency}`))
-  }
-  lines.push('', '## Return format', task.return_format)
-  if (task.skill_allowlist !== undefined && task.skill_allowlist.length > 0) {
-    lines.push('', '## Allowed skills', ...task.skill_allowlist.map((skill) => `- ${skill}`))
-  }
-  return lines.join('\n')
+  return renderTaskPrompt(task, true)
 }
 
 function findManifestRole(manifest: RuntimeManifest, roleId: string): boolean {

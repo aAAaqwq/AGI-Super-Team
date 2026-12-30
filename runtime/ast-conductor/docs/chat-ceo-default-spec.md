@@ -88,9 +88,9 @@ Conductor
 - **每个角色一个会话**：`ChatSession.agentSessions: Record<RoleId, dshSessionId>`。第一次需要某个角色时创建：可能是用户切换过去，也可能是被 CEO 委派。之后都复用同一个会话：
   - 进程还活着：直接 `session/prompt`；
   - 进程已退出（被取消、空闲回收或重启）：先 `session/resume` 再发送。
-- **上下文窗口和压缩全部交给 dsh**（compact、`dsh-compaction-tool-result-pruner`）。AST 不截断任何内容。
-- **委派复用常驻会话**：CEO 委派 CTO 时，任务说明发到 chat 里那个**唯一的** CTO 会话。之后用户 `/agent cto`，CTO 会话里已经有它做过的工作，不会出现第二份 CTO 上下文。
-- **交接注入**：切到某个角色时，把它"还没看到的可见对话"（用户消息和其他角色的最终回答）原样作为本轮 prompt 的前置内容。不做摘要，不设上限。
+- **上下文窗口与存量压缩**由 dsh 管理。AST 只精简进入模型的交接副本和工具回传，不改存档原文。
+- **委派复用常驻会话**：普通委派复用对应角色会话。只有显式配置轻量模型且明确标为简单、单角色、无复核的任务可以使用一次性会话；不会替换原角色会话。
+- **交接注入**：按角色未读游标提取可见对话。短交接原样发，超长交接发送本地抽取摘要和原文位置；阈值与输出说明见[运行时使用说明](../README.md#多角色用量与预算)。
 - **空闲回收**：角色进程空闲超过 `execution.idleSessionTtl`（项目配置，默认 10 分钟）后退出。会话文件保留，下次用到时 resume。CEO 进程在 chat 存续期间不回收。
 
 ### 3.3 团队认知：每个角色都知道整个团队和各自职责
@@ -139,7 +139,7 @@ Conductor
   - CEO 对每个目标都满足 `evaluateDelegationAllowed`。
 - **执行**：`executeDecision({ decision, goal: brief, parentRunId: <本回合 runId> })`，产生一个**子 run**，有自己的 runId 和回执。
 - **返回**（结构化 JSON 加 Markdown 摘要）：
-  - 每个任务的 `role`、`status`、完整文本输出、产物引用；
+  - 每个任务的 `role`、`status`、文本输出、产物引用；已通过的长报告可用首尾摘录和 `outputPath` 引用已落盘的原文，失败、待复核和拒绝结果保留全文；
   - Governor 结论（如果有）；
   - 子 run 的 `runId` 和 `receipt.status`；
   - 失败时附 `AST_*` 编号和人话说明。

@@ -102,7 +102,8 @@ describe('DelegateServer MCP streamable-http endpoint', () => {
     const list = await rpc(server, token, { jsonrpc: '2.0', id: 1, method: 'tools/list' })
     const tool = list.json.result.tools[0]
     expect(tool.name).toBe(AST_DELEGATE_TOOL_NAME)
-    expect(Object.keys(tool.inputSchema.properties).sort()).toEqual(['assumption', 'brief', 'intent', 'primary', 'supporting'])
+    expect(Object.keys(tool.inputSchema.properties).sort()).toEqual(['assumption', 'brief', 'complexity', 'intent', 'primary', 'supporting'])
+    expect(tool.inputSchema.properties.complexity.enum).toEqual(['simple', 'standard', 'complex'])
     expect(tool.inputSchema.required).toEqual(['brief', 'primary'])
     expect(tool.inputSchema.additionalProperties).toBe(false)
     for (const forbidden of ['team_size', 'confidence', 'escalation_reason', 'policy_hash', 'schemaVersion']) {

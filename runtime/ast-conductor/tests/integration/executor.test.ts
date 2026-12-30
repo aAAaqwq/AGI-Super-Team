@@ -1117,6 +1117,23 @@ describe('dsh session (T3.6)', () => {
     ).toThrowError(expect.objectContaining({ code: DSH_SESSION_ERROR_CODES.AST_DSH_CONFIG_INVALID }))
   })
 
+  it('keeps the reusable role prefix stable when run ids, task ids and inputs change', () => {
+    const brief = '检查移动端首屏，仅本机验证。'.repeat(500)
+    const task = makeTask('first', { goal: `作为主责，${brief}`, inputs: [
+      { kind: 'text', description: '用户任务目标', content: brief },
+      { kind: 'text', ref: 'prior', content: 'upstream evidence' },
+    ] })
+    const a = formatTaskPacket(task)
+    const b = formatTaskPacket({ ...task, task_id: 'second', run_id: 'another', goal: 'new task', inputs: [] })
+    const prefix = a.split('# Task first')[0]!
+    expect(prefix).toContain('## Boundaries')
+    expect(prefix).toContain('## Allowed skills')
+    expect(b.startsWith(prefix)).toBe(true)
+    expect(a.split(brief)).toHaveLength(2)
+    expect(a).toContain('upstream evidence')
+    expect(task.inputs[0]?.content).toBe(brief)
+  })
+
   it('formats TaskPacket text deterministically', () => {
     const text = formatTaskPacket(makeTask('t-format'))
     expect(text).toContain('# Task t-format')

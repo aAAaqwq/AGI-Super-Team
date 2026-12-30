@@ -11,7 +11,8 @@ import { evaluateDelegationAllowed } from './delegation-bridge.js'
 
 export const AST_DELEGATE_TOOL_NAME = 'ast_delegate'
 
-const ALLOWED_FIELDS = new Set(['brief', 'primary', 'supporting', 'intent', 'assumption'])
+const ALLOWED_FIELDS = new Set(['brief', 'primary', 'supporting', 'intent', 'assumption', 'complexity'])
+const COMPLEXITIES = ['simple', 'standard', 'complex'] as const
 
 /** Trimmed, validated ast_delegate arguments before server-side team_size/decision derivation. */
 export interface AstDelegateArguments {
@@ -20,6 +21,7 @@ export interface AstDelegateArguments {
   readonly supporting: readonly string[]
   readonly intent: string | null
   readonly assumption: string | null
+  readonly complexity?: (typeof COMPLEXITIES)[number]
 }
 
 export interface AstDelegateValidationIssue {
@@ -54,7 +56,7 @@ function propertySchema(name: string): Record<string, unknown> {
 
 /**
  * Tool input schema derived from the contracts `routing-decision` JSON Schema:
- * only the fields the CEO supplies (brief/primary/supporting/intent/assumption).
+ * Complexity is only a model hint; it never alters the contract RoutingDecision.
  * `team_size` is computed server-side; confidence/escalation_reason are gone.
  */
 export function astDelegateInputJsonSchema(): Record<string, unknown> {
@@ -78,6 +80,11 @@ export function astDelegateInputJsonSchema(): Record<string, unknown> {
       intent: {
         ...propertySchema('intent'),
         description: '可选：这次委派的意图（参考信息，不是关键词表）。',
+      },
+      complexity: {
+        type: 'string',
+        enum: [...COMPLEXITIES],
+        description: '只将目标明确、独立、低风险且无需复核的单人任务标为 simple；有疑问时省略。',
       },
       assumption: {
         ...propertySchema('assumption'),
@@ -246,6 +253,12 @@ export function validateAstDelegateArguments(
     }
   }
 
+  const rawComplexity = Object.hasOwn(raw, 'complexity') ? raw['complexity'] : undefined
+  const complexity = COMPLEXITIES.find((value) => value === rawComplexity)
+  if (rawComplexity !== undefined && complexity === undefined) {
+    errors.push(issue('complexity', AST_ERROR_CODES.AST_SCHEMA_INVALID, `complexity 必须是 ${COMPLEXITIES.join('、')} 之一`))
+  }
+
   let assumption: string | null = null
   const rawAssumption = raw['assumption']
   if (rawAssumption !== undefined && rawAssumption !== null) {
@@ -315,7 +328,7 @@ export function validateAstDelegateArguments(
 
   return {
     ok: true,
-    args: { brief, primary, supporting, intent: derivedIntent, assumption },
+    args: { brief, primary, supporting, intent: derivedIntent, assumption, ...(complexity ? { complexity } : {}) },
     decision,
     teamSize,
   }

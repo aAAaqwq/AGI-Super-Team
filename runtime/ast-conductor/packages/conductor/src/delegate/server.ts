@@ -1,5 +1,6 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import { taskOutputForWire } from './output.js'
 import { astDelegateToolDefinition } from './schema.js'
 import {
   delegateToolErrorResult,
@@ -41,6 +42,8 @@ export type DelegateToolHandler = (
 export interface DelegateServerOptions {
   readonly chatId: string
   readonly handler: DelegateToolHandler
+  /** Trusted RunStore root. Without it, every output stays inline. */
+  readonly runRoot?: string
   readonly token?: string
   readonly host?: string
   readonly port?: number
@@ -116,10 +119,21 @@ function textContent(text: string): { type: 'text'; text: string } {
   return { type: 'text', text }
 }
 
-function toolResultPayload(result: DelegateToolResult): Record<string, unknown> {
+function structuredForWire({ structured, isError }: DelegateToolResult, runRoot?: string): unknown {
+  if (!runRoot || isError || !isRecord(structured)) return structured
+  const { ok, passed, status, failure, childRunId, tasks } = structured
+  if (ok !== true || passed !== true || status !== 'succeeded' || failure !== null) return structured
+  if (typeof childRunId !== 'string' || !Array.isArray(tasks)) return structured
+  return {
+    ...structured,
+    tasks: tasks.map((task: unknown) => isRecord(task) ? taskOutputForWire(task, runRoot, childRunId) : task),
+  }
+}
+
+function toolResultPayload(result: DelegateToolResult, runRoot?: string): Record<string, unknown> {
   let structuredText: string
   try {
-    structuredText = JSON.stringify(result.structured, null, 2)
+    structuredText = JSON.stringify(structuredForWire(result, runRoot))
   } catch {
     structuredText = JSON.stringify({ ok: false, error: { code: 'AST_SCHEMA_INVALID', message: '结果无法序列化' } })
   }
@@ -155,6 +169,7 @@ export class DelegateServer {
   private readonly tool: DelegateToolDefinition
   private readonly clock: () => Date
   private readonly handlerImpl: DelegateToolHandler
+  private readonly runRoot: string | undefined
   private readonly keepAliveMs: number
   private closed = false
   private readonly inFlight = new Set<Promise<void>>()
@@ -175,6 +190,7 @@ export class DelegateServer {
     this.tool = tool
     this.clock = options.clock ?? (() => new Date())
     this.handlerImpl = options.handler
+    this.runRoot = options.runRoot
     this.keepAliveMs =
       typeof options.keepAliveMs === 'number' && Number.isFinite(options.keepAliveMs) && options.keepAliveMs > 0
         ? options.keepAliveMs
@@ -421,7 +437,7 @@ export class DelegateServer {
           isError: result.isError,
           at: this.clock().toISOString(),
         })
-        return { response: { jsonrpc: '2.0', id, result: toolResultPayload(result) }, toolError: result.isError }
+        return { response: { jsonrpc: '2.0', id, result: toolResultPayload(result, this.runRoot) }, toolError: result.isError }
       }
       case 'resources/list':
         return { response: { jsonrpc: '2.0', id, result: { resources: [] } } }

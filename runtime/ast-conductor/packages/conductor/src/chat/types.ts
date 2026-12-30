@@ -64,8 +64,10 @@ export interface ChatTurnInput {
   /** Role to talk to; defaults to the manifest coordinator (ceo). */
   readonly agent?: string
   readonly message: string
-  /** Verbatim visible conversation to prepend to this turn's prompt (role-switch handover). */
+  /** Visible conversation projection to prepend on role switch. */
   readonly handover?: string
+  /** The persisted foreground counters seed a newly opened pool exactly once. */
+  readonly priorUsage?: ChatUsageSnapshot
   readonly workspace?: string
   readonly signal?: AbortSignal
   readonly timeoutMs?: number

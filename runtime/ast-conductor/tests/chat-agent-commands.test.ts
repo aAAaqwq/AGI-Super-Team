@@ -331,7 +331,7 @@ describe('handover injection and dedupe (M2 / §3.2, AC14)', () => {
     expect(toCfo.entries).toHaveLength(4)
   })
 
-  it('keeps very long messages intact (no summary, no truncation)', () => {
+  it('keeps the original long messages intact but sends only a bounded, traceable handover', () => {
     const long = `长消息-${'甲乙丙丁😀'.repeat(2000)}-结尾`
     const session = makeSession({
       messages: [
@@ -343,8 +343,12 @@ describe('handover injection and dedupe (M2 / §3.2, AC14)', () => {
     })
     const block = buildHandoverBlock(session, 'cto')
     expect(block.entries).toHaveLength(2)
-    expect(block.text).toContain(long)
-    expect(block.text).not.toContain('…')
+    expect(block.entries.map((entry) => entry.text)).toEqual([long, long])
+    expect(block.text).toContain('交接摘要')
+    expect(block.text).toContain(session.id)
+    expect(block.text).toContain('结尾')
+    expect(block.text.isWellFormed()).toBe(true)
+    expect(block.text.length).toBeLessThan(long.length)
   })
 
   it('advances each role cursor independently so the next turn does not repeat injected content', () => {

@@ -9,6 +9,8 @@ import type { AstModelConfig } from '@ast/runtime-dsh/provider-config'
 import type { McpServerConfig } from '@ast/runtime-dsh/mcp-config'
 import { listScopedSkillFiles } from '@ast/runtime-dsh/skill-provider'
 import { flushEventLoop } from './async.js'
+import { isolatedTaskModel, type DelegateModelGuard } from './delegate-routing.js'
+import { parseRoleBudgets, roleBudgetStatus, ROLE_BUDGET_EXCEEDED, type RoleBudgets } from './role-budget.js'
 import {
   DSH_SESSION_ERROR_CODES,
   DshSession,
@@ -134,6 +136,7 @@ export interface DelegateMcpTarget {
 
 export interface SessionPoolOptions {
   readonly manifest: RuntimeManifest
+  readonly policyGuard?: DelegateModelGuard | undefined
   readonly dsh?: ChatDshRuntimeOptions | undefined
   readonly defaultWorkspace?: string | undefined
   /** 0 disables idle reclamation. Coordinator sessions are never idle-reclaimed. */
@@ -149,6 +152,8 @@ export interface SessionPoolOptions {
 
 interface RoleBinding {
   sessionId: string
+  /** A task-only route must never become the role's persisted session. */
+  readonly isolatedModel?: string
   /** Session id came from persisted agentSessions; resume is required. */
   restored: boolean
   /** At least one prompt started on this binding, so a persisted session exists. */
@@ -165,6 +170,8 @@ interface ChatState {
   profileInitialized: boolean
   readonly bindings: Map<string, RoleBinding>
   readonly live: Map<string, PooledRoleSession>
+  /** Isolated and normal sessions still serialize work against the same role budget. */
+  readonly promptQueues: Map<string, Promise<void>>
 }
 
 interface ChatRuntimeConfig {
@@ -231,7 +238,6 @@ export class PooledRoleSession {
   private catalogKey: string | undefined
   private startPromise: Promise<void> | undefined
   private forwarder: Promise<void> | undefined
-  private queue: Promise<void> = Promise.resolve()
   private pendingPrompts = 0
   private idleTimer: ReturnType<typeof setTimeout> | undefined
   private readonly listeners = new Set<(event: DshSessionEvent) => void>()
@@ -252,6 +258,14 @@ export class PooledRoleSession {
 
   get sessionId(): string {
     return this.binding.sessionId
+  }
+
+  get isolated(): boolean {
+    return this.binding.isolatedModel !== undefined
+  }
+
+  get liveKey(): string {
+    return this.isolated ? `\u0000${this.sessionId}` : this.roleId
   }
 
   get chatId(): string {
@@ -294,7 +308,7 @@ export class PooledRoleSession {
     const catalogKey = skillCatalogKey(this.state.workspace, this.roleId, this.pool.userRoot)
     let driver: DshSessionLike
     try {
-      driver = this.pool.createDriver(this.state, this.roleId, this.binding.sessionId, resume)
+      driver = this.pool.createDriver(this.state, this.roleId, this.sessionId, resume, this.binding.isolatedModel)
     } catch (error) {
       this.markDead()
       throw error
@@ -348,7 +362,7 @@ export class PooledRoleSession {
         this.alive = false
         this.driver = undefined
         this.clearIdleTimer()
-        this.pool.notifyClosed(this.state, this.roleId, this)
+        this.pool.notifyClosed(this.state, this)
       }
     }
   }
@@ -364,12 +378,10 @@ export class PooledRoleSession {
   ): Promise<DshPromptResult> {
     this.pendingPrompts += 1
     this.clearIdleTimer()
-    const previous = this.queue
-    let release!: () => void
-    const gate = new Promise<void>((resolveGate) => {
-      release = resolveGate
-    })
-    this.queue = previous.then(() => gate)
+    const queues = this.state.promptQueues
+    const previous = queues.get(this.roleId)
+    const gate = Promise.withResolvers<void>()
+    queues.set(this.roleId, gate.promise)
 
     const { onEvent, ...dshOptions } = options
     try {
@@ -391,6 +403,8 @@ export class PooledRoleSession {
       if (!this.alive || driver === undefined) {
         throw new DshSessionError(DSH_SESSION_ERROR_CODES.AST_DSH_CLOSED, `Session ${this.sessionId} is not running`)
       }
+      // An earlier queued prompt may have crossed the limit since acquire().
+      this.pool.assertPromptBudget(this.state.chatId, this.roleId)
       this.binding.prompted = true
       const listener =
         onEvent === undefined
@@ -402,11 +416,9 @@ export class PooledRoleSession {
       try {
         return await driver.prompt(input, dshOptions)
       } finally {
-        if (listener !== undefined) {
-          // The driver may resolve with tool/usage events still in the forwarder's queue.
-          await flushEventLoop()
-          this.listeners.delete(listener)
-        }
+        // Always drain reported usage before releasing the next prompt, even without a listener.
+        await flushEventLoop()
+        if (listener !== undefined) this.listeners.delete(listener)
       }
     } catch (error) {
       if (this.alive) {
@@ -417,7 +429,8 @@ export class PooledRoleSession {
       }
       throw error
     } finally {
-      release()
+      gate.resolve()
+      if (queues.get(this.roleId) === gate.promise) queues.delete(this.roleId)
       this.pendingPrompts -= 1
       if (this.alive) this.touch()
     }
@@ -457,7 +470,7 @@ export class PooledRoleSession {
     this.alive = false
     const driver = this.driver
     this.driver = undefined
-    this.pool.notifyClosed(this.state, this.roleId, this)
+    this.pool.notifyClosed(this.state, this)
     if (driver === undefined) return
     try {
       await driver.cancel(reason)
@@ -472,7 +485,7 @@ export class PooledRoleSession {
     this.alive = false
     const driver = this.driver
     this.driver = undefined
-    this.pool.notifyClosed(this.state, this.roleId, this)
+    this.pool.notifyClosed(this.state, this)
     if (driver === undefined) return
     try {
       await driver.close()
@@ -487,7 +500,7 @@ export class PooledRoleSession {
     this.clearIdleTimer()
     const driver = this.driver
     this.driver = undefined
-    this.pool.notifyClosed(this.state, this.roleId, this)
+    this.pool.notifyClosed(this.state, this)
     if (driver !== undefined) void driver.close().catch(() => {})
   }
 
@@ -547,11 +560,18 @@ export class SessionPool {
   private readonly pendingWorkspaces = new Map<string, string>()
   private readonly chatConfigs = new Map<string, ChatRuntimeConfig>()
   private readonly chatUsage = new Map<string, Map<string, ChatRoleUsage>>()
+  private readonly budgets: RoleBudgets
+  private readonly simpleModel: string | undefined
+  private readonly policyGuard: DelegateModelGuard | undefined
   private closed = false
 
   constructor(options: SessionPoolOptions) {
     this.manifest = options.manifest
     this.dsh = options.dsh
+    this.policyGuard = options.policyGuard
+    const env = { ...process.env, ...options.dsh?.env }
+    this.budgets = parseRoleBudgets(env)
+    this.simpleModel = env.AST_SIMPLE_MODEL?.trim()
     // dsh's isolated HOME cannot locate personal skills; pin the host home across /cwd.
     const userRoot = options.dsh?.env?.AST_USER_ROOT
     this.userRoot = userRoot && isAbsolute(userRoot) ? userRoot : homedir()
@@ -736,6 +756,24 @@ export class SessionPool {
     return requested
   }
 
+  /** Persisted foreground counters seed a cold pool; later snapshots already include these requests. */
+  restoreUsage(chatId: string, snapshot: ChatUsageSnapshot): void {
+    this.assertChatId(chatId)
+    if (this.chatUsage.has(chatId)) return
+    this.chatUsage.set(chatId, new Map(Object.entries(snapshot.roles).map(([role, usage]) => [role, { ...usage }])))
+  }
+
+  assertPromptBudget(chatId: string, role: string): void {
+    const used = this.chatUsage.get(chatId)?.get(role)?.totalTokens ?? 0
+    const status = roleBudgetStatus(role, used, this.budgets)
+    if (!status?.blocked) return
+    throw new ChatRuntimeError(
+      ROLE_BUDGET_EXCEEDED,
+      `${role} 已用完本会话的 Token 预算（${used}/${status.limit}），请调整预算或新建会话。`,
+      status,
+    )
+  }
+
   recordUsage(chatId: string, role: string, event: DshSessionEvent): void {
     if (event.type === 'usage') {
       const map = this.chatUsage.get(chatId) ?? new Map<string, ChatRoleUsage>()
@@ -837,7 +875,11 @@ export class SessionPool {
   async acquire(
     chatId: string,
     role: string,
-    options: { readonly workspace?: string | undefined; readonly signal?: AbortSignal | undefined } = {},
+    options: {
+      readonly workspace?: string | undefined
+      readonly signal?: AbortSignal | undefined
+      readonly simpleTask?: { readonly schedulerModel: string | undefined }
+    } = {},
   ): Promise<PooledRoleSession> {
     if (this.closed) {
       throw new ChatRuntimeError(DSH_SESSION_ERROR_CODES.AST_DSH_CLOSED, 'SessionPool 已关闭')
@@ -848,7 +890,19 @@ export class SessionPool {
     if (isSignalAborted(options.signal)) {
       throw new ChatRuntimeError('AST_EXECUTOR_CANCELLED', abortMessage(options.signal?.reason, 'Session acquire cancelled'))
     }
+    this.assertPromptBudget(chatId, role)
     const state = this.ensureChatState(chatId, options.workspace)
+    if (options.simpleTask !== undefined) {
+      const isolatedModel = isolatedTaskModel({
+        role,
+        simpleModel: this.simpleModel,
+        config: this.dsh?.modelConfig,
+        chatModel: this.chatConfigs.get(chatId)?.model,
+        schedulerModel: options.simpleTask.schedulerModel,
+        policyGuard: this.policyGuard,
+      })
+      if (isolatedModel !== undefined) return this.acquireNewSession(state, role, options, isolatedModel)
+    }
     const key = `${chatId}\u0000${role}`
     const pendingAcquire = this.acquiring.get(key)
     if (pendingAcquire !== undefined) return pendingAcquire
@@ -888,11 +942,15 @@ export class SessionPool {
     state: ChatState,
     role: string,
     options: { readonly workspace?: string | undefined; readonly signal?: AbortSignal | undefined },
+    isolatedModel?: string,
   ): Promise<PooledRoleSession> {
-    let binding = state.bindings.get(role)
+    let binding = isolatedModel === undefined ? state.bindings.get(role) : undefined
     if (binding === undefined) {
-      binding = { sessionId: `ast-${role}-${randomUUID()}`, restored: false, prompted: false }
-      state.bindings.set(role, binding)
+      binding = {
+        sessionId: `ast-${role}-${randomUUID()}`, restored: false, prompted: false,
+        ...(isolatedModel !== undefined ? { isolatedModel } : {}),
+      }
+      if (isolatedModel === undefined) state.bindings.set(role, binding)
     }
     await this.ensureProfile(state)
     const session = new PooledRoleSession(this, state, role, binding, {
@@ -915,19 +973,18 @@ export class SessionPool {
       await session.cancel(abortMessage(options.signal?.reason, 'Session acquire cancelled')).catch(() => {})
       throw new ChatRuntimeError('AST_EXECUTOR_CANCELLED', abortMessage(options.signal?.reason, 'Session acquire cancelled'))
     }
-    state.live.set(role, session)
+    state.live.set(session.liveKey, session)
     session.touch()
     return session
   }
 
   /** Called by PooledRoleSession when a driver exits/cancels/closes. */
-  notifyClosed(state: ChatState, role: string, session: PooledRoleSession): void {
-    const current = state.live.get(role)
-    if (current === session) state.live.delete(role)
+  notifyClosed(state: ChatState, session: PooledRoleSession): void {
+    if (state.live.get(session.liveKey) === session) state.live.delete(session.liveKey)
   }
 
   /** Create the DshSession (or injected test driver) for a pooled role process. */
-  createDriver(state: ChatState, role: string, sessionId: string, resume: boolean): DshSessionLike {
+  createDriver(state: ChatState, role: string, sessionId: string, resume: boolean, isolatedModel?: string): DshSessionLike {
     const dsh = this.dsh
     if (dsh === undefined) {
       throw new ChatRuntimeError(
@@ -954,6 +1011,7 @@ export class SessionPool {
             env: { [DELEGATE_TOKEN_ENV]: target.token },
           }
     const chatConfig = this.chatConfigs.get(state.chatId)
+    const model = chatConfig?.model ?? isolatedModel
     const options: DshSessionOptions = {
       profile: dsh.profile ?? PROFILE_NAME,
       roleId: role,
@@ -961,7 +1019,7 @@ export class SessionPool {
       dshHome: state.dshHome,
       workspace: state.workspace,
       modelConfig: dsh.modelConfig as AstModelConfig,
-      ...(chatConfig?.model !== undefined ? { model: chatConfig.model } : {}),
+      ...(model !== undefined ? { model } : {}),
       ...(chatConfig?.reasoningEffort !== undefined ? { reasoningEffort: chatConfig.reasoningEffort } : {}),
       ...(chatConfig?.permissionMode !== undefined ? { permissionMode: chatConfig.permissionMode } : {}),
       sessionId,
@@ -1037,6 +1095,7 @@ export class SessionPool {
       profileInitialized: false,
       bindings: new Map(),
       live: new Map(),
+      promptQueues: new Map(),
     }
     this.states.set(chatId, state)
     const pending = this.pendingRestores.get(chatId)

@@ -15,7 +15,11 @@ import {
   DshSessionError,
   type DshSessionEvent,
 } from '@ast/runtime-dsh/session'
+import type { RunPlan } from '../assembler/assembler.js'
+import type { AstDelegateArguments } from '../delegate/schema.js'
 import { flushEventLoop } from './async.js'
+import { simpleDelegateTask } from './delegate-routing.js'
+import { ROLE_BUDGET_EXCEEDED } from './role-budget.js'
 import {
   ChatRuntimeError,
   SessionPool,
@@ -25,10 +29,9 @@ import {
 /**
  * ExecutorAdapter backed by the chat SessionPool.
  *
- * Delegation child runs use this so Scheduler reuses each role's persistent
- * session instead of spawning a temporary one: `close()` only detaches the
- * task view; `cancel()` terminates the underlying dsh process (dsh has no
- * cancel RPC), and the next task for that role resumes the persisted session.
+ * Normal tasks borrow persistent role sessions so a later role switch can
+ * resume their work. Only isolated model routes own a disposable process.
+ * Cancellation terminates the process because dsh has no cancel RPC.
  */
 
 class TaskEventQueue implements AsyncIterable<ExecutorEvent> {
@@ -132,6 +135,13 @@ export function mapPoolError(error: unknown): ExecutorAdapterError {
     return mapDshSessionError(error.code, error.message, error.details, error)
   }
   if (error instanceof ChatRuntimeError) {
+    if (error.code === ROLE_BUDGET_EXCEEDED) {
+      return new ExecutorAdapterError(error.code, error.message, {
+        ...(error.details !== undefined ? { details: error.details } : {}),
+        retryable: false,
+        cause: error,
+      })
+    }
     if (error.code === 'AST_EXECUTOR_CANCELLED') {
       return new ExecutorAdapterError(EXECUTOR_ERROR_CODES.CANCELLED, error.message, {
         details: { dshCode: error.code, ...(error.details !== undefined ? { dshDetails: error.details } : {}) },
@@ -214,6 +224,7 @@ export class SessionPoolExecutor implements ExecutorAdapter {
   private readonly chatId: string
   private readonly workspace: string | undefined
   private readonly states = new Map<string, TaskSessionState>()
+  private simpleTask: ExecutorSessionInput['task'] | undefined
 
   constructor(options: SessionPoolExecutorOptions) {
     this.pool = options.pool
@@ -230,9 +241,17 @@ export class SessionPoolExecutor implements ExecutorAdapter {
     }
   }
 
+  observePlan(plan: RunPlan, complexity: AstDelegateArguments['complexity']): void {
+    this.simpleTask = simpleDelegateTask(plan, complexity)
+  }
+
   async createSession(input: ExecutorSessionInput): Promise<ExecutorSession> {
     const workspace = input.workspace ?? this.workspace
+    const simple = this.simpleTask
+    const eligible = simple !== undefined && simple.run_id === input.task.run_id &&
+      simple.task_id === input.task.task_id && simple.role === input.role
     const pooled = await this.pool.acquire(this.chatId, input.role, {
+      ...(eligible ? { simpleTask: { schedulerModel: input.model } } : {}),
       ...(workspace !== undefined ? { workspace } : {}),
       ...(input.signal !== undefined ? { signal: input.signal } : {}),
     }).catch((error: unknown) => {
@@ -322,13 +341,14 @@ export class SessionPoolExecutor implements ExecutorAdapter {
     return this.requireState(session).queue
   }
 
-  /** Detach the task view; the persistent role process stays alive for reuse. */
+  /** Only task-scoped routes own their process. Normal sessions remain available for role switches. */
   async close(session: ExecutorSession): Promise<void> {
     const state = this.requireState(session)
     if (state.closed) return
     state.closed = true
     await flushEventLoop()
     state.queue.close()
+    if (state.pooled.isolated) await state.pooled.close()
   }
 
   private requireState(session: ExecutorSession): TaskSessionState {

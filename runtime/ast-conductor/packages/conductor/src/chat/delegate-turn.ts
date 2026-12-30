@@ -99,7 +99,10 @@ export async function runDelegateToolCall(
       ? { timeoutMs: deps.pool.delegateMcpTimeouts.childRunTimeoutMs }
       : {}),
     executor,
-    onEvent: (event) => forwardChildEvent(turn, childRunId, event),
+    onEvent: (event) => {
+      if (event.type === 'plan') executor.observePlan(event.plan, args.complexity)
+      forwardChildEvent(turn, childRunId, event)
+    },
   })
 
   const tracked = (async (): Promise<DelegateToolResult> => {

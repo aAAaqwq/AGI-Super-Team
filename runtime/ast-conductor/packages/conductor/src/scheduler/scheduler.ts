@@ -1,4 +1,4 @@
-import type { TaskPacket } from '@ast/contracts'
+import { renderTaskPrompt, type TaskPacket } from '@ast/contracts'
 import type {
   ExecutorAdapter,
   ExecutorArtifact,
@@ -154,31 +154,7 @@ interface TaskRunContext {
  * prefer structured data can ignore this rendering.
  */
 export function formatTaskPacketPrompt(task: TaskPacket): string {
-  const lines = [`# Task ${task.task_id}`, `Role: ${task.role}`, `Goal: ${task.goal}`]
-  if (task.inputs.length > 0) {
-    lines.push('', '## Inputs')
-    for (const input of task.inputs) {
-      const parts = [`- [${input.kind}]`]
-      if (input.ref !== undefined) parts.push(`ref=${input.ref}`)
-      if (input.description !== undefined) parts.push(input.description)
-      if (input.content !== undefined) parts.push(`\n${input.content}`)
-      lines.push(parts.join(' '))
-    }
-  }
-  if (task.allowed_sources.length > 0) lines.push('', '## Allowed sources', ...task.allowed_sources.map((s) => `- ${s}`))
-  lines.push('', '## Required artifacts', ...task.artifacts.map((artifact) => {
-    const suffix = artifact.required === true ? ' (required)' : ''
-    const description = artifact.description !== undefined ? ` — ${artifact.description}` : ''
-    return `- ${artifact.name}${suffix}${description}`
-  }))
-  lines.push('', '## Boundaries', ...task.boundaries.map((boundary) => `- ${boundary}`))
-  lines.push('', '## Acceptance', ...task.acceptance.map((criterion) => `- ${criterion}`))
-  if (task.dependencies.length > 0) lines.push('', '## Dependencies', ...task.dependencies.map((dep) => `- ${dep}`))
-  lines.push('', '## Return format', task.return_format)
-  if (task.skill_allowlist !== undefined && task.skill_allowlist.length > 0) {
-    lines.push('', '## Allowed skills', ...task.skill_allowlist.map((skill) => `- ${skill}`))
-  }
-  return lines.join('\n')
+  return renderTaskPrompt(task)
 }
 
 /**

@@ -38,11 +38,6 @@ export interface AstDelegateStructuredResult {
   readonly failure: { readonly code: string; readonly message: string } | null
 }
 
-function truncate(text: string, max: number): string {
-  if (text.length <= max) return text
-  return `${text.slice(0, max - 1)}…`
-}
-
 function uniqueRoles(roles: readonly string[]): string[] {
   const seen = new Set<string>()
   const out: string[] = []
@@ -60,11 +55,7 @@ function governorLabel(decision: 'approve' | 'reject' | 'pending'): string {
   return '待定（未通过复核）'
 }
 
-/**
- * Build the structured JSON payload plus Markdown summary returned by
- * `ast_delegate`. Complete task outputs live in the JSON block; the summary
- * carries role/status/truncated output, Governor conclusion and failure info.
- */
+/** Keep the authoritative outputs intact; only the MCP transport may shorten them. */
 export function buildDelegateToolResult(input: {
   readonly parentRunId: string
   readonly result: DecisionRunResult
@@ -139,41 +130,14 @@ export function buildDelegateToolResult(input: {
     failure,
   }
 
-  const lines: string[] = []
-  const rolesText =
-    result.routing.supporting.length > 0
-      ? `${result.routing.primary} + ${result.routing.supporting.join(' + ')}`
-      : result.routing.primary
-  lines.push(`委派结果：${rolesText}（子 run ${result.runId}）`)
-  lines.push(`- 状态：${status}；回执：${receipt?.status ?? 'unknown'}；参与角色：${agents.join(', ') || '(none)'}`)
-  if (tasks.length === 0) {
-    lines.push('- 任务：无（子 run 在执行前失败）')
-  } else {
-    lines.push('- 任务：')
-    for (const task of tasks) {
-      const errorText = task.error !== null ? `；错误：${task.error.message} [${task.error.code}]` : ''
-      const shown = task.output.trim().length > 0 ? `：${truncate(task.output.trim().replace(/\s+/g, ' '), 500)}` : ''
-      lines.push(`  - ${task.role}（${task.taskId}）· ${task.status}${shown}${errorText}`)
-      if (task.artifacts.length > 0) {
-        lines.push(`    产物：${task.artifacts.map((artifact) => artifact.name).join(', ')}`)
-      }
-    }
-  }
-  if (governor !== null) {
-    lines.push(
-      `- Governor：${governor.decision} · ${governorLabel(governor.decision)}${
-        governor.rationale !== undefined ? ` — ${truncate(governor.rationale, 300)}` : ''
-      }`,
-    )
-  }
-  if (failure !== null) {
-    lines.push(`- 失败：${failure.message} [${failure.code}]`)
-  }
-  lines.push('完整文本输出与产物清单见随附 JSON。')
+  // dsh consumers expect a status block before the JSON. Do not repeat the reports.
+  const lines = [`委派结果：${status}`]
+  if (governor !== null) lines.push(`Governor：${governor.decision} · ${governorLabel(governor.decision)}`)
+  if (failure !== null) lines.push(`${failure.message} [${failure.code}]`)
 
   return {
     isError: status !== 'succeeded',
-    summary: lines.join('\n'),
+    summary: lines.join('；'),
     structured,
   }
 }
