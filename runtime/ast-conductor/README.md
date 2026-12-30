@@ -104,8 +104,8 @@ runtime/ast-conductor/
 
 - Node：`^24.22.3 || >=26.13.1`（对齐 dsh 0.3.0-rc.4；本机用 Node `26.15.1`、CI 同版本验证）。
 - pnpm：`11.7.0`（`packageManager` 锁定）。
-- AGI canonical 快照：`packages/contracts/generated/runtime-manifest.json` 当前编译自 AGI commit `7d01b70012eb407d515c2f9440d160e4f905661e`，canonical `contract_hash=d11105e4e784bf2a53547d16cd0d5326aa925963ccd4f494baaedbf85876eb91`（14 roles / 882 skills）。
-- 示例 `examples/project-overlay` 叠加后：effective roles 15 / skills 883，`contract_hash=4990bb00262c03a9918f4d492bdd5b8f132d10f794a5d4ab6e652478c99c246b`，`overlay_hash=1c30d40f967d…`。
+- AGI canonical 快照：`packages/contracts/generated/runtime-manifest.json` 当前编译自 AGI commit `26deb0262d3642dc69852066aca1d128c016dbe4`，canonical `contract_hash=f504c07577c7501f1af81ca4c472ded16860fa49ce76e233059abc0ff751e7fa`（14 roles / 883 skills）。
+- 示例 `examples/project-overlay` 叠加后：effective roles 15 / skills 884，`contract_hash=0baec99ea65bea3d98aebe721d8feba71162eb23c56f77a302229925fe27d08b`，`overlay_hash=6d3d5b0b52ae…`。
 
 ## 安装与校验
 
@@ -211,7 +211,7 @@ ast skills list --json
 - `dist/ast.mjs`：单文件 CLI（第三方 `ink@8.0.0` / `react@19.3.1` / `zod@4.6.7` external 安装；`@ast/*` 全部 bundle）。
 - `packages/contracts/generated/runtime-manifest.json`、`config/policy/default-policy.json`、`config/schemas/*.schema.json`。
 - `packages/runtime-dsh/`：`package.json`（`./plugin`、`./role-plugin`、`./skill-provider` 指向 `.mjs`）、`src/*.mjs`、`src/hooks/*.mjs`、106 个 `presets/*.patch.yml`、`profiles/`。
-- `skills/` 与 `agents/`：由 `git archive HEAD skills agents` 提取的干净快照（不含工作区未跟踪/脏文件；882 个 skill 与 manifest sha256 一致）。
+- `skills/` 与 `agents/`：由 `git archive HEAD skills agents` 提取的干净快照（不含工作区未跟踪/脏文件；883 个 skill 与 manifest sha256 一致）。
 - `README.md`、`LICENSE`（MIT）。
 
 说明：
@@ -416,12 +416,12 @@ pnpm canary --mock
 pnpm demo:ast-run
 ```
 
-CI：仓库根 `.github/workflows/runtime-ci.yml` 提供独立 `runtime` job（Node 26.15.1 + pnpm 11.7.0，`working-directory: runtime/ast-conductor`）执行上述校验/测试，另有 `agi-guard` job 跑 AGI 既有 `validate:strict` 与 `check:architecture`，确保 `runtime/` 子目录不影响 882 skills 计数与资产/运行时边界。CI 不配置真实模型密钥、不运行 live 模型，也不把 `build`/`lint` 占位当通过项。
+CI：仓库根 `.github/workflows/runtime-ci.yml` 提供独立 `runtime` job（Node 26.15.1 + pnpm 11.7.0，`working-directory: runtime/ast-conductor`）执行上述校验/测试，另有 `agi-guard` job 跑 AGI 既有 `validate:strict` 与 `check:architecture`，确保 `runtime/` 子目录不影响 883 skills 计数与资产/运行时边界。CI 不配置真实模型密钥、不运行 live 模型，也不把 `build`/`lint` 占位当通过项。
 
 ## 边界
 
 - **只读消费 AGI canonical**：`config/*.json` 与 `skills/*/SKILL.md` 编译为 `runtime-manifest.json` 并记录 sha256，不复制、不修改 AGI 源树。
-- **不在本目录放 canonical `SKILL.md`**：仅 `examples/**/.ast/skills/*/SKILL.md` 作为示例夹具存在，不污染 AGI 882 skills 计数。
+- **不在本目录放 canonical `SKILL.md`**：仅 `examples/**/.ast/skills/*/SKILL.md` 作为示例夹具存在，不污染 AGI 883 skills 计数。
 - **不 fork dsh**：dsh 作为锁版本子进程运行；默认每 session 临时隔离 `DSH_HOME`/`DSH_AGENTS_HOME`，不读写 `~/.dsh`，不触碰 `web` profile。
 - **密钥不落盘**：provider key 仅从环境变量 / credential seam 读取；配置只存 `apiKeyEnv` 名称；日志/错误不输出密钥值。
 - **生成物不手改**：`packages/contracts/generated/`、`config/schemas/`、`packages/runtime-dsh/presets/` 由 `scripts/` 重写并参与校验。

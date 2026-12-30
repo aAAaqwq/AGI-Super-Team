@@ -1,0 +1,23 @@
+{
+  "skill_name": "multi-websearch",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "帮我查一下 StepCanvas 是什么、官网在哪里，优先官方来源。",
+      "expected_output": "触发统一 multi-websearch，使用直连搜索，优先官方来源并给出 URL；不依赖 Exa/Tavily MCP。",
+      "files": []
+    },
+    {
+      "id": 2,
+      "prompt": "我要调研 Perplexity 和 Tavily 的搜索 API 差异，重点看价格、限额和新鲜度过滤，做一张对比表。",
+      "expected_output": "拆成多个子查询并行搜索，核对官方 API 文档，标注不确定的额度信息，按主题给出带引用的对比表。",
+      "files": []
+    },
+    {
+      "id": 3,
+      "prompt": "现在 Exa 有结果但 Tavily 报 usage limit，帮我找 Claude Code 的官方 WebSearch 配置文档。",
+      "expected_output": "使用已有可用源继续检索，识别 Tavily 额度耗尽并进入冷却，不停滞、不重复调用失败源，给出官方文档链接。",
+      "files": []
+    }
+  ]
+}

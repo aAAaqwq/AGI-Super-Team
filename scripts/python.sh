@@ -41,11 +41,11 @@ REPO_ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 #   generators (scripts/) -> repository_model.py needs tomllib (3.11+), and the
 #                            generators additionally need PyYAML + jsonschema
 #   stdlib-only           -> only a modern interpreter (PEP 604 annotations)
-PROBE_GENERATORS='import tomllib, yaml, jsonschema'
+PROBE_GENERATORS='import tomllib, yaml, jsonschema, requests'
 PROBE_STDLIB='import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)'
 PROBE="$PROBE_GENERATORS"
-UV_ARGS=(--quiet --python 3.11 --with 'PyYAML>=6.0,<7' --with 'jsonschema>=4.23,<5')
-NEEDS="Python 3.11 or newer (for tomllib) plus PyYAML and jsonschema from requirements-dev.txt"
+UV_ARGS=(--quiet --python 3.11 --with 'PyYAML>=6.0,<7' --with 'jsonschema>=4.23,<5' --with 'requests>=2.31,<3')
+NEEDS="Python 3.11 or newer (for tomllib) plus PyYAML, jsonschema, and requests from requirements-dev.txt"
 
 if [ "${1:-}" = "--stdlib" ]; then
   PROBE="$PROBE_STDLIB"
