@@ -1,0 +1,13 @@
+{
+  "name": "ast-desktop",
+  "version": "0.1.0-dev.3",
+  "author": "AGI Super Team contributors",
+  "description": "AST local workbench for Apple Silicon",
+  "private": true,
+  "main": "dist/main.cjs",
+  "type": "commonjs",
+  "devDependencies": {
+    "electron": "45.8.3",
+    "electron-builder": "26.18.0"
+  }
+}

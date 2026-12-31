@@ -1,0 +1,154 @@
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { chromium, type Browser, type Page } from '@playwright/test'
+import { AxeBuilder } from '@axe-core/playwright'
+import { validateRuntimeManifest } from '@ast/contracts'
+import { ClientAccess } from '../packages/runtime-service/src/access/clients.js'
+import { createHttp } from '../packages/runtime-service/src/http/server.js'
+import { openLocal } from '../packages/runtime-service/src/local.js'
+
+const root = join(import.meta.dirname, '..')
+const webRoot = join(root, 'apps/web/dist')
+const manifest = validateRuntimeManifest(JSON.parse(readFileSync(join(root,
+  'packages/contracts/generated/runtime-manifest.json'), 'utf8')))
+const home = mkdtempSync(join(tmpdir(), 'ast-web-test-'))
+const shots = mkdtempSync(join(tmpdir(), 'ast-ui-evidence-'))
+const calls: string[] = []
+const finish = Promise.withResolvers<void>()
+const desk = openLocal({ root: home, manifest,
+  provider: { baseURL: 'https://example.invalid/v1', model: 'offline-test', apiKey: 'fixture-only' },
+  fetch: async (_url, request) => {
+    const input = JSON.parse(request.body).messages.at(-1).content as string
+    calls.push(input)
+    if (input.endsWith('等待取消')) {
+      return new Promise<never>((_, reject) => {
+        if (request.signal.aborted) reject(new Error('cancelled'))
+        else request.signal.addEventListener('abort', () => reject(new Error('cancelled')), { once: true })
+      })
+    }
+    if (input.endsWith('失效凭据')) return { status: 401, ok: false, headers: { get: () => null }, text: async () => 'private' }
+    if (input.endsWith('故障样例')) return { status: 503, ok: false, headers: { get: () => null }, text: async () => 'private' }
+    await finish.promise
+    return { status: 200, ok: true, headers: { get: () => null }, text: async () => JSON.stringify({
+      choices: [{ message: { content: '提案初稿\n先向客户提供一份样例。\n<svg onload="alert(1)">' } }],
+      usage: { prompt_tokens: 19, completion_tokens: 21 },
+    }) }
+  },
+})
+const access = new ClientAccess(home)
+let browser: Browser | undefined
+const errors: string[] = []
+async function pair(page: Page, url: string) {
+  page.on('pageerror', err => errors.push(err.message))
+  page.on('dialog', async dialog => { errors.push(dialog.type()); await dialog.dismiss() })
+  page.setDefaultTimeout(8000)
+  await page.goto(url)
+  await page.getByLabel('配对码').fill(access.beginPairing())
+  await page.getByRole('button', { name: '连接工作台' }).click()
+  await page.getByRole('button', { name: '交办任务', exact: true }).waitFor()
+}
+async function checkActions(page: Page) {
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const send = async (text: string, label = '交办任务') => {
+    await button(label).click()
+    await page.getByLabel('任务内容').fill(text)
+    await button('开始执行').click()
+  }
+  const initial = desk.list()[0]!
+  await send('等待取消', '继续交办')
+  await button('取消执行').waitFor()
+  assert.equal(desk.list()[0]!.chatId, initial.chatId)
+  await send('另一条指令')
+  await page.getByRole('alert').filter({ hasText: '已有任务' }).waitFor()
+  await button('关闭').click()
+  await button('取消执行').click()
+  await page.getByText('已取消', { exact: true }).first().waitFor()
+  assert.equal(desk.list()[0]!.status, 'cancelled')
+  await page.getByRole('button', { name: /整理一份拓客提案/ }).click()
+  await page.getByRole('region', { name: '成果正文' }).waitFor()
+  await send('a'.repeat(17000))
+  await page.getByRole('alert').filter({ hasText: '内容过长' }).waitFor()
+  await page.keyboard.press('Escape')
+  await send('失效凭据')
+  await page.getByRole('alert').filter({ hasText: 'M01' }).waitFor()
+  await send('故障样例')
+  await page.getByRole('alert').filter({ hasText: 'M02' }).waitFor()
+  await page.getByRole('link', { name: '成果', exact: true }).click()
+  await page.getByRole('region', { name: '成果正文' }).waitFor()
+  assert.equal(await page.locator('.task').count(), 1)
+  assert.equal(calls.length, 4)
+  const held = Promise.withResolvers<void>()
+  const arrived = Promise.withResolvers<void>()
+  await page.route('**/api/v1/turns', async route => {
+    arrived.resolve()
+    await held.promise
+    await route.abort()
+  }, { times: 1 })
+  await send('测试等待服务确认')
+  await arrived.promise
+  try {
+    assert.equal(await button('关闭').isDisabled(), true)
+    await page.keyboard.press('Escape')
+    assert.equal(await page.getByRole('dialog').isVisible(), true)
+  } finally { held.resolve() }
+  await page.getByRole('alert').filter({ hasText: '未确认接收' }).waitFor()
+  await button('关闭').click()
+  await page.addInitScript({ content: "window.astDesktop = { connect: async () => 'expired' }" })
+  const [denial] = await Promise.all([
+    page.waitForResponse(response => response.url().endsWith('/api/v1/runs')),
+    page.reload(),
+  ])
+  assert.equal(await page.evaluate('typeof window.astDesktop'), 'object')
+  assert.equal(denial.status(), 401)
+  await button('重新连接').waitFor().catch(async error => {
+    throw new Error(`Reconnect missing on ${await page.locator('body').innerText()}`, { cause: error })
+  })
+}
+
+async function verify() {
+  const app = await createHttp({ access, desk, webRoot })
+  try {
+    const url = await app.listen({ host: '127.0.0.1', port: 0 })
+    browser = await chromium.launch({ ...(process.env.AST_TEST_BROWSER ? { executablePath: process.env.AST_TEST_BROWSER } : {}) })
+    const first = await browser.newContext({ viewport: { width: 1440, height: 960 } })
+    const second = await browser.newContext({ reducedMotion: 'reduce' })
+    const a = await first.newPage()
+    const b = await second.newPage()
+    await pair(a, url)
+    await a.screenshot({ path: join(shots, 'empty.png'), fullPage: true })
+    await a.getByRole('button', { name: '交办任务', exact: true }).click()
+    await a.getByLabel('任务内容').fill('整理一份拓客提案')
+    await a.getByRole('button', { name: '开始执行' }).click()
+    await a.getByText('执行中', { exact: true }).first().waitFor()
+    await pair(b, url)
+    await b.getByText('执行中', { exact: true }).first().waitFor()
+    await first.close()
+    finish.resolve()
+    await b.getByText(/先向客户提供一份样例/).first().waitFor()
+    assert.equal(calls.length, 1)
+    assert.equal(desk.list().length, 1)
+    assert.equal(await b.locator('svg[onload]').count(), 0)
+    assert.equal(await b.getByText('已复核', { exact: true }).count(), 0)
+    for (const width of [320, 375, 768, 1024, 1440, 1920]) {
+      await b.setViewportSize({ width, height: 900 })
+      await b.evaluate('document.fonts.ready')
+      assert.equal(await b.evaluate('document.documentElement.scrollWidth > innerWidth'), false, `overflow: ${width}`)
+      await b.screenshot({ path: join(shots, `result-${width}.png`), fullPage: true })
+    }
+    const report = await new AxeBuilder({ page: b }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()
+    assert.deepEqual(report.violations.map(x => [x.id, x.nodes.map(n => n.target)]), [])
+    await checkActions(b)
+    assert.deepEqual(errors, [])
+    console.info('PASS: paired browser contexts, one dispatch on reconnect, cancellation, conflicts, switching, errors, 6 widths, axe; evidence:', shots)
+  } finally {
+    finish.resolve()
+    await browser?.close()
+    await app.close()
+  }
+}
+try { await verify() } finally {
+  await desk.close()
+  rmSync(home, { recursive: true, force: true })
+}

@@ -7,6 +7,7 @@ import {
 } from '@ast/contracts'
 import { extractMemoryCandidates } from '@ast/memory'
 import type { DshSessionEvent } from '@ast/runtime-dsh/session'
+import { mergeApprovalsIntoReceipt, type ApprovalGate } from '../policy/approval.js'
 import type { PolicyGuard } from '../policy/guard.js'
 import type { ConductorMemoryAdapter } from '../api/memory.js'
 import type { ConductorEventBus } from '../api/events.js'
@@ -54,6 +55,8 @@ export interface DelegateServerRuntimeOptions {
 }
 
 export interface ConductorChatOptions {
+  readonly allowDelegation?: boolean
+  readonly approvals?: Pick<ApprovalGate, 'recordsForRun'>
   readonly skillLearning?: SkillLearningOptions
   readonly dsh?: ChatDshRuntimeOptions | undefined
   readonly sessionPool?: SessionPool | undefined
@@ -340,7 +343,7 @@ export class ChatController {
       )
       this.throwIfCancelled(turn)
 
-      if (agent === this.manifest.hierarchy.coordinator) {
+      if (agent === this.manifest.hierarchy.coordinator && this.options.allowDelegation !== false) {
         await this.ensureDelegateServer(input.chatId)
         this.throwIfCancelled(turn)
       }
@@ -525,6 +528,12 @@ export class ChatController {
     }
   }
 
+  // The terminal event is append-only; a later CLI write cannot fix live or replayed receipts.
+  private writeFinalReceipt(receipt: ConductorReceipt): ConductorReceipt {
+    const records = this.options.approvals?.recordsForRun(receipt.run_id) ?? []
+    return this.store.writeReceipt(receipt.run_id, mergeApprovalsIntoReceipt(receipt, records))
+  }
+
   private completeSuccess(turn: ActiveChatTurn, text: string): ChatTurnResult {
     const agents = [...turn.agents]
     const children = [...turn.children]
@@ -540,7 +549,7 @@ export class ChatController {
       evidence: turnEvidence(turn),
       completed_at: new Date().toISOString(),
     })
-    const written = this.store.writeReceipt(turn.runId, receipt)
+    const written = this.writeFinalReceipt(receipt)
     turn.terminal = true
     turn.settled = true
     turn.recorder.emit(
@@ -591,7 +600,7 @@ export class ChatController {
         ...lineage,
         completed_at: new Date().toISOString(),
       })
-      const receiptWritten = this.store.writeReceipt(turn.runId, receipt)
+      const receiptWritten = this.writeFinalReceipt(receipt)
       written = receiptWritten
       try {
         turn.recorder.emit(

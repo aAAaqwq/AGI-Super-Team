@@ -10,7 +10,11 @@
     "node": "^24.22.3 || >=26.13.1"
   },
   "scripts": {
-    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p apps/web/tsconfig.json && tsc --noEmit -p apps/desktop/tsconfig.json",
+    "build:workbench": "pnpm --filter @ast/workbench build && node scripts/build-workbench.mjs",
+    "test:workbench": "tsx scripts/verify-workbench.ts",
+    "test:desktop": "tsx scripts/verify-desktop.ts",
+    "pack:desktop": "pnpm build:workbench && pnpm --filter ast-desktop exec electron-builder --mac dmg --arm64 --publish never",
     "test": "vitest run",
     "test:contract": "vitest run tests/contract",
     "sync:agi": "tsx scripts/sync-agi.ts",
@@ -33,10 +37,13 @@
     "@ast/contracts": "workspace:*"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "@playwright/test": "1.66.1",
     "@types/node": "26.6.12",
+    "@vitest/coverage-v8": "5.1.2",
+    "esbuild": "0.28.2",
     "tsx": "4.23.16",
     "typescript": "5.9.3",
-    "vitest": "5.1.2",
-    "esbuild": "0.28.2"
+    "vitest": "5.1.2"
   }
 }

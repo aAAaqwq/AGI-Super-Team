@@ -64,7 +64,7 @@ MCP 服务器扩展（`ast mcp add` 添加后，模型可直接调用 `mcp__<ser
 | canary（`ast-ceo → manager-output → ast-governor → ast-ceo-synthesis`） | mock 离线已跑通（`pnpm canary --mock` 产出 `verified` 回执）；live 未验证 |
 | `pnpm build` | 产出独立安装包 `dist-package/`（`ast-conductor` 1.0.0，esbuild 单文件 CLI + 快照 manifest/skills/agents，`npm pack` 16.8 MB） |
 | `pnpm lint` | **占位**（显式 exit 1，未实现） |
-| Web/Electron 前端（`packages/ui`） | **v1 不做**，仅规划（见 `docs/frontend.md`） |
+| [AST Workbench Preview](./docs/frontend.md) | macOS ARM64 桌面端与本机浏览器共用文本工作台；独立于 CLI 发布，不含工具、委派或电脑操作。 |
 
 ## 目录结构
 
@@ -74,7 +74,9 @@ runtime/ast-conductor/
 ├─ config/
 │  ├─ schemas/                      # 7 个生成式 JSON Schema（由 Zod 生成）
 │  └─ policy/default-policy.json    # standard/strict 预设 + absoluteFloor
+├─ apps/                            # web 工作台与 desktop 桌面壳（Preview）
 ├─ packages/
+│  ├─ runtime-service/              # 工作台本机宿主、配对、受理与事件投影
 │  ├─ contracts/                    # 契约面：schema / manifest / hash / overlay
 │  │  └─ generated/                 # runtime-manifest.json（提交、带 GENERATED 头、被校验）
 │  ├─ conductor/                    # 控制面：router / assembler / skills / policy / scheduler / run / llm / api
@@ -96,7 +98,7 @@ runtime/ast-conductor/
 - [`docs/architecture.md`](./docs/architecture.md)：分层、依赖边界、进程模型、数据流、错误码、生成物与关键决策
 - [`docs/diy-guide.md`](./docs/diy-guide.md)：`.ast/` config/roles/skills/overlay、示例、DIY 扩展点、校验命令
 - [`docs/memory.md`](./docs/memory.md)：四层记忆、SQLite 表/迁移、状态机、低风险晋升、脱敏/风险、`ast memory review`
-- [`docs/frontend.md`](./docs/frontend.md)：v1 边界与未来前端规划（未实现）
+- [`docs/frontend.md`](./docs/frontend.md)：本机文本工作台的构建、测试与使用限制
 - [`docs/demo/ast-run.md`](./docs/demo/ast-run.md)：离线 mock `ast run` 演示（实际输出）
 - [`docs/adr/0001-dsh-api-spike.md`](./docs/adr/0001-dsh-api-spike.md)、[`docs/adr/0002-openai-compatible-relay.md`](./docs/adr/0002-openai-compatible-relay.md)
 
@@ -117,13 +119,13 @@ pnpm install --frozen-lockfile
 pnpm typecheck                    # tsc --noEmit
 pnpm validate:contracts           # manifest schema/hash/freshness + schema 漂移 + 默认策略
 pnpm build:presets --check        # 106 个生成式 preset（14 canonical + 92 specialist）是否最新
-pnpm test                         # Vitest 全部（当前 76 files / 789 tests，含 canary e2e 与 config CLI）
+pnpm test                         # Vitest（含服务契约、工作台集成、canary e2e 与 config CLI）
 ```
 
 说明：
 
 - `pnpm validate:contracts` 默认以 AGI 仓库 `HEAD` 编译比对 manifest；若 AGI canonical `config/` 或 `skills/` 有变更，先运行 `pnpm sync:agi --ref <commit>` 并同步 `.ast/config.json` 的 `contract.ref`。
-- `pnpm test` 中的真实 dsh 集成用例（profile / hooks / executor / skill-provider-dsh / subagent）在找不到 `DSH_BIN` 或 `/tmp/dsh-spike/app/node_modules/.bin/dsh`（0.3.0-rc.4）时会 skip 并说明；CI 不设置 `DSH_BIN`，只跑 mock/桩与静态断言。
+- 验证真实 dsh（0.3.0-rc.4）需显式将 `DSH_BIN` 指向可信的绝对可执行路径。hooks / skill-provider-dsh / subagent 测试未指定时会跳过；遇到显式指定的无效路径或版本会失败。CI 将 `DSH_BIN` 设为空，不作为真实驱动的验收。
 - `pnpm test:contract`（契约测试）、`pnpm test:routing`（路由评测）、`pnpm test:e2e`（`ast run` 端到端，mock）、`pnpm test:cli`（chat/CLI/审批）可按需单跑。
 
 ### 实际可用脚本（`package.json`）
@@ -441,4 +443,4 @@ CI：仓库根 `.github/workflows/runtime-ci.yml` 提供独立 `runtime` job（N
 - **构建 / lint / npm 发布**：`pnpm build` 生成 `dist-package/`；GitHub Actions 在推送 `ast-v<version>` tag 时自动测试、打包并 `npm publish --provenance`（npm 新版本 staged publishing 需在 npmjs.com 批准后进入 `latest`）；当前线上最新为 `1.0.0`。`pnpm lint` 仍是 exit 1 占位。
 - **联网搜索**：默认 `ast-bing` 为免 Key 的 Bing RSS/HTML 抓取；结果摘要可能受引擎限流或无结果影响，需要更高稳定性时可在 profile patch 改 `web.searchProvider` 为 DeepSeek 搜索并提供凭据。`web_fetch` 为匿名 HTTP，不支持需要 JS/登录的页面与 PDF。
 - **MCP / 本地 skill**：MCP 工具与本地 skill 对所有角色可用（用户显式配置即授权）；MCP 服务器生命周期由每次 dsh 进程启动加载，配置变更下一轮对话生效；本地 skill 目前只加载 `SKILL.md` 主体，复制整个目录但引用资源按现有 skill-provider 规则处理。
-- **前端**：v1 无 Web/Electron/Tauri；仅保留 `docs/frontend.md` 规划。
+- **前端**：CLI 的 npm 包不包含工作台。预览版的作用范围和独立构建步骤见 [`docs/frontend.md`](./docs/frontend.md)。

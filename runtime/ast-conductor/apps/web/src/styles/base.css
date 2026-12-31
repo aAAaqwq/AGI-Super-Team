@@ -1,0 +1,40 @@
+:root {
+  --ui: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --display: 'Iowan Old Style', 'Songti SC', STSong, 'Noto Serif CJK SC', Georgia, serif;
+  --ink: #181917; --muted: #5c615d; --line: #dbddd7; --surface: #fbfbf8; --paper: white;
+  --accent: #125946; --hover: #ebf1ec; --cta: #191b19; --cta-ink: #fff; --cta-hot: #343935;
+  --radius: 5px; --speed: 180ms; --gutter: clamp(16px, 4.5vw, 78px);
+  background: var(--surface); color: var(--ink); font: 15px/1.65 var(--ui);
+}
+* { box-sizing: border-box; }
+body, p, h1, h2, ul { margin: 0; }
+body { min-width: 0; background: var(--surface); }
+h1, h2 { font-family: var(--display); font-weight: 600; line-height: 1.32; }
+h2 { font-size: 22px; }
+a { text-decoration: none; color: inherit; }
+button, input, textarea { font: inherit; color: inherit; }
+button { background: none; padding: 0; border: 0; cursor: pointer; }
+button, a { transition: color var(--speed), background-color var(--speed); }
+button:hover, a:hover { color: var(--accent); }
+button:disabled { opacity: .48; cursor: not-allowed; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.primary, .outlined { border-radius: var(--radius); display: inline-flex; align-items: center; justify-content: center; gap: .8em; min-height: 42px; padding: 8px 18px; font-size: 14px; }
+.primary { background: var(--cta); color: var(--cta-ink); font-weight: 550; }
+.primary:hover { background: var(--cta-hot); color: var(--cta-ink); }
+.outlined { border: 1px solid var(--line); }
+.outlined:hover { background: var(--hover); }
+.wordmark { font: bold 27px/1 var(--display); display: inline-flex; align-items: center; gap: 9px; letter-spacing: -.04em; }
+.row { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.row small, small, time { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+[role=alert] { color: #9b331e; margin: 12px 0; }
+.connect { min-height: 100dvh; display: grid; place-items: center; background: #203e35 url(./ridge.webp) center/cover; padding: var(--gutter); }
+.letter, dialog { width: min(100%, 470px); border: 0; color: var(--ink); background: var(--paper); padding: clamp(24px, 4vw, 52px); border-radius: var(--radius); box-shadow: 0 18px 55px #0b221b29; }
+.letter h1 { margin: 48px 0 28px; font-size: clamp(24px, 4.5vw, 34px); }
+dialog { width: min(620px, calc(100% - 32px)); max-height: 90dvh; }
+dialog::backdrop { background: #16292170; }
+dialog h2 { font-size: 28px; }
+dialog button[aria-label=关闭] { font-size: 25px; width: 40px; }
+dialog label { display: block; margin-top: 28px; }
+textarea, input { display: block; width: 100%; resize: vertical; padding: 14px; border: 1px solid var(--line); border-radius: var(--radius); margin: 8px 0 22px; background: var(--surface); }
+form .primary { white-space: nowrap; }
+@media (prefers-reduced-motion: reduce) { :root { --speed: 0ms; } }

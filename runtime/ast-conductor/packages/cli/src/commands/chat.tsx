@@ -274,6 +274,7 @@ export function buildChatRuntime(
     ...(flags.delegateToolTimeoutMs !== undefined ? { flagToolCallTimeoutMs: flags.delegateToolTimeoutMs } : {}),
   })
   const chatDefaults = {
+    approvals: broker.gate,
     idleTtlMs: DEFAULT_IDLE_SESSION_TTL_MS,
     toolCallTimeoutMs: delegateTimeouts.toolCallTimeoutMs,
     ...(delegateTimeouts.childRunTimeoutMs !== undefined

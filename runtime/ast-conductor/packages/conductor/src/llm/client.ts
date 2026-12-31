@@ -558,6 +558,7 @@ interface ChatCompletionRequest {
   model: string
   messages: ChatMessage[]
   responseFormat: Record<string, unknown> | undefined
+  maxTokens?: number
   signal: AbortSignal | undefined
   timeoutMs: number | undefined
 }
@@ -592,6 +593,7 @@ async function requestChat(config: NormalizedConfig, request: ChatCompletionRequ
   const body = JSON.stringify({
     model: request.model,
     messages: request.messages,
+    ...(request.maxTokens === undefined ? {} : { max_tokens: request.maxTokens }),
     ...(request.responseFormat !== undefined ? { response_format: request.responseFormat } : {}),
   })
   let candidatePosition = 0
@@ -705,6 +707,21 @@ function feedbackMessages(base: ChatMessage[], previousContent: string, reason: 
     },
   ]
 }
+export async function completeText(config: ChatClientConfig, input: {
+  messages: ChatMessage[]
+  maxTokens: number
+  signal?: AbortSignal | undefined
+  onUsage?: CompleteStructuredRequest<unknown>['onUsage']
+}): Promise<string> {
+  if (!Number.isSafeInteger(input.maxTokens) || input.maxTokens <= 0) throw configError('Invalid output limit')
+  const normalized = normalizeClientConfig({ ...config, retry: { maxRetries: 0 } })
+  const result = await requestChat(normalized, {
+    model: normalized.defaultModel, messages: input.messages, maxTokens: input.maxTokens,
+    onUsage: input.onUsage, signal: input.signal, responseFormat: undefined, timeoutMs: undefined,
+  })
+  return redactSensitive(result.content, [normalized.env[normalized.apiKeyEnv] ?? ''])
+}
+
 export function createChatClient(config: ChatClientConfig): ChatClient {
   const normalized = normalizeClientConfig(config)
   async function completeStructured<T>(request: CompleteStructuredRequest<T>): Promise<T> {

@@ -1,11 +1,12 @@
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import readline from 'node:readline'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
-import { DSH_EXPECTED_VERSION, PROFILE_NAME, initProfile, probeDsh } from '../../packages/runtime-dsh/src/profile.js'
+import { PROFILE_NAME, initProfile } from '../../packages/runtime-dsh/src/profile.js'
+import { dshLlmSpecifier, findTestDsh } from '../helpers/dsh-install.js'
 import {
   DELEGATE_MCP_RESOURCE_TOOLS,
   DELEGATE_MCP_TOOLS,
@@ -864,30 +865,11 @@ describe('manifest and configuration fail loud', () => {
   })
 })
 
-function findRealDsh(): string | null {
-  const candidates: string[] = []
-  const fromEnv = process.env.DSH_BIN?.trim()
-  if (fromEnv !== undefined && fromEnv.length > 0) candidates.push(fromEnv)
-  const spike = '/tmp/dsh-spike/app/node_modules/.bin/dsh'
-  if (existsSync(spike)) candidates.push(spike)
-  for (const candidate of candidates) {
-    if (!existsSync(candidate)) continue
-    const probed = probeDsh({ dshBin: candidate })
-    if (probed.ok && probed.version === DSH_EXPECTED_VERSION) return candidate
-  }
-  return null
-}
-
-const realDsh = findRealDsh()
+const realDsh = findTestDsh()
 
 describe('real dsh host plugin wiring (T3.4)', () => {
-  it('includes the host plugin row in a temp profile --dump-config', () => {
-    if (realDsh === null) {
-      console.warn(
-        `[hooks.test] 跳过真实 dsh --dump-config：未找到 ${DSH_EXPECTED_VERSION}（设置 DSH_BIN 或准备 /tmp/dsh-spike/app/node_modules/.bin/dsh）`,
-      )
-      return
-    }
+  it.skipIf(realDsh === null)('includes the host plugin row in a temp profile --dump-config', () => {
+    if (!realDsh) throw new Error('Expected DSH_BIN')
     const root = tempRoot('ast-hooks-dsh-')
     const dshHome = join(root, 'dsh-home')
     const initialized = initProfile({ dshHome, dshBin: realDsh })
@@ -913,8 +895,8 @@ describe('real dsh host plugin wiring (T3.4)', () => {
   })
 })
 
-const MOCK_LLM_PLUGIN_SOURCE = `import { appendFileSync } from 'node:fs';
-import { LlmAdapter } from '@deepseek-ai/dsh-llm';
+const mockLlmPluginSource = (bin: string) => `import { appendFileSync } from 'node:fs';
+import { LlmAdapter } from ${dshLlmSpecifier(bin)};
 
 export const name = 'ast-hooks-mock-llm';
 export const inject = ['llm'];
@@ -1044,13 +1026,8 @@ function runSdkScenario(params: {
 }
 
 describe('real dsh hook execution with a mock LLM (T3.4)', () => {
-  it('injects the role prompt, denies unauthorised calls, fails closed on ask, and records evidence', async () => {
-    if (realDsh === null) {
-      console.warn(
-        `[hooks.test] 跳过真实 dsh hook 触发：未找到 ${DSH_EXPECTED_VERSION}（设置 DSH_BIN 或准备 /tmp/dsh-spike/app/node_modules/.bin/dsh）`,
-      )
-      return
-    }
+  it.skipIf(realDsh === null)('injects the role prompt, denies unauthorised calls, fails closed on ask, and records evidence', async () => {
+    if (!realDsh) throw new Error('Expected DSH_BIN')
     const root = tempRoot('ast-hooks-run-')
     const dshHome = join(root, 'dsh-home')
     const agentsHome = join(root, 'agents')
@@ -1058,15 +1035,13 @@ describe('real dsh hook execution with a mock LLM (T3.4)', () => {
     const initialized = initProfile({ dshHome, dshBin: realDsh })
     expect(initialized.ok, JSON.stringify(initialized.issues)).toBe(true)
 
-    const appDir = resolve(dirname(realDsh), '..', '..')
     const pluginDir = join(root, 'mock-plugin')
     const evidenceFile = join(root, 'ast-evidence.jsonl')
     const mockLogFile = join(root, 'mock-llm.jsonl')
-    spawnSync('mkdir', ['-p', pluginDir, workspace, agentsHome])
-    spawnSync('ln', ['-s', join(appDir, 'node_modules'), join(pluginDir, 'node_modules')])
+    for (const dir of [pluginDir, workspace, agentsHome]) mkdirSync(dir, { recursive: true })
     writeFileSync(join(pluginDir, 'package.json'), JSON.stringify({ name: 'ast-hooks-mock-plugin', private: true, type: 'module', main: 'index.mjs' }), 'utf8')
     const pluginIndex = join(pluginDir, 'index.mjs')
-    writeFileSync(pluginIndex, MOCK_LLM_PLUGIN_SOURCE, 'utf8')
+    writeFileSync(pluginIndex, mockLlmPluginSource(realDsh), 'utf8')
 
     const profileDir = join(dshHome, 'profiles', PROFILE_NAME)
     const patchPath = join(profileDir, 'cordis.patch.yml')

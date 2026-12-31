@@ -135,7 +135,9 @@ export class ApprovalBroker {
   async finalizeReceipt(runId: string, receipt: Receipt): Promise<Receipt> {
     const records = this.recordsForRun(runId)
     if (records.length === 0) return receipt
+    if (receipt.run_id !== runId) throw new Error('Approval receipt run mismatch')
     const merged = mergeApprovalsIntoReceipt(receipt, records)
+    if (merged.approvals.length === receipt.approvals.length) return receipt
     if (this.runStore === undefined) return merged
     return this.runStore.writeReceipt(runId, merged)
   }
