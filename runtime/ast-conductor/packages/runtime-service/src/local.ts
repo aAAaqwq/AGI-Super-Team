@@ -32,13 +32,16 @@ function textSession(options: DshSessionOptions, fixed: Provider | undefined, tr
     async prompt(input, settings) {
       if (typeof input !== 'string' || Buffer.byteLength(input) > 24_576) throw new ServiceFault('AST_POLICY_DENIED', 403)
       const signal = settings?.signal ? AbortSignal.any([settings.signal, stop.signal]) : stop.signal
-      const provider = fixed ?? await activeRoute.getStore()?.provider()
+      const turn = activeRoute.getStore()
+      const provider = fixed ?? await turn?.route?.provider()
       if (!provider) throw new ServiceFault('AST_MODEL_UNAVAILABLE', 422)
       try {
         const text = await completeText({ baseURL: provider.baseURL, defaultModel: provider.model,
           apiKeyEnv: 'AST_MODEL_KEY', env: { AST_MODEL_KEY: provider.apiKey }, fetch: transport, timeoutMs: 60_000 }, {
           signal, maxTokens: 2048, messages: [
-            { role: 'system', content: '你是 AST 工作台的任务负责人。只返回可审阅的文本成果。你没有工具，不能声称已操作设备、发送、发布或通过独立复核。' },
+            { role: 'system', content: (turn?.intent === 'assignment' ? '你是 AST 任务负责人。按用户目标交付可审阅的文本成果。' : '你是 AST 对话助手。直接回答问题，必要时先澄清。') +
+              '仅限文本。没有工具或其他成员，不能声称已委派、操作设备、发送、发布或通过独立复核。' },
+            ...(turn?.history ?? []),
             { role: 'user', content: input },
           ],
           onUsage: usage => { if (usage) events.write({ type: 'usage', usage }) },

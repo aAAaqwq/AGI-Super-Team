@@ -8,7 +8,11 @@ const NonBlankStringSchema = z.string().refine((value) => value.trim().length > 
 const IdentifierSchema = NonBlankStringSchema.max(256)
 const SequenceSchema = z.number().int().positive()
 
+const TurnIntentSchema = z.enum(['chat', 'assignment'])
+export type TurnIntent = z.infer<typeof TurnIntentSchema>
 export const TurnSubmitBodySchema = z.strictObject({
+  intent: TurnIntentSchema.optional(),
+  contextRunId: IdentifierSchema.optional(),
   workspaceId: IdentifierSchema,
   message: NonBlankStringSchema,
   chatId: IdentifierSchema.optional(),
@@ -168,6 +172,7 @@ export const PublicRunTerminalSchema = z.strictObject({
 
 export const RunTicketSchema = z.strictObject({ runId: IdentifierSchema, chatId: IdentifierSchema })
 export const RunViewSchema = RunTicketSchema.extend({
+  intent: TurnIntentSchema.optional(), agent: IdentifierSchema.optional(), contextReady: z.boolean().optional(),
   goal: z.string(), startedAt: z.iso.datetime({ offset: true }),
   status: z.enum(['running', 'succeeded', 'failed', 'cancelled', 'interrupted']),
   receiptStatus: PublicReceiptStatusSchema.nullable(), text: z.string(), error: IdentifierSchema.optional(),

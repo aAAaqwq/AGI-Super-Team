@@ -1,4 +1,6 @@
+import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
+import { visibleHistory } from './history.js'
 import { hashCanonicalJson } from '@ast/contracts'
 import { TurnSubmitBodySchema, TurnSubmitMetadataSchema, type PublicRunEvent } from '@ast/contracts/service'
 import type { ChatTurnHandle, ChatTurnResult, Conductor } from '@ast/conductor'
@@ -14,6 +16,7 @@ const MAX_MESSAGE_BYTES = 16_384
 type Active = { readonly handle: ChatTurnHandle; readonly done: Promise<void> }
 
 export class Workbench {
+  private readonly fixedScope = randomUUID()
   private readonly sessions: SessionStore
   private active: Active | undefined
   private stopping = false
@@ -27,6 +30,12 @@ export class Workbench {
   catalog() {
     return this.models?.catalog() ?? { revision: 'fixed', defaultRef: this.model,
       choices: [{ ref: this.model, provider: 'AST', model: this.model }] }
+  }
+
+  private scope(selection: string | null) {
+    if (!this.models) return this.fixedScope
+    const { revision, defaultRef } = this.models.catalog()
+    return hashCanonicalJson([revision, selection ?? defaultRef, this.coordinator])
   }
 
   submit(raw: unknown, metadata: unknown) {
@@ -45,18 +54,22 @@ export class Workbench {
     const session = input.chatId ? this.sessions.load(input.chatId).session : this.sessions.create({ mode: 'live' })
     const selection = input.model === undefined ? session.model ?? null : input.model
     const route = this.models?.resolve(selection, input.revision)
+    const mode = input.intent ?? 'assignment'
+    const contextScope = this.scope(selection)
+    const history = visibleHistory(session, input.contextRunId, contextScope)
     const claim = this.host.claim(intent, !!this.active)
     if (claim.kind !== 'new') throw new ServiceFault('AST_DISPATCH_UNKNOWN', 409)
     const launch = () => this.conductor.chatTurn({ chatId: session.id, message: input.message,
       agent: this.coordinator, model: route?.model ?? this.model, agentSessions: session.agentSessions ?? {}, timeoutMs: 90_000 })
     let handle: ChatTurnHandle
     try {
-      handle = route ? activeRoute.run(route, launch) : launch()
+      handle = activeRoute.run({ route, history, intent: mode }, launch)
     } catch {
       // Once handed off, the absence of a handle is not proof that execution never started.
       throw new ServiceFault('AST_DISPATCH_UNKNOWN', 409)
     }
     const run: ChatRunRecord = { runId: handle.runId, goal: input.message, status: 'running',
+      intent: mode, contextScope, ...(input.contextRunId ? { contextRunId: input.contextRunId } : {}),
       modelLabel: route?.label ?? this.model, startedAt: new Date().toISOString(), mode: session.mode, agent: this.coordinator }
     try {
       this.host.attach(claim.id, session.id, handle.runId)
@@ -109,6 +122,8 @@ export class Workbench {
   private view(session: ChatSession, run: ChatRunRecord) {
     const stale = run.status === 'running' && this.active?.handle.runId !== run.runId
     return { chatId: session.id, selection: session.model ?? null, modelLabel: run.modelLabel,
+      agent: run.agent, intent: run.intent, contextReady: run.status === 'succeeded' && !!run.assistantText &&
+        run.contextScope === this.scope(session.model ?? null),
       runId: run.runId, goal: run.goal, status: stale ? 'interrupted' as const : run.status,
       startedAt: run.startedAt, receiptStatus: run.receiptStatus ?? null,
       error: run.error && projectError(run.error).code, text: run.assistantText ?? '' }

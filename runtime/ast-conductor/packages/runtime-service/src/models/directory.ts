@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { z } from 'zod/v4'
 import { fetchRelayModelIds } from '@ast/conductor/model-catalog'
-import type { ModelCatalog } from '@ast/contracts/service'
+import type { ModelCatalog, TurnIntent } from '@ast/contracts/service'
 import { ServiceFault } from '../host/owner.js'
 
 export interface SecretStore {
@@ -14,7 +14,11 @@ export interface SecretStore {
 export interface Provider { readonly baseURL: string; readonly apiKey: string; readonly model: string }
 export interface Route { readonly model: string; readonly label: string; readonly provider: () => Promise<Provider> }
 // A pooled driver can outlive a turn. Pin the route to the dispatch instead.
-export const activeRoute = new AsyncLocalStorage<Route>()
+export const activeRoute = new AsyncLocalStorage<{
+  route: Route | undefined
+  intent: TurnIntent
+  history: readonly { role: 'user' | 'assistant'; content: string }[]
+}>()
 
 const modelId = z.string().trim().regex(/^[-\w.:/]{1,128}$/)
 const secret = z.string().trim().min(1).max(4096).regex(/^[\x21-\x7e]+$/)
