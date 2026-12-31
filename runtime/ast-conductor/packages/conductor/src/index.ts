@@ -1,3 +1,4 @@
+export { buildRoleIndex, type RoleIndexEntry } from './role-index.js'
 export * from './llm/client.js'
 export * from './llm/usage.js'
 export { parseRoleBudgets, roleBudgetStatus, type RoleBudgets } from './chat/role-budget.js'
