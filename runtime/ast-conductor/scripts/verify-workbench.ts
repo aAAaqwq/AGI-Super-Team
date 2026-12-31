@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium, type Browser, type Page } from '@playwright/test'
@@ -140,6 +140,15 @@ async function verify() {
     const report = await new AxeBuilder({ page: b }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()
     assert.deepEqual(report.violations.map(x => [x.id, x.nodes.map(n => n.target)]), [])
     await checkActions(b)
+    writeFileSync(join(home, 'chats', 'chat-damaged.json'), '{broken')
+    const recovery = await second.newPage()
+    await pair(recovery, url)
+    await recovery.getByRole('alert').filter({ hasText: 'T03' }).waitFor()
+    await recovery.getByRole('link', { name: '成果', exact: true }).click()
+    await recovery.getByRole('region', { name: '成果正文' }).waitFor()
+    assert.equal(await recovery.locator('.task').count(), 1)
+    assert.equal(calls.length, 4)
+    await recovery.screenshot({ path: join(shots, 'partial-history.png'), fullPage: true })
     assert.deepEqual(errors, [])
     console.info('PASS: paired browser contexts, one dispatch on reconnect, cancellation, conflicts, switching, errors, 6 widths, axe; evidence:', shots)
   } finally {

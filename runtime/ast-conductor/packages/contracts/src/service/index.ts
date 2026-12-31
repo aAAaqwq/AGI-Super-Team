@@ -171,7 +171,9 @@ export const RunViewSchema = RunTicketSchema.extend({
   status: z.enum(['running', 'succeeded', 'failed', 'cancelled', 'interrupted']),
   receiptStatus: PublicReceiptStatusSchema.nullable(), text: z.string(), error: IdentifierSchema.optional(),
 })
-export const RunsSchema = z.strictObject({ runs: z.array(RunViewSchema), model: z.string(), auditDegraded: z.boolean() })
+export const RunsSchema = z.strictObject({
+  runs: z.array(RunViewSchema), model: z.string(), auditDegraded: z.boolean(), historyIncomplete: z.boolean(),
+})
 export const PairResultSchema = z.strictObject({ id: IdentifierSchema, token: IdentifierSchema })
 export type RunView = z.infer<typeof RunViewSchema>
 export type TurnSubmitBody = z.infer<typeof TurnSubmitBodySchema>

@@ -31,13 +31,20 @@ export class Workbench {
       (input.role && input.role !== this.coordinator)) throw new ServiceFault('AST_POLICY_DENIED', 403)
     if (Buffer.byteLength(input.message) > MAX_MESSAGE_BYTES) throw new ServiceFault('AST_MESSAGE_TOO_LONG', 413)
     if (input.chatId && !this.sessions.exists(input.chatId)) throw new ServiceFault('AST_SESSION_NOT_FOUND', 404)
+    // create() is in-memory only. A local read failure must not seal an undispatched intent.
+    const session = input.chatId ? this.sessions.load(input.chatId).session : this.sessions.create({ mode: 'live' })
     const claim = this.host.claim({ principal: OWNER, workspaceId: WORKSPACE,
       key: idempotencyKey, digest: hashCanonicalJson(input) }, !!this.active)
     if (claim.kind === 'unresolved') throw new ServiceFault('AST_DISPATCH_UNKNOWN', 409)
     if (claim.kind === 'existing') return { runId: claim.runId, chatId: claim.chatId }
-    const session = input.chatId ? this.sessions.load(input.chatId).session : this.sessions.create({ mode: 'live' })
-    const handle = this.conductor.chatTurn({ chatId: session.id, message: input.message,
-      agent: this.coordinator, model: this.model, agentSessions: session.agentSessions ?? {}, timeoutMs: 90_000 })
+    let handle: ChatTurnHandle
+    try {
+      handle = this.conductor.chatTurn({ chatId: session.id, message: input.message,
+        agent: this.coordinator, model: this.model, agentSessions: session.agentSessions ?? {}, timeoutMs: 90_000 })
+    } catch {
+      // Once handed off, the absence of a handle is not proof that execution never started.
+      throw new ServiceFault('AST_DISPATCH_UNKNOWN', 409)
+    }
     const run: ChatRunRecord = { runId: handle.runId, goal: input.message, status: 'running',
       startedAt: new Date().toISOString(), mode: session.mode, agent: this.coordinator }
     try {
@@ -76,8 +83,9 @@ export class Workbench {
     }
   }
 
-  async wait(id: string) {
-    if (this.active?.handle.runId === id) await this.active.done
+  async wait(id?: string) {
+    const active = this.active
+    if (active && (id === undefined || active.handle.runId === id)) await active.done
     if (this.faulted) throw new ServiceFault('AST_DISPATCH_UNKNOWN', 409)
   }
 
@@ -93,9 +101,10 @@ export class Workbench {
       error: run.error && projectError(run.error).code, text: run.assistantText ?? '' }
   }
 
-  list() {
-    return this.sessions.list().flatMap(({ id }) => this.sessions.load(id).session.runs.map(run => this.view(id, run)))
-      .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
+  list(onCorrupt?: () => void) {
+    return Array.from(this.sessions.readSessions(onCorrupt), session =>
+      session.runs.map(run => this.view(session.id, run)))
+      .flat().sort((a, b) => b.startedAt.localeCompare(a.startedAt))
   }
 
   snapshot(id: string) {

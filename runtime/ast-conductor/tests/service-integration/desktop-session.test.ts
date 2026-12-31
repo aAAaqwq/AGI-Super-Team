@@ -46,6 +46,24 @@ it('rotates the desktop grant on reload, revokes Web access and stops listening'
   } finally { await host.stop(false); rmSync(root, { recursive: true, force: true }) }
 })
 
+it('reports unreadable history without leaking the damaged file or blocking shutdown', async () => {
+  const { root, host } = fixture()
+  try {
+    const origin = await host.start(provider)
+    const headers = { authorization: `Bearer ${host.connect()}` }
+    mkdirSync(join(root, 'chats'), { recursive: true })
+    const file = join(root, 'chats', 'chat-private-name.json')
+    writeFileSync(file, '{private-draft')
+    const response = await fetch(`${origin}/api/v1/runs`, { headers })
+    expect(response.status).toBe(200)
+    const result = await response.json()
+    expect(result).toMatchObject({ runs: [], historyIncomplete: true, auditDegraded: false })
+    expect(JSON.stringify(result)).not.toContain('private')
+    await host.stop(true)
+    expect(readFileSync(join(root, 'audit.jsonl'), 'utf8')).toContain('service.stopped')
+  } finally { await host.stop(false); rmSync(root, { recursive: true, force: true }) }
+})
+
 it('rejects unsafe endpoint settings and releases ownership on a broken web bundle', async () => {
   const { host, root, resources } = fixture()
   try {

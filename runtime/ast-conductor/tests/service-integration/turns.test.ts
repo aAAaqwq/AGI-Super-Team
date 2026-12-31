@@ -1,5 +1,6 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { SessionStore } from '../../packages/conductor/src/sessions/store.js'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { validateRuntimeManifest } from '@ast/contracts'
@@ -66,6 +67,43 @@ it('detaches the first observer without cancelling, replays and restores after r
     await desk.close()
     rmSync(root, { recursive: true, force: true })
   }
+})
+
+it('keeps a rejected continuation retryable after repair, but only dispatches once', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'ast-repair-'))
+  const { desk, calls, fake } = start(root)
+  const store = new SessionStore(join(root, 'chats'))
+  const session = store.save(store.create({ mode: 'live' }))
+  const request = { ...input, chatId: session.id }
+  const prompt = vi.fn(async () => ({ text: 'Draft' }))
+  fake.setBehavior('ceo', prompt)
+  try {
+    writeFileSync(store.pathFor(session.id), '{broken')
+    expect(() => desk.submit(request, meta)).toThrowError(expect.objectContaining({ code: 'AST_SESSION_CORRUPT' }))
+    expect(calls).not.toHaveBeenCalled()
+    store.save(session)
+    const ticket = desk.submit(request, meta)
+    await desk.wait(ticket.runId)
+    expect(desk.submit(request, meta)).toEqual(ticket)
+    expect(calls).toHaveBeenCalledTimes(1)
+    expect(prompt).toHaveBeenCalledTimes(1)
+    expect(desk.snapshot(ticket.runId)).toMatchObject({ chatId: session.id, text: 'Draft' })
+  } finally { await desk.close(); rmSync(root, { recursive: true, force: true }) }
+})
+
+it('never repeats a handoff when the conductor fails to return a handle', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'ast-uncertain-'))
+  const { desk, calls } = start(root)
+  try {
+    calls.mockImplementationOnce(() => { throw new Error('No handle') })
+    expect(() => desk.submit(input, meta)).toThrow(/AST_DISPATCH_UNKNOWN/)
+    await desk.close()
+    const next = start(root)
+    try {
+      expect(() => next.desk.submit(input, meta)).toThrow(/AST_DISPATCH_UNKNOWN/)
+      expect(next.calls).not.toHaveBeenCalled()
+    } finally { await next.desk.close() }
+  } finally { await desk.close(); rmSync(root, { recursive: true, force: true }) }
 })
 
 it('rejects privileged inputs before dispatch, honours cancellation and does not repeat failures', async () => {

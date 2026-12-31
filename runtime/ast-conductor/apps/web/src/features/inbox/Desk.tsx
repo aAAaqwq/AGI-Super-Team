@@ -88,6 +88,7 @@ export function Desk({ client }: { client: Client }) {
     <main className="desk">
       {query.isError && <p role="alert">连接已中断（W02） <button onClick={() => void query.refetch()}>重新连接</button></p>}
       {query.data?.auditDegraded && <p role="alert">审计记录写入失败（A01）</p>}
+      {query.data?.historyIncomplete && <p role="alert">部分任务记录无法读取（T03）</p>}
       <div className="spread"><section className="brief">
         <div className="byline"><strong>{label}</strong>{selected && <time>{time.format(new Date(selected.startedAt))}</time>}</div>
         <h1>{selected?.goal ?? (query.isPending ? '正在连接…' : tab === 'results' ? '还没有成果。' : <>今天，<br />想交办什么？</>)}</h1>

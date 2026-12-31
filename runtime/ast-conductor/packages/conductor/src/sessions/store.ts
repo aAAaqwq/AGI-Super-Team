@@ -729,17 +729,23 @@ export class SessionStore {
     }
   }
 
-  list(): ChatSessionSummary[] {
-    if (!existsSync(this.root)) return []
-    const summaries: ChatSessionSummary[] = []
+  *readSessions(onCorrupt?: () => void): Generator<ChatSession> {
+    if (!existsSync(this.root)) return
     for (const entry of readdirSync(this.root, { withFileTypes: true })) {
       if (!entry.isFile() || !entry.name.endsWith('.json')) continue
       const id = entry.name.slice(0, -'.json'.length)
       if (!isSafeSessionId(id)) continue
-      const { session } = this.load(id)
-      summaries.push(summarizeChatSession(session))
+      try {
+        yield this.load(id).session
+      } catch (error) {
+        if (!onCorrupt || !(error instanceof AstError) || error.code !== AST_ERROR_CODES.AST_SESSION_CORRUPT) throw error
+        onCorrupt()
+      }
     }
-    return summaries.sort(
+  }
+
+  list(): ChatSessionSummary[] {
+    return Array.from(this.readSessions(), summarizeChatSession).sort(
       (left, right) => right.updatedAt.localeCompare(left.updatedAt) || left.id.localeCompare(right.id),
     )
   }

@@ -29,15 +29,22 @@ function checkOrigin(req: FastifyRequest, origin: string) {
   }
 }
 
+function publicFailure(error: unknown): ServiceFault {
+  if (error instanceof ServiceFault) return error
+  if (error instanceof Error && 'statusCode' in error) {
+    if (error.statusCode === 400) return new ServiceFault('AST_SCHEMA_INVALID', 400)
+    if (error.statusCode === 413) return new ServiceFault('AST_MESSAGE_TOO_LONG', 413)
+  }
+  return new ServiceFault('AST_SERVICE_FAILURE', 500)
+}
+
 function badInput(): never { throw new ServiceFault('AST_SCHEMA_INVALID', 400) }
 
 export async function createHttp({ access, desk, webRoot }: Dependencies) {
   const app = Fastify({ logger: false, bodyLimit: 32_768, requestTimeout: 15_000, trustProxy: false })
   const clients = new WeakMap<FastifyRequest, string>()
   app.setErrorHandler((error, req, reply) => {
-    const invalid = error instanceof Error && 'statusCode' in error && error.statusCode === 400
-    const failure = error instanceof ServiceFault ? error : invalid
-      ? new ServiceFault('AST_SCHEMA_INVALID', 400) : new ServiceFault('AST_SERVICE_FAILURE', 500)
+    const failure = publicFailure(error)
     access.record(failure.code, clients.get(req))
     reply.code(failure.status).send({ error: failure.code, requestId: req.id })
   })
@@ -79,7 +86,11 @@ export async function createHttp({ access, desk, webRoot }: Dependencies) {
     if (!body || typeof body !== 'object' || !('code' in body) || typeof body.code !== 'string') badInput()
     return access.redeem(body.code)
   })
-  app.get(`${api}/runs`, () => ({ runs: desk.list(), model: desk.model, auditDegraded: access.degraded }))
+  app.get(`${api}/runs`, () => {
+    let historyIncomplete = false
+    const runs = desk.list(() => { historyIncomplete = true })
+    return { runs, model: desk.model, auditDegraded: access.degraded, historyIncomplete }
+  })
   app.post(`${api}/turns`, { config: { rateLimit: { max: 12, timeWindow: '1 minute' } } }, (req, reply) => {
     const body = TurnSubmitBodySchema.safeParse(req.body)
     const meta = TurnSubmitMetadataSchema.safeParse({ requestId: req.headers['x-request-id'],

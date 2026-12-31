@@ -74,6 +74,15 @@ it('requires exact host, origin, client headers, body type and client token befo
   expect(audit).not.toContain('NO_LOG_DRAFT')
 })
 
+it('rejects an oversized JSON body as 413 before dispatch without echoing the draft', async () => {
+  const { app, request, submit } = await setup()
+  const response = await app.inject({ ...request, payload: { ...request.payload, message: 'NO_LOG_DRAFT'.repeat(3000) } })
+  expect(response.statusCode).toBe(413)
+  expect(response.json()).toMatchObject({ error: 'AST_MESSAGE_TOO_LONG' })
+  expect(response.body).not.toContain('NO_LOG_DRAFT')
+  expect(submit).not.toHaveBeenCalled()
+})
+
 it('enforces one-use pairing, bounded attempts, expiry and no administrative endpoints', async () => {
   const { access, app, request, headers } = await setup()
   const pair = (code: string) => app.inject({ ...request, url: '/api/v1/pair', headers: { ...headers, authorization: '' }, payload: { code } })

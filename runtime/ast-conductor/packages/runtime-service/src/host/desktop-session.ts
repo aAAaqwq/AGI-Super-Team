@@ -39,10 +39,7 @@ export function createDesktopSession(root: string, resources: string) {
     if (active) {
       const { desk, app } = active
       try {
-        if (drain) {
-          const pending = desk.list().find(run => run.status === 'running')
-          if (pending) await desk.wait(pending.runId)
-        }
+        if (drain) await desk.wait()
       } finally {
         try { await app.close() } finally { await desk.close() }
       }
