@@ -1,6 +1,7 @@
 import type { PublicRunEvent, TurnIntent } from '@ast/contracts/service'
 import { PairResultSchema, PublicRunEventSchema, RunsSchema, RunTicketSchema } from '@ast/contracts/service'
 import { EventSourceParserStream } from 'eventsource-parser/stream'
+import { MemberDirectorySchema } from '@ast/contracts/service'
 
 const API = '/api/v1'
 
@@ -28,6 +29,9 @@ export function createClient(token: string, expired: () => void) {
     return response
   }
   return {
+    async members(signal: AbortSignal) {
+      return MemberDirectorySchema.parse(await (await send('/members', { signal })).json())
+    },
     async list() { return RunsSchema.parse(await (await send('/runs')).json()) },
     async submit(message: string, key: string, choice: { selection: string | null; revision: string;
       intent: TurnIntent; contextRunId?: string | undefined }, chatId?: string) {

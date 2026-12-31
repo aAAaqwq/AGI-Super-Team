@@ -24,7 +24,7 @@ function start(root: string) {
       modelConfig: { defaultModel: 'demo', baseURL: 'http://127.0.0.1:9/v1', apiKeyEnv: 'FAKE_API_KEY' } } },
   })
   const calls = vi.spyOn(conductor, 'chatTurn')
-  const desk = new Workbench(host, conductor, 'demo', 'ceo')
+  const desk = new Workbench(host, conductor, 'demo', manifest)
   return { fake, calls, desk }
 }
 
