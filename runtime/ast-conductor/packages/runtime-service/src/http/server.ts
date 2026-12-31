@@ -12,8 +12,15 @@ import type { Workbench } from '../turns/workbench.js'
 
 interface Dependencies {
   readonly webRoot?: string
+  readonly simulatedModel?: boolean
   readonly access: ClientAccess
-  readonly desk: Pick<Workbench, 'catalog' | 'list' | 'submit' | 'snapshot' | 'stream' | 'cancel'>
+  readonly desk: Pick<Workbench,
+    | 'catalog'
+    | 'list'
+    | 'submit'
+    | 'snapshot'
+    | 'stream'
+    | 'cancel'>
 }
 
 const api = '/api/v1'
@@ -40,7 +47,7 @@ function publicFailure(error: unknown): ServiceFault {
 
 function badInput(): never { throw new ServiceFault('AST_SCHEMA_INVALID', 400) }
 
-export async function createHttp({ access, desk, webRoot }: Dependencies) {
+export async function createHttp({ access, desk, webRoot, simulatedModel }: Dependencies) {
   const app = Fastify({ logger: false, bodyLimit: 32_768, requestTimeout: 15_000, trustProxy: false })
   const clients = new WeakMap<FastifyRequest, string>()
   app.setErrorHandler((error, req, reply) => {
@@ -75,7 +82,8 @@ export async function createHttp({ access, desk, webRoot }: Dependencies) {
   await app.register(sse, { heartbeatInterval: 15_000, closeOnShutdown: true })
   app.addHook('onClose', async () => access.clear())
   if (webRoot) {
-    const page = readFileSync(join(webRoot, 'index.html'), 'utf8')
+    const html = readFileSync(join(webRoot, 'index.html'), 'utf8')
+    const page = simulatedModel ? html.replace('<head>', '<head><meta name="ast-managed-simulation" content="1">') : html
     app.get('/', (_req, reply) => reply.type('text/html; charset=utf-8')
       .send(page.replaceAll('<script ', `<script nonce="${reply.cspNonce.script}" `)))
     await app.register(staticAssets, { root: join(webRoot, 'assets'), prefix: '/assets/', index: false })

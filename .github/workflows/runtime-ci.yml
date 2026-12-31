@@ -63,6 +63,14 @@ jobs:
       - name: Run offline mock demo
         run: pnpm demo:ast-run
 
+      - name: Install the pinned Playwright Chromium browser
+        run: pnpm exec playwright install --with-deps --only-shell chromium
+
+      - name: Verify the paired React client with a simulated upstream
+        run: |
+          pnpm --filter @ast/workbench build
+          pnpm test:workbench
+
   # Guard that the runtime/ subtree does not change canonical skill counts
   # (880 skills / 14 agents) or asset-plane / runtime boundaries.
   agi-guard:

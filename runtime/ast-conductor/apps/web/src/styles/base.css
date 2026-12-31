@@ -26,6 +26,7 @@ button:disabled { opacity: .48; cursor: not-allowed; }
 .wordmark { font: bold 27px/1 var(--display); display: inline-flex; align-items: center; gap: 9px; letter-spacing: -.04em; }
 .row { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .row small, small, time { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.preview-status { text-align: center; padding: 6px var(--gutter); background: var(--hover); color: var(--accent); font-size: 13px; }
 [role=alert] { color: #9b331e; margin: 12px 0; }
 .connect { min-height: 100dvh; display: grid; place-items: center; background: #203e35 url(./ridge.webp) center/cover; padding: var(--gutter); }
 .letter, dialog { width: min(100%, 470px); border: 0; color: var(--ink); background: var(--paper); padding: clamp(24px, 4vw, 52px); border-radius: var(--radius); box-shadow: 0 18px 55px #0b221b29; }

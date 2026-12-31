@@ -1,43 +1,30 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium, expect, type Browser, type Page } from '@playwright/test'
 import { AxeBuilder } from '@axe-core/playwright'
-import { validateRuntimeManifest } from '@ast/contracts'
-import { ClientAccess } from '../packages/runtime-service/src/access/clients.js'
-import { createHttp } from '../packages/runtime-service/src/http/server.js'
-import { openLocal } from '../packages/runtime-service/src/local.js'
-
-const root = join(import.meta.dirname, '..')
-const webRoot = join(root, 'apps/web/dist')
-const manifest = validateRuntimeManifest(JSON.parse(readFileSync(join(root,
-  'packages/contracts/generated/runtime-manifest.json'), 'utf8')))
-const home = mkdtempSync(join(tmpdir(), 'ast-web-test-'))
+import { startManagedPreview } from './managed-preview.js'
 const shots = mkdtempSync(join(tmpdir(), 'ast-ui-evidence-'))
 const calls: string[] = []
 const finish = Promise.withResolvers<void>()
-const desk = openLocal({ root: home, manifest,
-  provider: { baseURL: 'https://example.invalid/v1', model: 'offline-test', apiKey: 'fixture-only' },
-  fetch: async (_url, request) => {
-    const input = JSON.parse(request.body).messages.at(-1).content as string
-    calls.push(input)
-    if (input.endsWith('等待取消')) {
-      return new Promise<never>((_, reject) => {
-        if (request.signal.aborted) reject(new Error('cancelled'))
-        else request.signal.addEventListener('abort', () => reject(new Error('cancelled')), { once: true })
-      })
-    }
-    if (input.endsWith('失效凭据')) return { status: 401, ok: false, headers: { get: () => null }, text: async () => 'private' }
-    if (input.endsWith('故障样例')) return { status: 503, ok: false, headers: { get: () => null }, text: async () => 'private' }
-    await finish.promise
-    return { status: 200, ok: true, headers: { get: () => null }, text: async () => JSON.stringify({
-      choices: [{ message: { content: '提案初稿\n先向客户提供一份样例。\n<svg onload="alert(1)">' } }],
-      usage: { prompt_tokens: 19, completion_tokens: 21 },
-    }) }
-  },
+const { home, origin: url, desk, access, stop } = await startManagedPreview(undefined, async (_url, request) => {
+  const input = JSON.parse(request.body).messages.at(-1).content as string
+  calls.push(input)
+  if (input.endsWith('等待取消')) {
+    return new Promise<never>((_, reject) => {
+      if (request.signal.aborted) reject(new Error('cancelled'))
+      else request.signal.addEventListener('abort', () => reject(new Error('cancelled')), { once: true })
+    })
+  }
+  if (input.endsWith('失效凭据')) return { status: 401, ok: false, headers: { get: () => null }, text: async () => 'private' }
+  if (input.endsWith('故障样例')) return { status: 503, ok: false, headers: { get: () => null }, text: async () => 'private' }
+  await finish.promise
+  return { status: 200, ok: true, headers: { get: () => null }, text: async () => JSON.stringify({
+    choices: [{ message: { content: '提案初稿\n先向客户提供一份样例。\n<svg onload="alert(1)">' } }],
+    usage: { prompt_tokens: 19, completion_tokens: 21 },
+  }) }
 })
-const access = new ClientAccess(home)
 let browser: Browser | undefined
 const errors: string[] = []
 async function pair(page: Page, url: string) {
@@ -141,9 +128,7 @@ async function checkActions(page: Page) {
 }
 
 async function verify() {
-  const app = await createHttp({ access, desk, webRoot })
   try {
-    const url = await app.listen({ host: '127.0.0.1', port: 0 })
     browser = await chromium.launch({ ...(process.env.AST_TEST_BROWSER ? { executablePath: process.env.AST_TEST_BROWSER } : {}) })
     const first = await browser.newContext({ viewport: { width: 1440, height: 960 } })
     const second = await browser.newContext({ reducedMotion: 'reduce' })
@@ -156,6 +141,14 @@ async function verify() {
       await delayed.promise
       await route.continue()
     }, { times: 1 })
+    await a.goto(url)
+    await expect(a.getByText(/受管验收 · 模拟模型/)).toBeVisible()
+    await a.route('**/api/v1/pair', route => route.abort(), { times: 1 })
+    await a.getByLabel('配对码').fill('unusable')
+    await a.getByRole('button', { name: '连接工作台' }).click()
+    await expect(a.getByRole('alert')).toContainText('无法连接本机服务')
+    await a.getByRole('button', { name: '连接工作台' }).click()
+    await expect(a.getByRole('alert')).toContainText('重新获取配对码')
     await pair(a, url)
     await arrived.promise
     try { assert.ok(await a.getByRole('button', { name: '新对话', exact: true }).isDisabled(), 'Do not accept clicks until the model catalog loads') }
@@ -217,15 +210,15 @@ async function verify() {
     assert.equal(await recovery.locator('.task').count(), 1)
     assert.equal(calls.length, 4)
     await recovery.screenshot({ path: join(shots, 'partial-history.png'), fullPage: true })
+    await stop()
+    await expect(recovery.getByText(/连接已中断/)).toBeVisible({ timeout: 18_000 })
+    await expect(recovery.getByText('示例空间', { exact: true })).toHaveCount(0)
+    await expect(recovery.getByText(/受管验收 · 模拟模型/)).toBeVisible()
     assert.deepEqual(errors, [])
-    console.info('PASS: paired browser contexts, one dispatch on reconnect, cancellation, conflicts, switching, errors, 6 widths, axe; evidence:', shots)
+    console.info('PASS: paired browser contexts, one dispatch on reconnect, cancellation, conflicts, switching, errors, 6 widths, axe and no Studio fallback; evidence:', shots)
   } finally {
     finish.resolve()
     await browser?.close()
-    await app.close()
   }
 }
-try { await verify() } finally {
-  await desk.close()
-  rmSync(home, { recursive: true, force: true })
-}
+try { await verify() } finally { await stop() }
