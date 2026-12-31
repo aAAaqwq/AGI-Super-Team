@@ -20,6 +20,13 @@ describe('workbench reading order (service returns newest first)', () => {
     expect(view.threads.map(x => x.latest.runId)).toEqual(['b', 'a2'])
     expect(view.papers).toEqual([second, first])
   })
+  it('keeps conversational answers out of the deliverable list', () => {
+    const chat = { ...second, intent: 'chat' as const }
+    const data = reading([chat, first], 'today', null)
+    expect(data.thread?.latest).toBe(chat)
+    expect(data.papers).toEqual([first])
+    expect(data.paper).toBe(first)
+  })
   it('keeps the exact selected turn and shows one chronological thread without mixing conversations', () => {
     for (const tab of ['today', 'tasks', 'results']) {
       const view = reading(rows, tab, 'a1')

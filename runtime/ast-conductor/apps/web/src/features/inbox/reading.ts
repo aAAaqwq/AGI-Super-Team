@@ -4,7 +4,8 @@ export const states = { running: '执行中', succeeded: '可审阅', failed: '�
 export const time = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 export const stamp = (run: RunView) => time.format(new Date(run.startedAt))
 export const destination = (view: string, run?: RunView) => run ? { view, run: run.runId } : { view }
-export const readable = (run: RunView) => run.status === 'succeeded' && !!run.text.trim()
+export const readable = (run: RunView) => run.status === 'succeeded' && !!run.text.trim() && run.intent !== 'chat'
+export const statusLabel = (run: RunView) => run.intent === 'chat' && run.status === 'succeeded' ? '已回复' : states[run.status]
 
 // A thread groups attempts for reading, not for authorization, billing or dispatch.
 export function reading(runs: readonly RunView[], view: string, id: string | null, decisionId?: string) {

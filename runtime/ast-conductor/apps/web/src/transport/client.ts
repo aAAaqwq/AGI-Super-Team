@@ -1,3 +1,4 @@
+import type { PublicRunEvent, TurnIntent } from '@ast/contracts/service'
 import { PairResultSchema, PublicRunEventSchema, RunsSchema, RunTicketSchema } from '@ast/contracts/service'
 import { EventSourceParserStream } from 'eventsource-parser/stream'
 
@@ -28,28 +29,31 @@ export function createClient(token: string, expired: () => void) {
   }
   return {
     async list() { return RunsSchema.parse(await (await send('/runs')).json()) },
-    async submit(message: string, key: string, choice: { selection: string | null; revision: string }, chatId?: string) {
+    async submit(message: string, key: string, choice: { selection: string | null; revision: string;
+      intent: TurnIntent; contextRunId?: string | undefined }, chatId?: string) {
       const reply = await send('/turns', { method: 'POST', signal: AbortSignal.timeout(15_000), headers: { 'Content-Type': 'application/json',
         'X-Request-ID': crypto.randomUUID(), 'Idempotency-Key': key },
-        body: JSON.stringify({ message, workspaceId: 'default', chatId, model: choice.selection, revision: choice.revision }) })
+        body: JSON.stringify({ message, workspaceId: 'default', chatId, model: choice.selection, revision: choice.revision,
+          intent: choice.intent, contextRunId: choice.contextRunId }) })
       return RunTicketSchema.parse(await reply.json())
     },
     async cancel(runId: string) {
       await send(`/runs/${encodeURIComponent(runId)}/cancel`, { method: 'POST',
         headers: { 'Content-Type': 'application/json' }, body: '{}' })
     },
-    async observe(runId: string, signal: AbortSignal) {
+    async observe(runId: string, signal: AbortSignal, receive?: (event: PublicRunEvent) => void, cursor = 0) {
       const response = await send(`/runs/${encodeURIComponent(runId)}/events`, {
-        headers: { Accept: 'text/event-stream' }, signal,
+        headers: { Accept: 'text/event-stream', 'Last-Event-ID': String(cursor) }, signal,
       })
       if (!response.body) throw new ApiError(500, 'S01')
       const reader = response.body.pipeThrough(new TextDecoderStream()).pipeThrough(new EventSourceParserStream()).getReader()
       try {
         while (!signal.aborted) {
           const chunk = await reader.read()
-          if (chunk.done) break
+          if (chunk.done) throw new ApiError(500, 'S01')
           const event = PublicRunEventSchema.parse(JSON.parse(chunk.value.data))
           if (event.runId !== runId) throw new ApiError(500, 'S02')
+          receive?.(event)
           if (event.type === 'receipt') return
         }
       } finally {
