@@ -1,5 +1,5 @@
 # GENERATED — do not edit by hand; regenerate with `pnpm build:presets`
-# Source: packages/contracts/generated/runtime-manifest.json (AGI-Super-Team@26deb0262d36, contract_hash=f504c07577c7501f1af81ca4c472ded16860fa49ce76e233059abc0ff751e7fa)
+# Source: packages/contracts/generated/runtime-manifest.json (AGI-Super-Team@20e853f9df0e, contract_hash=c6c75364298549185a55c64eaf651083d708f537de67d4f1efabd813c23b7b64)
 # Specialist preset ast-pipeline-analyst: Pipeline 分析师 (specialist=pipeline-analyst, parent=cso)
 - insert:
     - id: "preset-ast-pipeline-analyst"
