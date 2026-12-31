@@ -8,6 +8,15 @@ const NonBlankStringSchema = z.string().refine((value) => value.trim().length > 
 const IdentifierSchema = NonBlankStringSchema.max(256)
 const SequenceSchema = z.number().int().positive()
 
+export const MemberDirectorySchema = z.array(z.strictObject({
+  id: IdentifierSchema,
+  name: NonBlankStringSchema,
+  focus: NonBlankStringSchema,
+  parent: IdentifierSchema.nullable(),
+  availability: z.enum(['text', 'needs-model', 'coordinator-only', 'specialist']),
+}))
+export type MemberDirectory = z.infer<typeof MemberDirectorySchema>
+
 const TurnIntentSchema = z.enum(['chat', 'assignment'])
 export type TurnIntent = z.infer<typeof TurnIntentSchema>
 export const TurnSubmitBodySchema = z.strictObject({

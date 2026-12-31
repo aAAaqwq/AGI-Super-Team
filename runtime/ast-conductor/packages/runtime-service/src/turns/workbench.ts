@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { visibleHistory } from './history.js'
-import { hashCanonicalJson } from '@ast/contracts'
+import { hashCanonicalJson, type RuntimeManifest } from '@ast/contracts'
+import { canAddress, memberDirectory } from '../members.js'
 import { TurnSubmitBodySchema, TurnSubmitMetadataSchema, type PublicRunEvent } from '@ast/contracts/service'
 import type { ChatTurnHandle, ChatTurnResult, Conductor } from '@ast/conductor'
 import { SessionStore, type ChatSession, type ChatRunRecord } from '@ast/conductor/sessions'
@@ -23,8 +24,14 @@ export class Workbench {
   private faulted = false
 
   constructor(private readonly host: Host, private readonly conductor: Conductor,
-    private readonly model: string, private readonly coordinator: string, private readonly models?: ModelDirectory) {
+    private readonly model: string, private readonly manifest: RuntimeManifest, private readonly models?: ModelDirectory) {
     this.sessions = new SessionStore(join(host.root, 'chats'))
+  }
+
+  private get coordinator() { return this.manifest.hierarchy.coordinator }
+
+  members() {
+    return memberDirectory(this.manifest, this.catalog().choices.length > 0)
   }
 
   catalog() {
@@ -43,7 +50,7 @@ export class Workbench {
     const input = TurnSubmitBodySchema.parse(raw)
     const { idempotencyKey } = TurnSubmitMetadataSchema.parse(metadata)
     if (input.workspaceId !== WORKSPACE || (!this.models && input.model && input.model !== this.model) ||
-      (input.role && input.role !== this.coordinator)) throw new ServiceFault('AST_POLICY_DENIED', 403)
+      (input.role && !canAddress(input.role, this.coordinator))) throw new ServiceFault('AST_POLICY_DENIED', 403)
     if (Buffer.byteLength(input.message) > MAX_MESSAGE_BYTES) throw new ServiceFault('AST_MESSAGE_TOO_LONG', 413)
     const intent = { principal: OWNER, workspaceId: WORKSPACE, key: idempotencyKey, digest: hashCanonicalJson(input) }
     // A changed default must not turn a replay into a new dispatch.

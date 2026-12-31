@@ -1,0 +1,30 @@
+.member-browser { padding-top: 10px; }
+.member-title, .member-groups { display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px; }
+.member-title { margin-bottom: 26px; gap: 8px 20px; }
+.member-title h1 { font-size: clamp(32px, 3vw, 46px); }
+.member-layout { display: grid; grid-template-columns: minmax(275px, 2fr) minmax(0, 3fr); gap: clamp(28px, 5vw, 84px); align-items: start; }
+.member-index, .member-page { min-width: 0; overflow-wrap: anywhere; }
+.member-index input { background: var(--paper); margin: 0; }
+.member-groups { gap: 4px; margin: 12px 0; }
+.member-groups button { min-height: 40px; padding: 5px 12px; font-size: 14px; border-radius: var(--radius); }
+.member-groups small { margin-left: auto; }
+.member-index ul { list-style: none; padding: 0; max-height: 55dvh; overflow-y: auto; overscroll-behavior: contain; }
+.member-index li button { width: 100%; padding: 14px 12px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 3px 12px; text-align: left; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.member-index button:hover, .member-index button[aria-pressed=true] { background: var(--hover); color: var(--accent); }
+.member-index button:focus-visible { outline-offset: -3px; }
+.member-index li strong { font-weight: 500; }
+.member-index button[aria-pressed=true] strong { font-weight: 650; }
+.member-page { background: var(--paper); padding: clamp(22px, 4vw, 66px); border: 1px solid var(--line); border-radius: var(--radius); }
+.member-page > p:first-child { color: var(--accent); font-size: 14px; }
+.member-page h2 { margin: 20px 0 6px; font-size: clamp(26px, 2.8vw, 40px); }
+.member-focus { margin: 26px 0 34px; line-height: 1.9; }
+.member-access { border-top: 1px solid var(--line); padding-top: 20px; font-size: 14px; }
+.member-access p { margin-top: 8px; color: var(--muted); }
+@media (max-width: 760px) {
+  .member-layout { grid-template-columns: minmax(0, 1fr); gap: 18px; }
+  .member-index ul { max-height: 23dvh; }
+  .member-index button { min-height: 44px; }
+  .member-title { margin-bottom: 16px; }
+  .member-page h2 { margin-top: 12px; }
+  .member-focus { margin: 16px 0; }
+}

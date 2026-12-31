@@ -4,6 +4,7 @@ import type { RunView } from '@ast/contracts/service'
 import { destination, readable, reading, stamp, statusLabel, type Reading } from './reading'
 import { Compose, createDraft, type Draft, type ComposerSource } from '../conversation/Compose'
 import { Progress } from '../conversation/Progress'
+import { MemberBrowser } from '../team/MemberBrowser'
 import { Paper } from './Paper'
 import './desk.css'
 import './reading.css'
@@ -39,7 +40,7 @@ interface Props {
   workspace?: Workspace
 }
 type Move = (view: string, run?: RunView) => void
-const tabs = { today: '今日', tasks: '任务', results: '成果' }
+const tabs = { today: '今日', tasks: '任务', team: '团队', results: '成果' }
 
 function Header({ view, props, run, start }: { view: string; props: Props; run: RunView | undefined; start(): void }) {
   const { workspace, menu, ready } = props
@@ -206,6 +207,7 @@ export function Room(props: Props) {
         onClick={() => setElsewhere(undefined)}>查看刚受理的对话</Link>}
       {data.missing && run === props.accepted ? <section className="no-items" role="status"><h1>正在读取任务…</h1></section> :
         props.ready && data.missing ? <section className="no-items"><h1>找不到该记录</h1><Link to="/">返回今日</Link></section> :
+        view === 'team' && !workspace ? (source?.client ? <MemberBrowser client={source.client} /> : <p role="status">正在连接…</p>) :
         view === 'tasks' ? <Conversation {...shared} /> : view === 'results' ? <Results {...shared} /> :
           workspace?.page ?? <Today {...shared} />}
       {workspace && <nav className="workspace-tools" aria-label="工作空间管理">{Object.entries(workspace.secondary).map(([id, text]) =>

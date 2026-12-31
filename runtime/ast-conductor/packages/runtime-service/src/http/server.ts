@@ -16,6 +16,7 @@ interface Dependencies {
   readonly access: ClientAccess
   readonly desk: Pick<Workbench,
     | 'catalog'
+    | 'members'
     | 'list'
     | 'submit'
     | 'snapshot'
@@ -94,6 +95,7 @@ export async function createHttp({ access, desk, webRoot, simulatedModel }: Depe
     if (!body || typeof body !== 'object' || !('code' in body) || typeof body.code !== 'string') badInput()
     return access.redeem(body.code)
   })
+  app.get(`${api}/members`, () => desk.members())
   app.get(`${api}/runs`, () => {
     let historyIncomplete = false
     const runs = desk.list(() => { historyIncomplete = true })

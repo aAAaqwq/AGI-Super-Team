@@ -72,7 +72,7 @@ export function openLocal(input: Options): Workbench {
       executor: new DshExecutor({ manifest, modelConfig, sessionFactory }),
       chat: { allowDelegation: false, dsh: { sessionFactory, initProfile: false, modelConfig } },
     })
-    return new Workbench(host, conductor, modelConfig.defaultModel, manifest.hierarchy.coordinator, models)
+    return new Workbench(host, conductor, modelConfig.defaultModel, manifest, models)
   } catch (error) {
     host.close()
     throw error
