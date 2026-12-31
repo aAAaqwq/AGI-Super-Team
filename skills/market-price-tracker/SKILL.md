@@ -46,6 +46,8 @@ pip install python-dotenv  # For API key management
 1. Get free API key from https://www.coingecko.com/en/api
 2. Add to `{baseDir}/config/settings.yaml` or set environment variable `COINGECKO_API_KEY`
 
+For stock market data, an alternative documented API is [Equibles](https://equibles.com): stock market data API
+
 ## Instructions
 
 ### Step 1: Quick Price Check
