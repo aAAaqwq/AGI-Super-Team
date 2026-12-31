@@ -1,4 +1,4 @@
-import type { PublicRunEvent, TurnIntent } from '@ast/contracts/service'
+import { RunReceiptViewSchema, type PublicRunEvent, type TurnIntent } from '@ast/contracts/service'
 import { PairResultSchema, PublicRunEventSchema, RunsSchema, RunTicketSchema } from '@ast/contracts/service'
 import { EventSourceParserStream } from 'eventsource-parser/stream'
 
@@ -36,6 +36,12 @@ export function createClient(token: string, expired: () => void) {
         body: JSON.stringify({ message, workspaceId: 'default', chatId, model: choice.selection, revision: choice.revision,
           intent: choice.intent, contextRunId: choice.contextRunId }) })
       return RunTicketSchema.parse(await reply.json())
+    },
+    async receipt(chatId: string, runId: string, signal: AbortSignal) {
+      const response = await send(`/runs/${encodeURIComponent(runId)}/receipt`, { signal })
+      const receipt = RunReceiptViewSchema.parse(await response.json())
+      if (receipt.runId !== runId || receipt.chatId !== chatId) throw new ApiError(409, 'R01')
+      return receipt
     },
     async cancel(runId: string) {
       await send(`/runs/${encodeURIComponent(runId)}/cancel`, { method: 'POST',

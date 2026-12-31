@@ -19,6 +19,7 @@ interface Dependencies {
     | 'list'
     | 'submit'
     | 'snapshot'
+    | 'receipt'
     | 'stream'
     | 'cancel'>
 }
@@ -110,6 +111,7 @@ export async function createHttp({ access, desk, webRoot, simulatedModel }: Depe
   })
   type Target = { Params: { id: string } }
   app.get<Target>(`${api}/runs/:id`, req => desk.snapshot(req.params.id))
+  app.get<Target>(`${api}/runs/:id/receipt`, req => desk.receipt(req.params.id))
   app.post<Target>(`${api}/runs/:id/cancel`, (req, reply) => {
     desk.cancel(req.params.id)
     access.record('turn.cancel', clients.get(req))

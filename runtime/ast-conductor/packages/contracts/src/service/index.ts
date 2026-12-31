@@ -178,6 +178,21 @@ export const RunViewSchema = RunTicketSchema.extend({
   receiptStatus: PublicReceiptStatusSchema.nullable(), text: z.string(), error: IdentifierSchema.optional(),
   selection: IdentifierSchema.nullable(), modelLabel: IdentifierSchema.optional(),
 })
+export function hasDeliverable(run: RunView) {
+  return run.status === 'succeeded' && !!run.text.trim() && run.intent !== 'chat'
+}
+
+export const RunReceiptViewSchema = RunViewSchema.pick({
+  runId: true, chatId: true, agent: true, modelLabel: true, startedAt: true,
+}).extend({
+  status: PublicRunOutcomeStatusSchema,
+  receiptStatus: PublicReceiptStatusSchema,
+  finishedAt: z.iso.datetime({ offset: true }).nullable(),
+  hasBody: z.boolean(),
+  artifactCount: z.number().int().nonnegative(),
+})
+export type RunReceiptView = z.infer<typeof RunReceiptViewSchema>
+
 export const ModelCatalogSchema = z.strictObject({
   revision: IdentifierSchema, defaultRef: IdentifierSchema.nullable(),
   choices: z.array(z.strictObject({ ref: IdentifierSchema, provider: IdentifierSchema, model: IdentifierSchema })),
