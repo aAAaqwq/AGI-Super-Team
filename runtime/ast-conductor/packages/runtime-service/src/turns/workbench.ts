@@ -6,6 +6,7 @@ import { TurnSubmitBodySchema, TurnSubmitMetadataSchema, type PublicRunEvent } f
 import type { ChatTurnHandle, ChatTurnResult, Conductor } from '@ast/conductor'
 import { SessionStore, type ChatSession, type ChatRunRecord } from '@ast/conductor/sessions'
 import { ServiceFault, type Host } from '../host/owner.js'
+import { projectReceipt } from './receipt.js'
 import { projectError, projectTurnEvent } from './project-event.js'
 import { activeRoute, type ModelDirectory } from '../models/directory.js'
 
@@ -135,12 +136,23 @@ export class Workbench {
       .flat().sort((a, b) => b.startedAt.localeCompare(a.startedAt))
   }
 
-  snapshot(id: string) {
+  private admittedRun(id: string) {
     const chatId = this.host.chatFor(OWNER, WORKSPACE, id)
     const { session } = this.sessions.load(chatId)
     const run = session.runs.find(item => item.runId === id)
     if (!run) throw new ServiceFault('AST_DISPATCH_UNKNOWN', 409)
+    return { session, run }
+  }
+
+  snapshot(id: string) {
+    const { session, run } = this.admittedRun(id)
     return this.view(session, run)
+  }
+
+  async receipt(id: string) {
+    const { session, run } = this.admittedRun(id)
+    if (!run.receiptId) throw new ServiceFault('AST_RECEIPT_UNAVAILABLE', 409)
+    return projectReceipt(this.view(session, run), run.receiptId, await this.conductor.getReceipt(id))
   }
 
   async *stream(id: string, cursor: number): AsyncGenerator<PublicRunEvent, void> {

@@ -15,6 +15,7 @@ async function setup() {
   const submit = vi.fn(() => ticket)
   const desk = { submit, catalog: () => ({ revision: '1', choices: [], defaultRef: null }), list: () => [], cancel: vi.fn(),
     snapshot: () => { throw new Error('PRIVATE ERROR /tmp/home') },
+    receipt: async () => { throw new Error('PRIVATE RECEIPT') },
     async *stream() { yield { type: 'text' as const, runId: 'run-1', at: new Date().toISOString(),
       seq: 1, role: 'ceo', taskId: 't1', text: 'readable', status: 'running' as const } },
   }

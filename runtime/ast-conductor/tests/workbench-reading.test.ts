@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import type { RunView } from '@ast/contracts/service'
-import { reading, destination } from '../apps/web/src/features/inbox/reading.js'
+import { reading, destination, reviewLabel } from '../apps/web/src/features/inbox/reading.js'
+
+it('does not present an unavailable, pending or failed receipt as verified', () => {
+  expect(reviewLabel('pending')).toBe('尚未复核')
+  expect(reviewLabel(null)).toBe('尚未复核')
+  expect(reviewLabel('failed')).toBe('回执失败')
+  expect(reviewLabel('verified')).toBe('已复核')
+})
 
 function record(runId: string, chatId: string, status: RunView['status'] = 'succeeded'): RunView {
   return { runId, chatId, goal: `goal ${runId}`, startedAt: '2026-12-30T19:00:00Z', status,

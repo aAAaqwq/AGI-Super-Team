@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import type { RunView } from '@ast/contracts/service'
-import { stamp, type Reading } from './reading'
+import { reviewLabel, stamp, type Reading } from './reading'
 
 export function Sheet({ tools, children, foot }: { tools: ReactNode; children: ReactNode; foot?: ReactNode }) {
   return <section className="landscape" aria-label="交付成果">
@@ -23,7 +23,7 @@ export function Paper({ data, open }: { data: Reading; open(run: RunView): void 
   if (!paper) return <Sheet tools={<strong>交付草稿</strong>}><p className="empty">{empty}</p></Sheet>
   const another = paper.runId !== selected?.runId
   const title = otherPaper ? '其他会话的成果' : another ? '此前的成果' : '成果正文'
-  const review = paper.receiptStatus === 'verified' ? '已复核' : '尚未复核'
+  const review = reviewLabel(paper.receiptStatus)
   return <Sheet tools={<><strong>{title}</strong><Copy key={paper.runId} run={paper} /></>}
     foot={<><span>{review} · 未外发</span><time>{stamp(paper)}</time></>}>
     {another && <button type="button" className="paper-source" onClick={() => open(paper)}>{paper.goal} ↗</button>}

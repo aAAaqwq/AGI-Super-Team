@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { PublicRunEvent, RunView } from '@ast/contracts/service'
 import type { Client } from '../../transport/client'
+import { RunReceipt } from './RunReceipt'
 import { stamp, statusLabel } from '../inbox/reading'
 
 const stages = { running: '执行中', succeeded: '已完成', failed: '未完成', timed_out: '超时', cancelled: '已取消', skipped: '已跳过' }
@@ -49,6 +50,7 @@ export function Progress({ run, client }: { run: RunView; client: Client }) {
   }, [client, run.runId, run.status])
   return <><p className="progress-owner">{run.agent ?? '负责人'} · {statusLabel(run)}</p>
     <small>{run.modelLabel}</small>
+    <RunReceipt run={run} client={client} />
     {offline && <p role="status">进度暂不可用（S01）</p>}
     <ol aria-label="本轮事件">{events.map(event => <li key={event.seq}>
       <strong>{eventLine(event)}</strong><time>{stamp({ ...run, startedAt: event.at })}</time>

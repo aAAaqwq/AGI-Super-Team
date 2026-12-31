@@ -1,0 +1,10 @@
+.run-receipt { margin-top: 12px; }
+.run-receipt > button { min-height: 44px; }
+.run-receipt section { margin-block: 4px 18px; padding: 16px; background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius); overflow-wrap: anywhere; }
+.run-receipt h3 { font: 600 17px/1.5 var(--display); margin: 0 0 14px; }
+.run-receipt dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px 14px; padding-block: 14px; border-block: 1px solid var(--line); font-size: 14px; }
+.run-receipt dt { color: var(--muted); }
+.run-receipt dd { margin: 0; font-variant-numeric: tabular-nums; }
+.run-receipt code { display: block; padding-top: 6px; font-size: 12px; user-select: all; }
+.run-receipt [role=alert] { color: var(--ink); }
+.run-receipt [role=alert] button { text-decoration: underline; }
