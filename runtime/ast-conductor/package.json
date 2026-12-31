@@ -12,6 +12,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p apps/web/tsconfig.json && tsc --noEmit -p apps/desktop/tsconfig.json",
     "build:workbench": "pnpm --filter @ast/workbench build && node scripts/build-workbench.mjs",
+    "dev:managed": "pnpm --filter @ast/workbench build && tsx scripts/managed-preview.ts",
     "test:workbench": "tsx scripts/verify-workbench.ts",
     "test:desktop": "tsx scripts/verify-desktop.ts",
     "pack:desktop": "pnpm build:workbench && pnpm --filter ast-desktop exec electron-builder --mac dmg --arm64 --publish never",

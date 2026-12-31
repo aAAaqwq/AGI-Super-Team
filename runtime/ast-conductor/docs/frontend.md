@@ -16,6 +16,12 @@ pnpm test:desktop         # 临时数据目录、随机占位凭据；需允许 
 
 本地预览包：`CSC_IDENTITY_AUTO_DISCOVERY=false pnpm pack:desktop`（仅 ad-hoc 签名，不公证、不发布）。`node scripts/check-desktop.mjs` 校验应用和运行时资源。不要把本地包当作正式发行版。
 
+### 受管浏览器验收（本机、模拟模型）
+
+首次完成 `pnpm install --frozen-lockfile` 后，在 `runtime/ast-conductor/` 的交互终端执行 `pnpm dev:managed`。它只构建当前 Web 客户端，随机回环端口提供真实 Runtime Service 与 Conductor，不需要 Electron、供应商凭据或安装包。macOS 会打开默认浏览器，其他环境访问终端给出的本机 URL。用该终端的单次配对码连接（3 分钟内有效），回车可换码；不要分享终端内容。认证失效后重新配对。
+
+页面标明「受管验收 · 模拟模型」，适合核对提交、事件、取消、会话和回执，不能证明真实推理。工作区是临时目录，正常 Ctrl+C 退出即清理；只使用测试文本。断线不会切换到示例空间。修改源码后重新运行命令获取新构建。CI 用 `pnpm --filter @ast/workbench build` 和 `pnpm test:workbench` 自动验证同一服务入口；它不读取个人模型配置。Vite 热更新仍用于下面的独立示例。
+
 ## 签阅室前端演练
 
 工作台入口和演练入口使用同一套 `Room`、会话阅读顺序、成果纸面和常驻编辑器。常规构建只从 `apps/web/src/main.tsx` 进入，桌面和浏览器均使用服务返回的记录：按 `chatId` 整理可见历史，按 `runId` 定位一次执行，失败时标明其他正文的来源。任务详情展示该轮公开事件，离开页面只取消订阅。
