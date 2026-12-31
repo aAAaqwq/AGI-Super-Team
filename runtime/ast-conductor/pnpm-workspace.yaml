@@ -1,5 +1,8 @@
 packages:
   - "packages/*"
+  - "apps/*"
 
 allowBuilds:
   esbuild: true
+  # The macOS preview does not use Squirrel's Windows 7-Zip setup.
+  electron-winstaller: false

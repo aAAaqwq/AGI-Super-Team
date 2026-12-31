@@ -19,7 +19,7 @@ AST Conductor 是 AGI-Super-Team 的 Agent-Team 编排运行时：**AST 主导�
 ┌──────────────────────────────────────────────────────────────┐
 │ 展示面 (Presentation)                                        │
 │   packages/cli  (Ink 8 + React 19 终端 UI / 命令)            │
-│   [未来] packages/ui（dsh Web 客户端插件，当前未实现）         │
+│   apps/web + apps/desktop → packages/runtime-service (Preview)│
 └───────────────────────────────┬──────────────────────────────┘
                                 │ Client API (Conductor)
 ┌───────────────────────────────▼──────────────────────────────┐
@@ -69,7 +69,8 @@ AST Conductor 是 AGI-Super-Team 的 Agent-Team 编排运行时：**AST 主导�
 | `@ast/executors` | `@ast/contracts`、`@ast/runtime-dsh` | `ExecutorAdapter` 接口 + `MockExecutor` + `DshExecutor`；不含业务规则。 |
 | `@ast/conductor` | `@ast/contracts`、`@ast/memory`、`@ast/executors` | 控制面；核心入口不直接 import `node:sqlite`（SQLite 接线在可选子路径 `@ast/conductor/memory-sqlite`）。 |
 | `@ast/cli` | `@ast/conductor`、`@ast/contracts`、`@ast/executors`、`@ast/runtime-dsh`、`ink`、`react` | 薄客户端 + 依赖装配（选择 mock/dsh、审批桥、run/session 路径）；业务判定留在 contracts/conductor；不直接 import `@ast/memory` 或 `node:sqlite`。 |
-| `packages/ui`（未来） | — | **当前不存在**；v1 不做 Web/Electron，见 [`docs/frontend.md`](./frontend.md)。 |
+| `@ast/runtime-service` | contracts、conductor、executors、runtime-dsh、Fastify | 工作台本机宿主；复用 Conductor，预览模式仅走受限文本通道，不加载上图中的 dsh 工具进程。 |
+| `apps/web`、`apps/desktop` | React + Vite、Electron | 桌面端加载同一份 Web，渲染端只依赖 `@ast/contracts/service` 公开契约，不读私有运行数据。见[前端说明](./frontend.md)。 |
 
 硬边界：
 
@@ -380,13 +381,13 @@ executeDecision(input)（ast_delegate 复用；无路由头）
 
 ## 11. 已知边界与未完成项
 
-- `pnpm build` / `pnpm lint` 仍是显式占位（exit 1），未实现构建/打包与 lint；CI 不把它们当作通过项。
+- `pnpm build` 构建 CLI，`pnpm build:workbench` 单独构建工作台；`pnpm lint` 仍为占位（exit 1）。
 - 真实 OpenAI 兼容中转 live run（新 CEO `chatTurn` 会话 / canary live）未验证；需用户批准模型与成本上限。当前证据均为 mock/本地探针。
 - `ast run` live 路径未注入 `PolicyGuard` 且未构造 approvalHandler；策略下限仍由 manifest、SkillBinder、TaskPacket 校验与 dsh hooks 执行，但 conductor 层的提前校验与审批桥仅在 `ast chat` live / 测试路径具备。
 - 回执 `verified` 推导已实现（依赖结构化 Governor 证据与全部 verification checks）；但 canary 的真实中转 live 路径未验证；`ast run` / canary mock 路径已覆盖（CEO `chatTurn` → `ast_delegate` → Governor 复核 → 子 run `verified` 回执）。
 - `ast doctor --init-profile` 为保留参数（未实现、不写文件）；真实 dsh session 会在 per-chat / 临时隔离 `DSH_HOME` 内自动 `initProfile`。
 - `ast doctor` 只读检查；若 `~/.dsh` 不存在或 dsh 版本不符会给出警告/错误，不自动安装或改 profile。
-- 当前没有 `packages/ui`，没有 Web/Electron/桌面打包；见 `docs/frontend.md`。
+- 工作台仅为本机文本预览，不等同于 CLI 的 dsh 执行能力，也不是经过公证的正式安装包。
 - `.ast/overrides/cordis.patch.yml`、`skills.extraRoots` 扫描、`memory.knowledgeRoots` / L4 检索器尚未实现。
 - specialist（92 个）已生成 `ast-<id>` 叶子 preset，可由所属 manager 通过 `tool-subagent` 调用，并在 `buildRolePrompt` 中看到团队段；其 skill 白名单为空，persona 仅来自 manifest 字段（不含 AGI 源文件全文），且仍不进入 `manifest.roles` / `roster`。
 - dsh 0.3.0-rc.4 是 developer preview；升级需重跑契约/集成测试并更新 ADR 与 `DSH_EXPECTED_VERSION`。

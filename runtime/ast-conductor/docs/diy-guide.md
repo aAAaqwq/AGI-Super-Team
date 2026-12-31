@@ -38,7 +38,7 @@
   "version": 1,
   "contract": {
     "source": "agi-super-team",
-    "ref": "26deb0262d3642dc69852066aca1d128c016dbe4"
+    "ref": "20e853f9df0e104273b1450d1d71f8d20b876287"
   },
   "execution": {
     "executor": "dsh",
@@ -212,11 +212,10 @@ pnpm ast run "梳理内部技术文档结构并给出技术方案" \
 pnpm demo:ast-run
 ```
 
-预期要点（当前 manifest：AGI commit `26deb0262d3642dc69852066aca1d128c016dbe4`）：
+预期要点（使用时将示例的 `contract.ref` 对齐到 [manifest](../packages/contracts/generated/runtime-manifest.json) 的 `source.commit`）：
 
-- canonical：roles 14 / skills 883，`contract_hash=f504c07577c7…`。
-- effective（project overlay）：roles 15 / skills 884，`contract_hash=0baec99ea65b…`，`overlay_hash=6d3d5b0b52ae…`。
-- ceo 白名单 15（14 canonical + 1 本地），cto 14；demo 回执 `skills_invoked=28`。
+- canonical：roles 14 / skills 883；effective（project overlay）：roles 15 / skills 884。
+- `pnpm demo:ast-run` 的 `contract_hash` 为 effective 哈希。单次 CEO mock 对话的回执为 `pending`，`skills_invoked: 0`，不是白名单长度。
 - `ast doctor` 可能因缺少模型配置或 dsh 版本/`~/.dsh` profile 返回非零退出或警告；overlay 检查本身应为 `ok`。
 
 ## 7. 示例：`examples/diy-plugin`

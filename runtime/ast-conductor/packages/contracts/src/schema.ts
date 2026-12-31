@@ -1,4 +1,5 @@
 import { z } from 'zod/v4'
+import { ReceiptStatusSchema } from './receipt-status.js'
 import { SAFE_RELATIVE_PATH_PATTERN, SHA256_HEX_RE } from './hash.js'
 
 /**
@@ -334,7 +335,7 @@ export const TaskPacketSchema = z.strictObject({
 // receipt
 // ---------------------------------------------------------------------------
 
-export const ReceiptStatusSchema = z.enum(['verified', 'pending', 'failed'])
+export { ReceiptStatusSchema }
 
 export const ReceiptSkillRefSchema = z.strictObject({
   skill_id: SkillIdSchema,

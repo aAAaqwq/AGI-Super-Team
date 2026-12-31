@@ -1,8 +1,36 @@
-# 前端规划（v1 不做，仅预留）
+# AST Workbench Preview · 桌面端与本机 Web
 
-> 状态：**设计预留，未实现**。当前仓库没有 `packages/ui`、没有 Web/Electron 应用、没有 UI 构建脚本或前端测试；`ast --help` 中的 `ui.panels` 配置与 `docs/frontend.md` 一样只是接口占位。请勿将本文描述当作已有功能。
+工作台与 CLI 独立构建、独立版本。当前预览限 macOS ARM64、本机单用户、纯文本交办。可查看任务与成果、继续交办、取消和配对浏览器。继续交办沿用会话 ID，模型请求只含本轮输入。任务完成不代表已复核或已外发。
 
-## 1. v1 边界
+## 本地验证
+
+从 `runtime/ast-conductor/` 执行，使用 Node 26.15.1 和 pnpm 11.7.0。开发机需有 Electron 二进制和 Playwright Chromium（已有兼容浏览器可设置 `AST_TEST_BROWSER` 为可执行文件绝对路径）。
+
+```bash
+pnpm install --frozen-lockfile
+pnpm --filter ast-desktop exec install-electron  # 首次桌面构建，使用锁定版本自带的安装命令
+pnpm build:workbench
+pnpm test:workbench       # 两个浏览器上下文、真实本地服务、模拟模型
+pnpm test:desktop         # 临时用户目录、占位配置，不发模型请求
+```
+
+本地预览包：`CSC_IDENTITY_AUTO_DISCOVERY=false pnpm pack:desktop`（仅 ad-hoc 签名，不公证、不发布）。`node scripts/check-desktop.mjs` 校验应用和运行时资源。不要把本地包当作正式发行版。
+
+## 运行与数据范围
+
+- `apps/desktop` 启动独立 Node 进程，`packages/runtime-service` 在 `127.0.0.1` 随机端口提供同一份 `apps/web` 构建与 HTTP/SSE。桌面关闭窗口并不退出服务；退出应用才停止。不是操作系统常驻服务。
+- 在桌面设置中输入可信的 HTTPS 模型接口、模型名和本次运行的 Key。进入工作台仅校验配置格式；交办才会将文本发给所选供应商，可能产生费用。任务、正文和回执保存在本机。不要在任务文本中填写密钥。
+- 桌面端可生成一次性配对码并撤销浏览器连接。配对后浏览器可查看工作空间中的任务和成果、交办与取消。凭据只在内存中，不经 URL 传递。
+- Web 只消费 `@ast/contracts/service` 的公开投影。任务经 `Conductor.chatTurn` 执行，工作台不启动真实 dsh 工具、MCP、电脑控制或角色委派。CLI 共享 `@ast/conductor/sessions` 的文件格式，仍在自己的进程中执行，不与工作台并写。
+- 山景图 `apps/web/src/styles/ridge.webp`：取自 [Unsplash](https://images.unsplash.com/photo-1469474968028-56623f02e42e)（2026-12-30），转为 WebP，遵循 [Unsplash License](https://unsplash.com/license)。
+
+---
+
+## 早期 CLI 设计记录（非工作台现状）
+
+以下是桌面预览之前的方案，保留以说明候选面板和历史取舍。插件路线、打包设想和待办不代表当前实现或发布承诺。
+
+### 1. CLI v1 边界
 
 v1 的唯一展示面是 CLI（`packages/cli`）：
 
@@ -18,7 +46,7 @@ v1 的唯一展示面是 CLI（`packages/cli`）：
 - 不提供 HTTP/WebSocket server；CLI 与 conductor 同进程。
 - `.ast/config.json` 的 `ui.panels` 只是 `ProjectConfigSchema` 的声明枚举（`org` / `skills` / `runs` / `memory` / `reviews` / `receipts`），当前没有消费方。
 
-## 2. 未来前端的目标
+### 2. 未来前端的目标
 
 目标是复用 dsh 的客户端 UI 插件体系（`dsh-client-ui-*` 的 Slot/Factory 与共享 React 模块），在 AST Conductor 的 Client API 之上提供六个只读/复核视图，而不是再写一套状态与业务逻辑：
 
@@ -31,7 +59,7 @@ v1 的唯一展示面是 CLI（`packages/cli`）：
 | **复核 reviews** | `proposeDiff()` / `approveDiff()` / `rejectDiff()`；`ApprovalBroker` 的审批记录 | 查看 canonical/vault 待审 unified diff、输入 reviewer/reason 做决定；不可逆动作人工审批 | 决定只写审计（`applied:false, written:false`）；hard gate 不可绕过；审批超时/关闭按拒绝。 |
 | **回执 receipts** | `getReceipt(runId)`、`ast receipts show --json` | 查看 contract_hash/policy_hash/agents/skills/artifacts/evidence/approvals/status | 只读；`verified` 由 conductor 的结构化 Governor 证据链推导，UI 不得自行标记。 |
 
-## 3. 技术形态与选型（待评估后定）
+### 3. 技术形态与选型（历史候选）
 
 候选方案（记录方向，尚未做 PoC 决策）：
 
@@ -46,14 +74,14 @@ v1 的唯一展示面是 CLI（`packages/cli`）：
   - 会话/运行状态在 UI 侧只做视图缓存；事实源仍是 RunStore（L2）与 SQLite（L3）；前端不得直接读写 `.ast/memory/ast.sqlite`、`runs/` 或 dsh 内部文件。
 - **图形可视化**：组织图/任务 DAG/记忆来源图可评估 `@xyflow/react`（SPEC 预留）；需要先有稳定的 org/hierarchy 与 wave 数据形状，避免把布局逻辑耦合进界面。
 
-## 4. 与现有 CLI/协议的关系
+### 4. 与现有 CLI/协议的关系
 
 - `ast chat` 已实现的事件流与斜杠命令（`/route`、`/team`、`/skills`、`/memory`、`/receipt`、`/help`、`/quit`）是未来 UI 面板的行为基线；UI 不新增第二套判定逻辑。
 - 审批：CLI 的 `ApprovalBroker` 已定义 `ApprovalPromptView` / `ApprovalPromptHandler` / `ApprovalRecord`，未来 UI 只需实现同一 handler 接口（弹窗 y/n + 超时/取消），记录格式不变，`mergeApprovalsIntoReceipt` 继续复用。
 - 错误展示：继续遵守「人话 + `AST_*` 编号」；堆栈与诊断细节放折叠诊断面板/日志，不上主界面。
 - 用户面文案遵循项目 `ui-copy-contract` 约束（只保留决定、事实、失败动作）。
 
-## 5. 进入实现前的前置条件
+### 5. 进入实现前的前置条件
 
 1. dsh 客户端插件 API（Slot/Factory/RPC）与面板生命周期做独立 spike，记录 ADR；不满足则评估独立 Web + 本地 RPC 桥。
 2. 收敛稳定 Conductor Client API 契约（事件类型、审批、memory review、receipt 状态），补契约测试；避免 UI 直接依赖内部 store 形状。
@@ -61,7 +89,7 @@ v1 的唯一展示面是 CLI（`packages/cli`）：
 4. 补 Playwright 视觉与交互测试、键盘可达性、明暗主题与 320/768/1024/1440 断点验证后，才把 UI 计入交付。
 5. 回执 `verified` 推导与 canary 证据链已在 mock 路径落地（`pnpm canary --mock`）；live 真实中转仍未验证。UI 只展示结果，不在前端伪造状态。
 
-## 6. 明确不在前端职责内
+### 6. 明确不在前端职责内
 
 - 路由/选人/权限/策略判定（唯一源在 contracts/conductor）。
 - 直接启动 dsh 子进程或读取其会话日志。

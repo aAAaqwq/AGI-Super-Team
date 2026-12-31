@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -31,8 +31,8 @@ import {
   PROFILE_NAME,
   checkProfile,
   initProfile,
-  probeDsh,
 } from '../../packages/runtime-dsh/src/profile.js'
+import { dshLlmSpecifier, findTestDsh } from '../helpers/dsh-install.js'
 
 const runtimeRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const manifestPath = join(runtimeRoot, 'packages', 'contracts', 'generated', 'runtime-manifest.json')
@@ -546,35 +546,7 @@ describe('assertDelegationAllowed enforcement', () => {
   })
 })
 
-function findDeepseekAiDir(bin: string): string | null {
-  const candidates = [
-    resolve(dirname(bin), '..', '@deepseek-ai'),
-    resolve(dirname(bin), '..', 'node_modules', '@deepseek-ai'),
-    '/tmp/dsh-spike/app/node_modules/@deepseek-ai',
-  ]
-  for (const dir of candidates) {
-    if (existsSync(join(dir, 'dsh-llm'))) return dir
-  }
-  return null
-}
-
-function findRealDsh(): { bin: string; deepseekAiDir: string | null } | null {
-  const candidates: string[] = []
-  const fromEnv = process.env.DSH_BIN?.trim()
-  if (fromEnv !== undefined && fromEnv.length > 0) candidates.push(fromEnv)
-  const spikeBin = '/tmp/dsh-spike/app/node_modules/.bin/dsh'
-  if (existsSync(spikeBin)) candidates.push(spikeBin)
-  candidates.push('dsh')
-  for (const bin of candidates) {
-    if (bin !== 'dsh' && !existsSync(bin)) continue
-    const probed = probeDsh({ dshBin: bin })
-    if (probed.ok) return { bin, deepseekAiDir: findDeepseekAiDir(bin) }
-  }
-  console.warn(`[subagent.test] 跳过真实 dsh 验证：未找到 ${'0.3.0-rc.4'}（设置 DSH_BIN 或准备 /tmp/dsh-spike/app/node_modules/.bin/dsh）`)
-  return null
-}
-
-const realDsh = findRealDsh()
+const realDsh = findTestDsh()
 
 function runDsh(bin: string, args: string[], dshHome: string, cwd: string) {
   return spawnSync(bin, ['--profile', PROFILE_NAME, ...args], {
@@ -626,14 +598,14 @@ describe('real dsh dump-config validation', () => {
       writeFileSync(join(webDir, 'package.json'), webPackage, 'utf8')
       writeFileSync(join(webDir, 'cordis.patch.yml'), webPatch, 'utf8')
 
-      const init = initProfile({ dshHome, dshBin: realDsh.bin, runtimePackageDir })
+      const init = initProfile({ dshHome, dshBin: realDsh, runtimePackageDir })
       expect(init.ok).toBe(true)
       expect(init.issues).toEqual([])
       expect(readFileSync(join(webDir, 'package.json'), 'utf8')).toBe(webPackage)
       expect(readFileSync(join(webDir, 'cordis.patch.yml'), 'utf8')).toBe(webPatch)
-      expect(checkProfile({ dshHome, dshBin: realDsh.bin, runtimePackageDir }).ok).toBe(true)
+      expect(checkProfile({ dshHome, dshBin: realDsh, runtimePackageDir }).ok).toBe(true)
 
-      const dumped = runDsh(realDsh.bin, ['--dump-config'], dshHome, workspace)
+      const dumped = runDsh(realDsh, ['--dump-config'], dshHome, workspace)
       expect(dumped.status, dumped.stderr).toBe(0)
       const config = dumped.stdout
       expect(config).toContain('default: ast-ceo')
@@ -688,7 +660,7 @@ describe('real dsh dump-config validation', () => {
       // Per-role launch patch selects the role default without losing delegation config.
       const ctoPatch = join(root, 'role-default-cto.patch.yml')
       writeFileSync(ctoPatch, `- id: agent-preset-registry\n  config:\n    default: ast-cto\n`, 'utf8')
-      const roleDump = runDsh(realDsh.bin, ['--patch', ctoPatch, '--dump-config'], dshHome, workspace)
+      const roleDump = runDsh(realDsh, ['--patch', ctoPatch, '--dump-config'], dshHome, workspace)
       expect(roleDump.status, roleDump.stderr).toBe(0)
       expect(roleDump.stdout).toContain('default: ast-cto')
       expect(roleDump.stdout).toContain(SUBAGENT_TOOL_PACKAGE)
@@ -704,7 +676,7 @@ describe('real dsh dump-config validation', () => {
         }),
         'utf8',
       )
-      const mcpDump = runDsh(realDsh.bin, ['--patch', mcpPatch, '--dump-config'], dshHome, workspace)
+      const mcpDump = runDsh(realDsh, ['--patch', mcpPatch, '--dump-config'], dshHome, workspace)
       expect(mcpDump.status, mcpDump.stderr).toBe(0)
       const mcpSections = presetSections(mcpDump.stdout)
       const mcpCeo = mcpSections.get('ceo') ?? ''
@@ -722,7 +694,7 @@ describe('real dsh dump-config validation', () => {
       // The web sentinel and profile remain intact after the dumps.
       expect(readFileSync(join(webDir, 'package.json'), 'utf8')).toBe(webPackage)
       expect(readFileSync(join(webDir, 'cordis.patch.yml'), 'utf8')).toBe(webPatch)
-      expect(checkProfile({ dshHome, dshBin: realDsh.bin, runtimePackageDir }).ok).toBe(true)
+      expect(checkProfile({ dshHome, dshBin: realDsh, runtimePackageDir }).ok).toBe(true)
       expect(existsSync(join(dshHome, 'profiles', PROFILE_NAME, 'package.json'))).toBe(true)
     },
   )
@@ -757,8 +729,8 @@ interface MockDelegationScenarioResult {
   readonly events: readonly MockRequestLog[]
 }
 
-const MOCK_DELEGATION_PLUGIN_SOURCE = `import { appendFileSync } from 'node:fs';
-import { LlmAdapter } from '@deepseek-ai/dsh-llm';
+const mockDelegationPluginSource = (bin: string) => `import { appendFileSync } from 'node:fs';
+import { LlmAdapter } from ${dshLlmSpecifier(bin)};
 export const name = 'ast-subagent-mock';
 export const inject = ['llm'];
 export function apply(ctx, config = {}) {
@@ -842,22 +814,15 @@ function runMockDelegationScenario(
   if (realDsh === null) {
     throw new Error('real dsh + @deepseek-ai/dsh-llm are required for mock runtime scenarios')
   }
-  const dsh = realDsh
-  const deepseekAiDir = dsh.deepseekAiDir
-  if (deepseekAiDir === null) {
-    throw new Error('@deepseek-ai/dsh-llm is required for mock runtime scenarios')
-  }
   const root = tempRoot('ast-subagent-runtime-')
   const dshHome = join(root, 'dsh-home')
   const workspace = join(root, 'workspace')
   mkdirSync(workspace, { recursive: true })
-  mkdirSync(join(root, 'node_modules'), { recursive: true })
-  symlinkSync(deepseekAiDir, join(root, 'node_modules', '@deepseek-ai'), 'dir')
   const pluginPath = join(root, 'mock-plugin.mjs')
-  writeFileSync(pluginPath, MOCK_DELEGATION_PLUGIN_SOURCE, 'utf8')
+  writeFileSync(pluginPath, mockDelegationPluginSource(realDsh), 'utf8')
   const eventsFile = join(root, 'events.jsonl')
 
-  const init = initProfile({ dshHome, dshBin: dsh.bin, runtimePackageDir })
+  const init = initProfile({ dshHome, dshBin: realDsh, runtimePackageDir })
   if (!init.ok) {
     return Promise.reject(new Error(`profile init failed: ${JSON.stringify(init.issues)}`))
   }
@@ -882,7 +847,7 @@ function runMockDelegationScenario(
   writeFileSync(join(profileDir, 'cordis.patch.yml'), `${patchLines.join('\n')}\n`, 'utf8')
 
   return new Promise((resolvePromise) => {
-    const child = spawn(dsh.bin, ['--profile', PROFILE_NAME], {
+    const child = spawn(realDsh, ['--profile', PROFILE_NAME], {
       cwd: workspace,
       env: {
         ...process.env,
@@ -951,7 +916,7 @@ function runMockDelegationScenario(
 }
 
 describe('real dsh subagent runtime with mock LLM (no real model calls)', () => {
-  it.skipIf(realDsh === null || realDsh.deepseekAiDir === null)(
+  it.skipIf(realDsh === null)(
     'removes native subagent from the coordinator preset and keeps the manager -> PE chain',
     async () => {
       const ceoResult = await runMockDelegationScenario(
@@ -984,7 +949,7 @@ describe('real dsh subagent runtime with mock LLM (no real model calls)', () => 
     60000,
   )
 
-  it.skipIf(realDsh === null || realDsh.deepseekAiDir === null)(
+  it.skipIf(realDsh === null)(
     'rejects out-of-whitelist agent_preset and depth beyond maxDepth 0 in dsh itself',
     async () => {
       const badWhitelist = await runMockDelegationScenario({ defaultPreset: 'ast-cto', script: 'bad' }, 'root-bad')

@@ -1,11 +1,12 @@
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import readline from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
-import { DSH_EXPECTED_VERSION, PROFILE_NAME, initProfile, probeDsh } from '../../packages/runtime-dsh/src/profile.js'
+import { PROFILE_NAME, initProfile } from '../../packages/runtime-dsh/src/profile.js'
+import { dshLlmSpecifier, findTestDsh } from '../helpers/dsh-install.js'
 
 const runtimeRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const runtimePackageDir = join(runtimeRoot, 'packages', 'runtime-dsh')
@@ -39,31 +40,13 @@ function tempRoot(prefix = 'ast-skill-dsh-'): string {
   return dir
 }
 
-function findRealDsh(): { bin: string; version: string } | null {
-  const candidates: string[] = []
-  const fromEnv = process.env.DSH_BIN?.trim()
-  if (fromEnv !== undefined && fromEnv.length > 0) candidates.push(fromEnv)
-  const spikeBin = '/tmp/dsh-spike/app/node_modules/.bin/dsh'
-  if (existsSync(spikeBin)) candidates.push(spikeBin)
-  candidates.push('dsh')
-  for (const bin of candidates) {
-    if (bin !== 'dsh' && !existsSync(bin)) continue
-    const probed = probeDsh({ dshBin: bin })
-    if (probed.ok && probed.version !== null) return { bin, version: probed.version }
-  }
-  console.warn(
-    `[skill-provider-dsh.test] 跳过真实 dsh 测试：未找到可用的 dsh (${DSH_EXPECTED_VERSION})，设置 DSH_BIN 或准备 /tmp/dsh-spike/app/node_modules/.bin/dsh`,
-  )
-  return null
-}
-
-const realDsh = findRealDsh()
+const realDsh = findTestDsh()
 
 // Observer plugin mounted outside the preset scope: registers a mock LLM
 // adapter (no network) and records every request + selects ast-governor for
 // governor sessions to prove preset-scope provider isolation.
-const OBSERVER_SOURCE = `import { appendFileSync } from 'node:fs'
-import { LlmAdapter } from '@deepseek-ai/dsh-llm'
+const observerSource = (bin: string) => `import { appendFileSync } from 'node:fs'
+import { LlmAdapter } from ${dshLlmSpecifier(bin)}
 
 export const name = 'ast-skill-test-observer'
 export const inject = ['llm']
@@ -301,23 +284,19 @@ describe.skipIf(realDsh === null)('skill provider with real dsh preset scopes (T
     writeSkill(join(workspace, '.dsh', 'skills', 'project-dsh-decoy-skill'), 'project-dsh-decoy-skill')
     mkdirSync(join(workspace, '.git'), { recursive: true })
 
-    const init = initProfile({ dshHome, dshBin: realDsh.bin, runtimePackageDir })
+    const init = initProfile({ dshHome, dshBin: realDsh, runtimePackageDir })
     expect(init.ok).toBe(true)
     expect(init.issues).toEqual([])
 
-    // Build the observer plugin in a dir whose node_modules points at the dsh install.
     const pluginDir = join(root, 'observer-plugin')
     mkdirSync(pluginDir, { recursive: true })
-    const dshBinReal = existsSync(realDsh.bin) ? realpathSync(realDsh.bin) : realDsh.bin
-    const dshNodeModules = resolve(dirname(dshBinReal), '..', '..', '..')
-    symlinkSync(dshNodeModules, join(pluginDir, 'node_modules'), 'dir')
     writeFileSync(
       join(pluginDir, 'package.json'),
       JSON.stringify({ name: 'ast-skill-test-observer', private: true, type: 'module', main: 'index.mjs' }, null, 2),
       'utf8',
     )
     const pluginIndex = join(pluginDir, 'index.mjs')
-    writeFileSync(pluginIndex, OBSERVER_SOURCE, 'utf8')
+    writeFileSync(pluginIndex, observerSource(realDsh), 'utf8')
 
     const patchPath = join(init.profileDir, 'cordis.patch.yml')
     // dsh-sdk-app contributes global bundled skill providers (office /
@@ -344,7 +323,7 @@ describe.skipIf(realDsh === null)('skill provider with real dsh preset scopes (T
       'utf8',
     )
 
-    const dumped = spawnSync(process.execPath, [realDsh.bin, '--profile', PROFILE_NAME, '--dump-config'], {
+    const dumped = spawnSync(process.execPath, [realDsh, '--profile', PROFILE_NAME, '--dump-config'], {
       cwd: workspace,
       encoding: 'utf8',
       timeout: 60000,
@@ -355,7 +334,7 @@ describe.skipIf(realDsh === null)('skill provider with real dsh preset scopes (T
     expect(dumped.stdout).toContain('ast-skill-test-observer')
 
     const run = await runSdkScenario({
-      binPath: realDsh.bin,
+      binPath: realDsh,
       profile: PROFILE_NAME,
       home: dshHome,
       agentsHome,

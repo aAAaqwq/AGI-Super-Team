@@ -12,6 +12,11 @@
       "types": "./src/index.ts",
       "import": "./src/index.ts",
       "default": "./src/index.ts"
+    },
+    "./service": {
+      "types": "./src/service/index.ts",
+      "import": "./src/service/index.ts",
+      "default": "./src/service/index.ts"
     }
   },
   "dependencies": {

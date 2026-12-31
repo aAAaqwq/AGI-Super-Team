@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <title>AST · 连接模型</title>
+  <link rel="stylesheet" href="./setup.css">
+  <script src="./setup.js" defer></script>
+</head>
+<body><main>
+  <form>
+    <strong>AST</strong>
+    <h1>连接模型</h1>
+    <p>密钥仅用于本次运行。退出应用后需重新输入。</p>
+    <label for="endpoint">接口地址</label>
+    <input id="endpoint" type="url" autocomplete="off" placeholder="https://…/v1" required>
+    <label for="model">模型名称</label>
+    <input id="model" autocomplete="off" required maxlength="128">
+    <label for="key">API Key</label>
+    <input id="key" type="password" autocomplete="off" required maxlength="4096">
+    <p role="alert" hidden>连接失败，请检查模型设置（D01）</p>
+    <button type="submit">进入工作台</button>
+  </form>
+</main></body></html>

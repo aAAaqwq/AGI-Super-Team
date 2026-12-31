@@ -1,0 +1,39 @@
+appId: local.ast.workbench.preview
+productName: AST Workbench
+electronDist: node_modules/electron/dist
+asar: true
+npmRebuild: false
+directories:
+  output: ../../dist/desktop
+files:
+  - dist/main.cjs
+  - dist/preload.cjs
+  - dist/index.html
+  - dist/setup.css
+  - dist/setup.js
+  - dist/ridge.webp
+extraResources:
+  - from: dist/runtime
+    to: runtime
+mac:
+  category: public.app-category.productivity
+  identity: '-'
+  notarize: false
+  hardenedRuntime: true
+  icon: resources/icon.icns
+  target:
+    - target: dmg
+      arch:
+        - arm64
+dmg:
+  title: AST Workbench Preview
+  artifactName: AST-Workbench-${version}-macOS-${arch}.${ext}
+  sign: false
+  contents:
+    - x: 146
+      y: 170
+    - x: 404
+      y: 170
+      type: link
+      path: /Applications
+publish: null

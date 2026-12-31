@@ -9,6 +9,7 @@
     "./approval": "./src/policy/approval.ts",
     "./memory": "./src/api/memory.ts",
     "./memory-sqlite": "./src/api/memory-sqlite.ts",
+    "./sessions": "./src/sessions/store.ts",
     "./run/store": "./src/run/store.ts"
   },
   "dependencies": {
