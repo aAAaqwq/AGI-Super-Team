@@ -5,6 +5,7 @@ import { ClientAccess } from '../access/clients.js'
 import { createHttp } from '../http/server.js'
 import { openLocal, type Provider } from '../local.js'
 import { ServiceFault } from './owner.js'
+import { ModelDirectory } from '../models/directory.js'
 
 export function createDesktopSession(root: string, resources: string) {
   const access = new ClientAccess(root)
@@ -17,9 +18,9 @@ export function createDesktopSession(root: string, resources: string) {
     if (closing || !active) throw new ServiceFault('AST_SERVICE_UNAVAILABLE', 503)
   }
 
-  async function start(provider: Provider) {
+  async function start(provider: Provider | ModelDirectory) {
     if (closing || active) throw new ServiceFault('AST_SERVICE_BUSY', 409)
-    const desk = openLocal({ root, manifest, provider })
+    const desk = openLocal({ root, manifest, ...(provider instanceof ModelDirectory ? { models: provider } : { provider }) })
     try {
       const app = await createHttp({ access, desk, webRoot: join(resources, 'web') })
       const origin = await app.listen({ host: '127.0.0.1', port: 0 })

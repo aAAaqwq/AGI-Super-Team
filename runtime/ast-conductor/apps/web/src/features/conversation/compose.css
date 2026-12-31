@@ -1,0 +1,30 @@
+.model-actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+.selector { color: var(--accent); font-size: 14px; border: 1px solid var(--line); display: flex; align-items: center; gap: 10px; min-height: 42px; min-width: 0; max-width: 100%; flex: 0 1 auto; padding: 6px 12px; border-radius: var(--radius); }
+.selector span:first-child { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.selector:hover,.selector[aria-expanded=true] { background: var(--hover); }
+.compose { overflow: auto; overscroll-behavior: contain; }
+.compose .reference { margin-top: 16px; font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
+.compose .reference summary { cursor: pointer; }
+.compose .reference p { max-height: 18dvh; overflow: auto; white-space: pre-wrap; }
+.compose:has(.model-menu) textarea { height: clamp(70px, 14dvh, 120px); margin-bottom: 12px; }
+.model-menu { flex: 1 0 100%; min-width: 0; border-top: 1px solid var(--line); padding-top: 10px; display: flex; flex-direction: column; max-height: min(310px, 34dvh); font-size: 14px; }
+.model-options { min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.model-menu input { padding: 9px 12px; margin: 0 0 5px; }
+.model-menu h3,.model-menu p { padding: 8px 10px 4px; margin: 0; font: 500 13px/1.5 var(--ui); color: var(--muted); }
+.model-menu button { text-align: left; padding: 8px 10px; width: 100%; min-height: 40px; border-radius: var(--radius); overflow-wrap: anywhere; }
+.model-menu button[aria-pressed] { display: flex; align-items: baseline; gap: 8px; }
+.model-menu button[aria-pressed] small { margin-left: auto; max-width: 55%; }
+.model-menu button:hover { background: var(--hover); }
+.model-menu button[aria-pressed=true] { color: var(--accent); font-weight: 600; }
+.model-menu button[aria-pressed=true]::before { content: '✓'; }
+.configure { display: flex; border-top: 1px solid var(--line); padding-top: 4px; margin-top: 4px; }
+.configure:only-child { border: 0; padding: 0; margin: 0; }
+.configure button:last-child { text-align: right; }
+@media (max-width: 600px), (max-height: 690px) {
+  .compose { padding: 16px; max-height: calc(100dvh - 24px); }
+  .compose label { margin-top: 12px; }
+  .compose h2 { font-size: 23px; }
+  .compose .model-actions .primary { padding-inline: 12px; }
+  .compose .selector { flex: 1 1 100px; justify-content: space-between; }
+  .compose:has(.model-menu) .reference { display: none; }
+}

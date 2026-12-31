@@ -13,7 +13,8 @@ export const TurnSubmitBodySchema = z.strictObject({
   message: NonBlankStringSchema,
   chatId: IdentifierSchema.optional(),
   role: IdentifierSchema.optional(),
-  model: IdentifierSchema.optional(),
+  model: IdentifierSchema.nullable().optional(),
+  revision: IdentifierSchema.optional(),
 })
 
 export const TurnSubmitMetadataSchema = z.strictObject({
@@ -170,9 +171,15 @@ export const RunViewSchema = RunTicketSchema.extend({
   goal: z.string(), startedAt: z.iso.datetime({ offset: true }),
   status: z.enum(['running', 'succeeded', 'failed', 'cancelled', 'interrupted']),
   receiptStatus: PublicReceiptStatusSchema.nullable(), text: z.string(), error: IdentifierSchema.optional(),
+  selection: IdentifierSchema.nullable(), modelLabel: IdentifierSchema.optional(),
 })
+export const ModelCatalogSchema = z.strictObject({
+  revision: IdentifierSchema, defaultRef: IdentifierSchema.nullable(),
+  choices: z.array(z.strictObject({ ref: IdentifierSchema, provider: IdentifierSchema, model: IdentifierSchema })),
+})
+export type ModelCatalog = z.infer<typeof ModelCatalogSchema>
 export const RunsSchema = z.strictObject({
-  runs: z.array(RunViewSchema), model: z.string(), auditDegraded: z.boolean(), historyIncomplete: z.boolean(),
+  runs: z.array(RunViewSchema), catalog: ModelCatalogSchema, auditDegraded: z.boolean(), historyIncomplete: z.boolean(),
 })
 export const PairResultSchema = z.strictObject({ id: IdentifierSchema, token: IdentifierSchema })
 export type RunView = z.infer<typeof RunViewSchema>

@@ -13,7 +13,7 @@ async function setup() {
   const access = new ClientAccess(root)
   const ticket = { chatId: 'chat-1', runId: 'run-1' }
   const submit = vi.fn(() => ticket)
-  const desk = { submit, model: 'test-model', list: () => [], cancel: vi.fn(),
+  const desk = { submit, catalog: () => ({ revision: '1', choices: [], defaultRef: null }), list: () => [], cancel: vi.fn(),
     snapshot: () => { throw new Error('PRIVATE ERROR /tmp/home') },
     async *stream() { yield { type: 'text' as const, runId: 'run-1', at: new Date().toISOString(),
       seq: 1, role: 'ceo', taskId: 't1', text: 'readable', status: 'running' as const } },

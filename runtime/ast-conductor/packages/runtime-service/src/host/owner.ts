@@ -55,22 +55,34 @@ function intents(db: DatabaseSync) {
     WHERE principal=? AND workspace=? AND intent_key=?`)
   const bind = db.prepare('UPDATE intents SET chat_id=?, run_id=? WHERE id=? AND run_id IS NULL')
   const byRun = db.prepare('SELECT chat_id FROM intents WHERE principal=? AND workspace=? AND run_id=?')
+  function previous({ principal, workspaceId, key, digest }: Intent): Claim | undefined {
+    const row = lookup.get(principal, workspaceId, key)
+    if (!row) return undefined
+    if (row.digest !== digest) throw new ServiceFault('AST_SERVICE_IDEMPOTENCY_CONFLICT', 409)
+    if (typeof row.chat_id !== 'string' || typeof row.run_id !== 'string') {
+      return { kind: 'unresolved', id: String(row.id) }
+    }
+    return { kind: 'existing', id: String(row.id), chatId: row.chat_id, runId: row.run_id }
+  }
   return {
+    previous,
     chatFor(principal: string, workspace: string, runId: string): string {
       const row = byRun.get(principal, workspace, runId)
       if (typeof row?.chat_id !== 'string') throw new ServiceFault('AST_RUN_NOT_FOUND', 404)
       return row.chat_id
     },
-    claim({ principal, workspaceId, key, digest }: Intent, busy = false): Claim {
-      if (busy && !lookup.get(principal, workspaceId, key)) throw new ServiceFault('AST_SERVICE_BUSY', 409)
+    claim(intent: Intent, busy = false): Claim {
+      const { principal, workspaceId, key, digest } = intent
+      if (busy) {
+        const prior = previous(intent)
+        if (prior) return prior
+        throw new ServiceFault('AST_SERVICE_BUSY', 409)
+      }
       const id = randomUUID()
       if (insert.run(id, principal, workspaceId, key, digest).changes === 1) return { kind: 'new', id }
-      const row = lookup.get(principal, workspaceId, key)
-      if (!row || row.digest !== digest) throw new ServiceFault('AST_SERVICE_IDEMPOTENCY_CONFLICT', 409)
-      if (typeof row.chat_id !== 'string' || typeof row.run_id !== 'string') {
-        return { kind: 'unresolved', id: String(row.id) }
-      }
-      return { kind: 'existing', id: String(row.id), chatId: row.chat_id, runId: row.run_id }
+      const prior = previous(intent)
+      if (!prior) throw new ServiceFault('AST_DISPATCH_UNKNOWN', 409)
+      return prior
     },
     attach(id: string, chatId: string, runId: string) {
       if (bind.run(chatId, runId, id).changes !== 1) throw new ServiceFault('AST_SERVICE_INTENT_SEALED', 409)

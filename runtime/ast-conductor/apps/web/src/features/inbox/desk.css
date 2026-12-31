@@ -7,7 +7,7 @@ nav a[aria-current] { border-color: var(--ink); color: var(--ink); font-weight: 
 .actions { justify-self: end; gap: 20px; }
 .actions .outlined { min-height: 38px; padding: 5px 13px; }
 details { position: relative; }
-summary { display: grid; place-items: center; border: 1px solid var(--line); border-radius: 50%; width: 32px; height: 32px; cursor: pointer; }
+.account summary { display: grid; place-items: center; border: 1px solid var(--line); border-radius: 50%; width: 32px; height: 32px; cursor: pointer; }
 summary::-webkit-details-marker { display: none; }
 .menu { display: grid; position: absolute; right: 0; top: 40px; padding: 8px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--paper); box-shadow: 0 15px 30px #18191712; z-index: 2; }
 .menu button { padding: 10px 18px; white-space: nowrap; text-align: left; }

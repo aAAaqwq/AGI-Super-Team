@@ -4,7 +4,7 @@ import { EventSourceParserStream } from 'eventsource-parser/stream'
 const API = '/api/v1'
 
 export class ApiError extends Error {
-  constructor(readonly status: number, readonly id: string) { super(String(status)) }
+  constructor(readonly status: number, readonly id: string, readonly code?: string) { super(String(status)) }
 }
 
 export async function pair(code: string) {
@@ -22,16 +22,16 @@ export function createClient(token: string, expired: () => void) {
     if (!response.ok) {
       const error = await response.json().catch(() => null)
       const id = typeof error?.requestId === 'string' ? error.requestId : `W${response.status}`
-      throw new ApiError(response.status, id)
+      throw new ApiError(response.status, id, typeof error?.error === 'string' ? error.error : undefined)
     }
     return response
   }
   return {
     async list() { return RunsSchema.parse(await (await send('/runs')).json()) },
-    async submit(message: string, key: string, chatId?: string) {
+    async submit(message: string, key: string, choice: { selection: string | null; revision: string }, chatId?: string) {
       const reply = await send('/turns', { method: 'POST', signal: AbortSignal.timeout(15_000), headers: { 'Content-Type': 'application/json',
         'X-Request-ID': crypto.randomUUID(), 'Idempotency-Key': key },
-        body: JSON.stringify({ message, workspaceId: 'default', chatId }) })
+        body: JSON.stringify({ message, workspaceId: 'default', chatId, model: choice.selection, revision: choice.revision }) })
       return RunTicketSchema.parse(await reply.json())
     },
     async cancel(runId: string) {

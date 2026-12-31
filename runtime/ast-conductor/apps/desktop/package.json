@@ -1,6 +1,6 @@
 {
   "name": "ast-desktop",
-  "version": "0.1.0-dev.3",
+  "version": "0.1.0-dev.5",
   "author": "AGI Super Team contributors",
   "description": "AST local workbench for Apple Silicon",
   "private": true,

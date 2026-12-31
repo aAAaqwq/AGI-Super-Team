@@ -78,6 +78,7 @@ export interface ChatGovernorReview {
 }
 
 export interface ChatRunRecord {
+  readonly modelLabel?: string
   readonly runId: string
   readonly goal: string
   readonly mode: ChatMode
@@ -343,6 +344,7 @@ function validateRun(value: unknown, id: string): ChatRunRecord {
     mode,
     startedAt,
     status,
+    ...(isString(value['modelLabel']) ? { modelLabel: value['modelLabel'] } : {}),
     ...(isString(value['agent']) ? { agent: value['agent'] } : {}),
     ...(Array.isArray(value['children'])
       ? { children: validateStringArray(value['children'], id, 'run.children') }
