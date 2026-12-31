@@ -8,6 +8,7 @@
 
 ```bash
 pnpm install --frozen-lockfile
+pnpm --filter ast-desktop exec install-electron  # 首次桌面构建，使用锁定版本自带的安装命令
 pnpm build:workbench
 pnpm test:workbench       # 两个浏览器上下文、真实本地服务、模拟模型
 pnpm test:desktop         # 临时用户目录、占位配置，不发模型请求
