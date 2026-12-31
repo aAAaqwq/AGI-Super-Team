@@ -13,7 +13,7 @@ import type { Workbench } from '../turns/workbench.js'
 interface Dependencies {
   readonly webRoot?: string
   readonly access: ClientAccess
-  readonly desk: Pick<Workbench, 'model' | 'list' | 'submit' | 'snapshot' | 'stream' | 'cancel'>
+  readonly desk: Pick<Workbench, 'catalog' | 'list' | 'submit' | 'snapshot' | 'stream' | 'cancel'>
 }
 
 const api = '/api/v1'
@@ -89,7 +89,7 @@ export async function createHttp({ access, desk, webRoot }: Dependencies) {
   app.get(`${api}/runs`, () => {
     let historyIncomplete = false
     const runs = desk.list(() => { historyIncomplete = true })
-    return { runs, model: desk.model, auditDegraded: access.degraded, historyIncomplete }
+    return { runs, catalog: desk.catalog(), auditDegraded: access.degraded, historyIncomplete }
   })
   app.post(`${api}/turns`, { config: { rateLimit: { max: 12, timeWindow: '1 minute' } } }, (req, reply) => {
     const body = TurnSubmitBodySchema.safeParse(req.body)

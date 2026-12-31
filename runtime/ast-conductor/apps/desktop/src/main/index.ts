@@ -1,37 +1,80 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, session, shell, type IpcMainInvokeEvent } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, safeStorage, session, shell, type IpcMainInvokeEvent } from 'electron'
 import { fork, type ChildProcess } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 const setup = pathToFileURL(join(__dirname, 'index.html')).href
 let main: BrowserWindow | undefined
+let settings: BrowserWindow | undefined
 let child: ChildProcess | undefined
 let origin: string | undefined
-let starting = false
 let quitting = false
+let selected: string | null = null
 
 function authorize(event: IpcMainInvokeEvent, inSetup = false) {
+  const owner = inSetup ? settings : main
   const frame = event.senderFrame
-  if (!main || event.sender !== main.webContents || !frame || frame !== main.webContents.mainFrame) throw new Error('D02')
+  if (!owner || event.sender !== owner.webContents || !frame || frame !== owner.webContents.mainFrame) throw new Error('D02')
   const url = new URL(frame.url)
   url.hash = ''
-  if (inSetup ? url.href !== setup : !origin || url.origin !== origin || url.pathname !== '/') throw new Error('D02')
+  if (inSetup ? url.href !== setup : !origin || url.href !== `${origin}/`) throw new Error('D02')
+}
+
+function createWindow(parent?: BrowserWindow) {
+  const size = parent ? { parent, modal: true, width: 640, height: 770, minWidth: 480 } : { width: 1320, height: 860, minWidth: 640 }
+  const window = new BrowserWindow({ ...size, minHeight: 560, title: 'AST', backgroundColor: '#fbfbf8', show: false,
+    webPreferences: { sandbox: true, nodeIntegration: false, contextIsolation: true,
+      webSecurity: true, preload: join(__dirname, 'preload.cjs') },
+  })
+  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  window.webContents.on('will-navigate', event => event.preventDefault())
+  window.once('ready-to-show', () => window.show())
+  return window
 }
 
 function show() {
   if (main) { main.show(); main.focus(); return }
-  const window = new BrowserWindow({ width: 1320, height: 860, minWidth: 640, minHeight: 600,
-    title: 'AST', backgroundColor: '#fbfbf8', show: false,
-    webPreferences: { sandbox: true, nodeIntegration: false, contextIsolation: true,
-      webSecurity: true, preload: join(__dirname, 'preload.cjs') },
-  })
+  if (!origin) return
+  const window = createWindow()
   main = window
-  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
-  window.webContents.on('will-navigate', event => event.preventDefault())
-  window.once('ready-to-show', () => window.show())
   window.once('closed', () => { main = undefined })
-  void window.loadURL(origin ?? setup)
+  void window.loadURL(origin).catch(fatal)
+}
+
+function showSettings(add: boolean) {
+  if (settings || !main) throw new Error('D02')
+  const window = createWindow(main)
+  settings = window
+  selected = null
+  return new Promise<string | null>((resolve, reject) => {
+    window.once('closed', () => {
+      settings = undefined
+      resolve(selected)
+      selected = null
+    })
+    void window.loadURL(add ? `${setup}#add` : setup).catch(() => {
+      reject(new Error('D01'))
+      if (!window.isDestroyed()) window.close()
+    })
+  })
+}
+
+type Message = { kind: string; id: string; data?: unknown; error?: string }
+async function protect(worker: ChildProcess, message: Message) {
+  let data: string | undefined
+  try {
+    if (typeof message.data !== 'string' || process.platform !== 'darwin' || !await safeStorage.isAsyncEncryptionAvailable()) {
+      throw new Error('D05')
+    }
+    if (message.kind === 'seal') data = (await safeStorage.encryptStringAsync(message.data)).toString('base64')
+    else data = (await safeStorage.decryptStringAsync(Buffer.from(message.data, 'base64'))).result
+  } catch {
+    // No cleartext fallback when Keychain is locked or access was declined.
+    data = undefined
+  }
+  if (worker === child && worker.connected) worker.send({ kind: 'vault-result', id: message.id, data }, err => { if (err && !quitting) fatal() })
 }
 
 function launch() {
@@ -43,69 +86,67 @@ function launch() {
     stdio: ['ignore', 'ignore', 'ignore', 'ipc'], detached: true,
   })
   child = worker
+  worker.on('message', (message: Message) => {
+    if (message.kind === 'seal' || message.kind === 'open') void protect(worker, message)
+  })
   const disconnected = () => {
     if (worker !== child) return
     child = undefined
     origin = undefined
     if (quitting) app.quit()
-    else if (!starting && main) void main.loadURL(setup)
+    else fatal()
   }
   worker.once('exit', disconnected)
   worker.once('error', disconnected)
-  return worker
 }
 
-interface Response { kind: string; token?: string; code?: string; origin?: string }
-function exchange(worker: ChildProcess, kind: string, expected: string, provider?: unknown) {
-  return new Promise<Response>((resolve, reject) => {
-    const timer = setTimeout(failed, 15_000)
+function exchange(kind: string, data?: unknown) {
+  const worker = child
+  if (!worker?.connected) throw new Error('D03')
+  const id = randomUUID()
+  return new Promise<Message>((resolve, reject) => {
+    const timer = setTimeout(failed, 30_000)
     function cleanup() {
       clearTimeout(timer)
-      worker.off('message', received)
-      worker.off('exit', failed)
-      worker.off('error', failed)
+      worker?.off('message', received)
+      worker?.off('exit', failed)
+      worker?.off('error', failed)
     }
     function failed() { cleanup(); reject(new Error('D03')) }
-    function received(reply: Response) {
-      if (reply.kind !== expected) return
+    function received(reply: Message) {
+      if (reply.kind !== 'reply' || reply.id !== id) return
       cleanup()
       resolve(reply)
     }
     worker.on('message', received)
     worker.once('exit', failed)
     worker.once('error', failed)
-    worker.send({ kind, provider }, err => { if (err) failed() })
+    worker.send({ kind, data, id }, err => { if (err) failed() })
   })
 }
 
 function register() {
-  ipcMain.handle('setup', async (event, provider: unknown) => {
-    authorize(event, true)
-    if (starting || child || !provider || typeof provider !== 'object') throw new Error('D01')
-    let worker: ChildProcess | undefined
-    starting = true
-    try {
-      worker = launch()
-      const reply = await exchange(worker, 'setup', 'ready', provider)
-      if (!reply.origin || !/^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(reply.origin)) throw new Error('D04')
-      origin = reply.origin
-      await main?.loadURL(origin)
-    } catch {
-      worker?.kill('SIGTERM')
-      throw new Error('D01')
-    } finally { starting = false }
+  ipcMain.handle('show-settings', (event, add: unknown) => {
+    authorize(event)
+    return showSettings(add === true)
   })
+  for (const kind of ['settings', 'manage', 'discover']) {
+    ipcMain.handle(kind, async (event, data: unknown) => {
+      authorize(event, true)
+      const reply = await exchange(kind, data)
+      authorize(event, true)
+      if (kind === 'manage' && reply.data && typeof reply.data === 'object' && 'selected' in reply.data) {
+        selected = typeof reply.data.selected === 'string' ? reply.data.selected : null
+      }
+      return { data: reply.data, error: reply.error }
+    })
+  }
+  ipcMain.handle('done', event => { authorize(event, true); settings?.close() })
   ipcMain.handle('connect', async event => {
     authorize(event)
-    if (!child) throw new Error('D03')
-    return (await exchange(child, 'connect', 'connected')).token
-  })
-  ipcMain.handle('settings', async event => {
-    authorize(event)
-    if (!main || !child) return
-    const result = await dialog.showMessageBox(main, { type: 'question', message: '停止当前任务并重新连接模型？',
-      buttons: ['取消', '停止并设置'], defaultId: 0, cancelId: 0 })
-    if (result.response === 1) child?.send({ kind: 'stop' })
+    const { data } = await exchange('connect')
+    if (typeof data !== 'string') throw new Error('D03')
+    return data
   })
   ipcMain.handle('pair', async event => {
     authorize(event)
@@ -113,15 +154,20 @@ function register() {
     const result = await dialog.showMessageBox(main, { type: 'question', message: '允许本机浏览器查看和交办任务？',
       detail: '一次性配对码将复制到剪贴板，3 分钟内有效。', buttons: ['取消', '复制并打开浏览器'], defaultId: 0, cancelId: 0 })
     if (result.response !== 1 || !child || !origin) return
-    const { code } = await exchange(child, 'pair', 'pairing')
-    if (code && origin) { clipboard.writeText(code); await shell.openExternal(origin) }
+    const { data } = await exchange('pair')
+    if (typeof data === 'string' && origin) { clipboard.writeText(data); await shell.openExternal(origin) }
   })
   ipcMain.handle('revoke', async event => {
     authorize(event)
-    if (!child) return
-    await exchange(child, 'revoke', 'revoked')
+    await exchange('revoke')
     main?.reload()
   })
+}
+
+function fatal() {
+  if (quitting) return
+  dialog.showErrorBox('AST Workbench', '工作台服务无法连接，请重新启动应用（D03）')
+  app.quit()
 }
 
 if (!app.requestSingleInstanceLock()) app.quit()
@@ -135,13 +181,17 @@ else {
     if (quitting) return
     quitting = true
     const owned = child
-    owned.send({ kind: 'stop' })
+    if (owned.connected) owned.send({ kind: 'stop' })
     setTimeout(() => { if (child === owned) owned.kill('SIGKILL') }, 6500).unref()
   })
-  void app.whenReady().then(() => {
+  void app.whenReady().then(async () => {
     session.defaultSession.setPermissionRequestHandler((_wc, _permission, respond) => respond(false))
     session.defaultSession.setPermissionCheckHandler(() => false)
     register()
+    launch()
+    const { data } = await exchange('start')
+    if (typeof data !== 'string' || !/^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(data)) throw new Error('D04')
+    origin = data
     show()
-  })
+  }).catch(fatal)
 }

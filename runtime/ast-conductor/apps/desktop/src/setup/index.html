@@ -4,22 +4,30 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
-  <title>AST · 连接模型</title>
+  <title>AST · 模型与供应商</title>
   <link rel="stylesheet" href="./setup.css">
   <script src="./setup.js" defer></script>
 </head>
 <body><main>
-  <form>
-    <strong>AST</strong>
-    <h1>连接模型</h1>
-    <p>密钥仅用于本次运行。退出应用后需重新输入。</p>
+  <header><strong>AST</strong><button id="done" type="button">完成</button></header>
+  <h1 id="title">模型与供应商</h1>
+  <section id="manager" hidden>
+    <div id="providers"></div>
+    <button id="add" class="outline" type="button">＋ 添加供应商</button>
+  </section>
+  <form hidden autocomplete="off">
+    <div id="switcher" hidden><label for="which">选择供应商</label><select id="which"></select></div>
+    <label for="name">供应商名称</label>
+    <input id="name" placeholder="例如 NewAPI" maxlength="64" required>
     <label for="endpoint">接口地址</label>
-    <input id="endpoint" type="url" autocomplete="off" placeholder="https://…/v1" required>
-    <label for="model">模型名称</label>
-    <input id="model" autocomplete="off" required maxlength="128">
+    <input id="endpoint" type="url" placeholder="https://…/v1" spellcheck="false" required>
     <label for="key">API Key</label>
-    <input id="key" type="password" autocomplete="off" required maxlength="4096">
-    <p role="alert" hidden>连接失败，请检查模型设置（D01）</p>
-    <button type="submit">进入工作台</button>
+    <input id="key" type="password" autocomplete="new-password" placeholder="输入供应商密钥" maxlength="4096" required>
+    <div class="line"><label for="model">模型 ID</label><button type="button" id="discover">获取模型列表</button></div>
+    <input id="model" spellcheck="false" placeholder="多个模型用逗号分隔" maxlength="8192" required>
+    <div id="found" hidden></div>
+    <div id="preferred" hidden><label for="primary">首选模型</label><select id="primary"></select></div>
+    <div class="actions"><button type="button" id="back">取消</button><button type="submit" class="primary">保存并使用</button></div>
   </form>
+  <p role="alert" hidden></p>
 </main></body></html>

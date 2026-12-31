@@ -1,0 +1,57 @@
+.model-actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+.selector { color: var(--accent); font-size: 14px; border: 1px solid var(--line); display: flex; align-items: center; gap: 10px; min-height: 42px; min-width: 0; max-width: 100%; flex: 0 1 auto; padding: 6px 12px; border-radius: var(--radius); }
+.selector span:first-child { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.selector:hover,.selector[aria-expanded=true] { background: var(--hover); }
+.compose { margin-top: 24px; min-width: 0; max-width: 100%; border: 1px solid var(--line); padding: 12px; border-radius: 12px; background: var(--paper); box-shadow: 0 4px 16px #18191708; }
+.compose:focus-within { border-color: var(--accent); }
+.compose textarea { margin: 6px 0 10px; background: var(--paper); padding: 8px 4px; max-height: 25dvh; border: 0; line-height: 1.55; }
+.compose textarea:focus-visible { outline: none; }
+.composer-bar, .composer-bar [role=group], .compose .context-chip { display: flex; align-items: center; gap: 6px; }
+.composer-bar { justify-content: space-between; flex-wrap: wrap; }
+.composer-bar button { padding: 5px 11px; color: var(--muted); border-radius: var(--radius); font-size: 14px; }
+.composer-bar button[aria-pressed=true] { background: var(--hover); color: var(--accent); font-weight: 600; }
+.compose .context-chip { font-size: 13px; width: fit-content; margin: 8px 0 0; cursor: pointer; color: var(--muted); }
+.context-chip input { accent-color: var(--accent); width: 16px; height: 16px; margin: 0; }
+.compose .model-actions > button:not(.primary) { font-size: 13px; color: var(--accent); }
+.compose .selector { max-width: calc(100% - 110px); }
+.compose .model-actions .primary { margin-left: auto; }
+.compose p { font-size: 13px; }
+.transcript .compose { flex: none; max-height: 65dvh; overflow-y: auto; }
+.transcript .messages { min-height: 0; overflow-y: auto; overflow-wrap: anywhere; flex: 1; padding-inline: 4px; }
+.conversation-layout .transcript { display: flex; flex-direction: column; height: calc(100dvh - 155px); min-height: 390px; }
+.conversation-layout .transcript .messages { flex: 1 1 auto; }
+.conversation-layout .transcript .compose { margin-top: 12px; }
+@media (max-width: 1020px) {
+  .conversation-layout .transcript { height: auto; min-height: 0; overflow: visible; max-height: none; }
+  .conversation-layout .transcript .messages { max-height: 48dvh; flex: auto; }
+  .thread-index ul { max-height: 104px; }
+  .thread-index input { margin-bottom: 6px; }
+}
+.transcript .turn { scroll-margin-bottom: 260px; }
+.transcript .answer, .transcript .request { white-space: pre-wrap; overflow-wrap: anywhere; }
+.transcript .request { color: var(--accent); }
+.progress-panel .progress-owner { margin-top: 16px; color: var(--ink); }
+.new-thread { min-height: 55dvh; display: flex; flex-direction: column; justify-content: space-between; min-width: 0; }
+@media (max-width: 820px) { .spread .compose { grid-row: 3; margin-top: 0; } }
+.compose:has(.model-menu) textarea { height: clamp(70px, 14dvh, 120px); margin-bottom: 12px; }
+.model-menu { flex: 1 0 100%; min-width: 0; border-top: 1px solid var(--line); padding-top: 10px; display: flex; flex-direction: column; max-height: min(310px, 34dvh); font-size: 14px; }
+.model-options { min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.model-menu input { padding: 9px 12px; margin: 0 0 5px; }
+.model-menu h3,.model-menu p { padding: 8px 10px 4px; margin: 0; font: 500 13px/1.5 var(--ui); color: var(--muted); }
+.model-menu button { text-align: left; padding: 8px 10px; width: 100%; min-height: 40px; border-radius: var(--radius); overflow-wrap: anywhere; }
+.model-menu button[aria-pressed] { display: flex; align-items: baseline; gap: 8px; }
+.model-menu button[aria-pressed] small { margin-left: auto; max-width: 55%; }
+.model-menu button:hover { background: var(--hover); }
+.model-menu button[aria-pressed=true] { color: var(--accent); font-weight: 600; }
+.model-menu button[aria-pressed=true]::before { content: '✓'; }
+.configure { display: flex; border-top: 1px solid var(--line); padding-top: 4px; margin-top: 4px; }
+.configure:only-child { border: 0; padding: 0; margin: 0; }
+.configure button:last-child { text-align: right; }
+@media (max-width: 600px), (max-height: 690px) {
+  .compose { padding: 16px; max-height: calc(100dvh - 24px); }
+  .compose label { margin-top: 12px; }
+  .compose h2 { font-size: 23px; }
+  .compose .model-actions .primary { padding-inline: 12px; }
+  .compose .selector { flex: 1 1 100px; justify-content: space-between; }
+  .compose:has(.model-menu) .reference { display: none; }
+}

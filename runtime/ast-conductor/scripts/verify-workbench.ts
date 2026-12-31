@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { chromium, type Browser, type Page } from '@playwright/test'
+import { chromium, expect, type Browser, type Page } from '@playwright/test'
 import { AxeBuilder } from '@axe-core/playwright'
 import { validateRuntimeManifest } from '@ast/contracts'
 import { ClientAccess } from '../packages/runtime-service/src/access/clients.js'
@@ -47,26 +47,55 @@ async function pair(page: Page, url: string) {
   await page.goto(url)
   await page.getByLabel('配对码').fill(access.beginPairing())
   await page.getByRole('button', { name: '连接工作台' }).click()
-  await page.getByRole('button', { name: '交办任务', exact: true }).waitFor()
+  await page.getByRole('button', { name: '新对话', exact: true }).waitFor()
 }
 async function checkActions(page: Page) {
   const button = (name: string) => page.getByRole('button', { name, exact: true })
-  const send = async (text: string, label = '交办任务') => {
-    await button(label).click()
-    await page.getByLabel('任务内容').fill(text)
+  const message = page.getByLabel('任务内容')
+  const send = async (text: string, fresh = true) => {
+    if (fresh) {
+      await button('新对话').click()
+      await page.waitForURL(/new=1/)
+    }
+    await button('交办').click()
+    await message.fill(text)
     await button('开始执行').click()
   }
   const initial = desk.list()[0]!
-  await send('等待取消', '继续交办')
+  await button('查看对话与进展').click()
+  await page.getByRole('region', { name: '主对话' }).waitFor()
+  await expect(page.getByText(/接手本轮/)).toBeVisible()
+  await expect(page.getByRole('button', { name: '打开成果', exact: true })).toHaveCount(1)
+  await expect(page.getByRole('checkbox', { name: /带上文/ })).toBeChecked()
+  await send('等待取消', false)
   await button('取消执行').waitFor()
   assert.equal(desk.list()[0]!.chatId, initial.chatId)
-  await send('另一条指令')
-  await page.getByRole('alert').filter({ hasText: '已有任务' }).waitFor()
-  await button('关闭').click()
+  await message.fill('另一条指令')
+  await expect(button('发送')).toBeDisabled()
+  await page.getByRole('status').filter({ hasText: '已有任务' }).waitFor()
+  assert.equal(calls.length, 2)
+  await expect(message).toHaveValue('另一条指令')
+  await page.route('**/cancel', route => route.abort(), { times: 1 })
+  await button('取消执行').click()
+  await page.getByRole('alert').filter({ hasText: 'T02' }).waitFor()
+  await button('刷新进度').click()
+  await expect(page.getByText(/T02/)).toHaveCount(0)
   await button('取消执行').click()
   await page.getByText('已取消', { exact: true }).first().waitFor()
+  await page.getByRole('link', { name: '成果', exact: true }).click()
+  await page.getByRole('region', { name: '成果记录' }).waitFor()
+  await page.getByText('此前的成果', { exact: true }).waitFor()
+  await page.getByRole('link', { name: '今日', exact: true }).click()
+  await page.getByRole('region', { name: '近期任务' }).waitFor()
   assert.equal(desk.list()[0]!.status, 'cancelled')
-  await page.getByRole('button', { name: /整理一份拓客提案/ }).click()
+  await page.getByRole('region', { name: '成果正文' }).waitFor()
+  assert.equal(await page.locator('.task').count(), 1, 'Group turns from the same conversation')
+  await page.getByRole('region', { name: '近期任务' }).getByRole('button', { name: /整理一份拓客提案/ }).click()
+  await page.getByRole('region', { name: '主对话' }).waitFor()
+  assert.equal(await page.getByRole('region', { name: '主对话' }).getByText('等待取消', { exact: true }).count(), 1)
+  await page.getByRole('button', { name: '收起进展' }).click()
+  await page.getByRole('button', { name: '展开进展' }).click()
+  await page.getByRole('link', { name: '今日', exact: true }).click()
   await page.getByRole('region', { name: '成果正文' }).waitFor()
   await send('a'.repeat(17000))
   await page.getByRole('alert').filter({ hasText: '内容过长' }).waitFor()
@@ -75,7 +104,10 @@ async function checkActions(page: Page) {
   await page.getByRole('alert').filter({ hasText: 'M01' }).waitFor()
   await send('故障样例')
   await page.getByRole('alert').filter({ hasText: 'M02' }).waitFor()
+  await page.getByRole('link', { name: '今日', exact: true }).click()
+  await page.getByRole('region', { name: '成果正文' }).waitFor()
   await page.getByRole('link', { name: '成果', exact: true }).click()
+  await page.getByRole('region', { name: '成果记录' }).waitFor()
   await page.getByRole('region', { name: '成果正文' }).waitFor()
   assert.equal(await page.locator('.task').count(), 1)
   assert.equal(calls.length, 4)
@@ -89,12 +121,13 @@ async function checkActions(page: Page) {
   await send('测试等待服务确认')
   await arrived.promise
   try {
-    assert.equal(await button('关闭').isDisabled(), true)
+    await expect(message).toBeDisabled()
     await page.keyboard.press('Escape')
-    assert.equal(await page.getByRole('dialog').isVisible(), true)
+    await expect(message).toHaveValue('测试等待服务确认')
+    await expect(page.locator('.compose button[type=submit], .compose .primary')).toBeDisabled()
   } finally { held.resolve() }
   await page.getByRole('alert').filter({ hasText: '未确认接收' }).waitFor()
-  await button('关闭').click()
+  await expect(message).toHaveValue('测试等待服务确认')
   await page.addInitScript({ content: "window.astDesktop = { connect: async () => 'expired' }" })
   const [denial] = await Promise.all([
     page.waitForResponse(response => response.url().endsWith('/api/v1/runs')),
@@ -116,11 +149,45 @@ async function verify() {
     const second = await browser.newContext({ reducedMotion: 'reduce' })
     const a = await first.newPage()
     const b = await second.newPage()
+    const delayed = Promise.withResolvers<void>()
+    const arrived = Promise.withResolvers<void>()
+    await a.route('**/api/v1/runs', async route => {
+      arrived.resolve()
+      await delayed.promise
+      await route.continue()
+    }, { times: 1 })
     await pair(a, url)
+    await arrived.promise
+    try { assert.ok(await a.getByRole('button', { name: '新对话', exact: true }).isDisabled(), 'Do not accept clicks until the model catalog loads') }
+    finally { delayed.resolve() }
+    const message = a.getByLabel('任务内容')
+    await expect(message).toBeVisible()
+    await expect(a.getByRole('dialog')).toHaveCount(0)
+    await expect(a.getByRole('button', { name: '对话', exact: true })).toHaveAttribute('aria-pressed', 'true')
     await a.screenshot({ path: join(shots, 'empty.png'), fullPage: true })
-    await a.getByRole('button', { name: '交办任务', exact: true }).click()
-    await a.getByLabel('任务内容').fill('整理一份拓客提案')
+    await message.fill('整理一份拓客提案')
+    await message.dispatchEvent('keydown', { key: 'Enter', isComposing: true })
+    assert.equal(calls.length, 0)
+    await a.getByRole('button', { name: '交办', exact: true }).click()
+    const picker = a.getByRole('button', { name: /选择模型.*offline-test/ })
+    await picker.click()
+    assert.equal(await a.getByRole('button', { name: '添加模型' }).count(), 0)
+    await a.getByPlaceholder('搜索模型').fill('offline')
+    await a.getByText('offline-test', { exact: true }).click()
+    assert.equal(await a.getByLabel('任务内容').inputValue(), '整理一份拓客提案')
+    const releaseList = Promise.withResolvers<void>()
+    await a.route('**/api/v1/runs', async route => {
+      await releaseList.promise
+      const response = await route.fetch()
+      const snapshot = await response.json()
+      await route.fulfill({ response, json: { ...snapshot, runs: [] } })
+    }, { times: 1 })
     await a.getByRole('button', { name: '开始执行' }).click()
+    try {
+      await a.waitForURL(/run=/)
+      await expect(a.getByRole('heading', { name: '正在读取任务…' })).toBeVisible()
+      assert.equal(await a.getByText('找不到该记录').count(), 0)
+    } finally { releaseList.resolve() }
     await a.getByText('执行中', { exact: true }).first().waitFor()
     await pair(b, url)
     await b.getByText('执行中', { exact: true }).first().waitFor()
@@ -145,6 +212,7 @@ async function verify() {
     await pair(recovery, url)
     await recovery.getByRole('alert').filter({ hasText: 'T03' }).waitFor()
     await recovery.getByRole('link', { name: '成果', exact: true }).click()
+    await recovery.getByRole('region', { name: '成果记录' }).waitFor()
     await recovery.getByRole('region', { name: '成果正文' }).waitFor()
     assert.equal(await recovery.locator('.task').count(), 1)
     assert.equal(calls.length, 4)

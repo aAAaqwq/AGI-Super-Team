@@ -11,7 +11,7 @@ declare global {
     astDesktop?: {
       connect(): Promise<string>
       linkBrowser(): Promise<void>
-      settings(): Promise<void>
+      settings(add?: boolean): Promise<string | null>
       revokeWeb(): Promise<void>
     }
   }

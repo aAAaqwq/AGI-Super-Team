@@ -10,6 +10,7 @@
     "./memory": "./src/api/memory.ts",
     "./memory-sqlite": "./src/api/memory-sqlite.ts",
     "./sessions": "./src/sessions/store.ts",
+    "./model-catalog": "./src/llm/model-catalog.ts",
     "./run/store": "./src/run/store.ts"
   },
   "dependencies": {

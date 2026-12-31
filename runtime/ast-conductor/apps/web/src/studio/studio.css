@@ -1,0 +1,57 @@
+.sample-badge { white-space: nowrap; font-size: 12px; padding: 3px 8px; color: var(--accent); background: var(--hover); border-radius: var(--radius); }
+.menu a, .menu small { white-space: nowrap; padding: 9px 14px; }
+.menu a:hover { background: var(--hover); }
+.recommendation { margin-top: 22px; font-size: 16px; color: var(--muted); line-height: 1.9; max-width: 32em; }
+.recommendation strong { color: var(--ink); }
+.audiences, .version-actions, .members { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.audiences button { font-size: 13px; min-height: 36px; border-radius: var(--radius); padding-inline: 11px; color: var(--muted); }
+.audiences button:hover, .audiences button[aria-pressed=true] { background: var(--hover); color: var(--ink); }
+.audiences button[aria-pressed=true] { font-weight: 600; }
+.audiences + small { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.letter-copy { font-size: 15px; padding: 20px 0 22px; overflow-wrap: anywhere; line-height: 1.6; }
+.letter-copy h2 { font-size: clamp(22px,1.8vw,29px); margin-top: 8px; }
+.letter-copy p { margin-top: 10px; }
+.version-actions { margin-top: 28px; gap: 14px 28px; }
+.assignment { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
+.assignment label { margin-top: 14px; font-size: 14px; }
+.assignment select { display: block; width: 100%; font: inherit; padding: 10px 8px; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius); margin-top: 4px; }
+.compose:has(.model-menu) .assignment { display: none; }
+.studio-modal p { margin: 14px 0; overflow-wrap: anywhere; }
+.studio-modal h3, .folio h3 { margin: 26px 0 10px; font-size: 16px; }
+.studio-modal label { display: block; }
+.meta { color: var(--muted); font-size: 14px; }
+.register { display: grid; grid-template-columns: minmax(200px, .85fr) minmax(0,2fr); align-items: start; gap: clamp(28px, 6vw, 108px); }
+.register nav { display: grid; gap: 0; }
+.register nav a, .index-line { display: flex; align-items: center; justify-content: space-between; gap: 14px; text-align: left; width: 100%; padding: 17px 0; border-bottom: 1px solid var(--line); font-size: 15px; overflow-wrap: anywhere; }
+.register nav a { padding-inline: 16px; }
+.register nav a[aria-current], .register nav a:hover { background: var(--hover); color: var(--accent); border-color: var(--line); }
+.register nav span { font-weight: 400; }
+.folio { max-width: 760px; min-height: 370px; padding: clamp(18px,3vw,56px); background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius); overflow-wrap: anywhere; }
+.folio h2 { font-size: clamp(25px,2.3vw,36px); }
+.folio > p { margin: 16px 0; line-height: 1.85; }
+.folio > button.outlined, .folio > a.text-link { display: inline-flex; margin-top: 20px; }
+.members { gap: 12px 20px; }
+.members label { cursor: pointer; display: flex; align-items: center; gap: 8px; }
+.members input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
+.index-line button { flex-shrink: 0; }
+.index-line small { min-width: 4em; text-align: right; }
+@media (max-width: 820px) {
+  .register { grid-template-columns: minmax(0,1fr); gap: 18px; }
+  .register nav { display: flex; flex-wrap: wrap; gap: 6px; }
+  .register nav a { width: auto; max-width: 100%; padding: 9px; font-size: 14px; }
+  .register nav a span { display: none; }
+  .page-heading { margin: 0 0 20px; }
+  .folio { min-height: 0; }
+}
+@media (max-width: 610px) {
+  .sample-badge { padding-inline: 4px; }
+  .masthead .brand { gap: 5px; }
+  .masthead nav { gap: 0; justify-content: space-between; }
+  .masthead nav a { font-size: 13px; }
+  .recommendation { font-size: 15px; }
+  .paper:has(.audiences) .row { gap: 6px; flex-wrap: wrap; padding-bottom: 10px; }
+  .audiences { gap: 0; }
+  .audiences button { padding-inline: 6px; }
+  .landscape:has(.audiences) { padding: 16px 10px; }
+  .studio-modal { padding: 18px; }
+}

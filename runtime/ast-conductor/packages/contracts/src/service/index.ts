@@ -8,12 +8,17 @@ const NonBlankStringSchema = z.string().refine((value) => value.trim().length > 
 const IdentifierSchema = NonBlankStringSchema.max(256)
 const SequenceSchema = z.number().int().positive()
 
+const TurnIntentSchema = z.enum(['chat', 'assignment'])
+export type TurnIntent = z.infer<typeof TurnIntentSchema>
 export const TurnSubmitBodySchema = z.strictObject({
+  intent: TurnIntentSchema.optional(),
+  contextRunId: IdentifierSchema.optional(),
   workspaceId: IdentifierSchema,
   message: NonBlankStringSchema,
   chatId: IdentifierSchema.optional(),
   role: IdentifierSchema.optional(),
-  model: IdentifierSchema.optional(),
+  model: IdentifierSchema.nullable().optional(),
+  revision: IdentifierSchema.optional(),
 })
 
 export const TurnSubmitMetadataSchema = z.strictObject({
@@ -167,12 +172,19 @@ export const PublicRunTerminalSchema = z.strictObject({
 
 export const RunTicketSchema = z.strictObject({ runId: IdentifierSchema, chatId: IdentifierSchema })
 export const RunViewSchema = RunTicketSchema.extend({
+  intent: TurnIntentSchema.optional(), agent: IdentifierSchema.optional(), contextReady: z.boolean().optional(),
   goal: z.string(), startedAt: z.iso.datetime({ offset: true }),
   status: z.enum(['running', 'succeeded', 'failed', 'cancelled', 'interrupted']),
   receiptStatus: PublicReceiptStatusSchema.nullable(), text: z.string(), error: IdentifierSchema.optional(),
+  selection: IdentifierSchema.nullable(), modelLabel: IdentifierSchema.optional(),
 })
+export const ModelCatalogSchema = z.strictObject({
+  revision: IdentifierSchema, defaultRef: IdentifierSchema.nullable(),
+  choices: z.array(z.strictObject({ ref: IdentifierSchema, provider: IdentifierSchema, model: IdentifierSchema })),
+})
+export type ModelCatalog = z.infer<typeof ModelCatalogSchema>
 export const RunsSchema = z.strictObject({
-  runs: z.array(RunViewSchema), model: z.string(), auditDegraded: z.boolean(), historyIncomplete: z.boolean(),
+  runs: z.array(RunViewSchema), catalog: ModelCatalogSchema, auditDegraded: z.boolean(), historyIncomplete: z.boolean(),
 })
 export const PairResultSchema = z.strictObject({ id: IdentifierSchema, token: IdentifierSchema })
 export type RunView = z.infer<typeof RunViewSchema>
