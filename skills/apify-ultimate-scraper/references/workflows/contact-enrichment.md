@@ -6,14 +6,10 @@
 ### Pipeline
 1. **Extract contact info** -> `vdrmota/contact-info-scraper` or `compass/contact-details-scraper-standby`
    - Key input: `startUrls` (company website URLs), `maxDepth` (crawl depth, 1-2 is usually enough)
-2. **Supplement with social signals** -> `apify/social-media-leads-analyzer`
-   - Pipe: `results[].domain` -> input domain list
-   - Key input: `domains` (company domains), `extractLinkedIn`, `extractTwitter`
-3. **Dedup and verify** (n8n: dedup by email domain, optional ZeroBounce/Hunter node for verification)
+2. **Dedup and verify** (n8n: dedup by email domain, optional ZeroBounce/Hunter node for verification)
 
 ### Output fields
 Step 1: `emails[]`, `phones[]`, `linkedinUrl`, `twitterUrl`, `domain`
-Step 2: `socialProfiles`, `linkedinCompanyUrl`, `facebookUrl`
 
 ### Gotcha
 `contact-details-scraper-standby` is a Standby Actor - it stays warm and responds in < 1s, making it ideal for real-time enrichment in webhook flows. Use it when latency matters. For batch jobs, `vdrmota/contact-info-scraper` is more cost-effective.

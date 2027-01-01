@@ -21,17 +21,14 @@ Step 1: `term`, `timelineData[]` (date, value), `relatedQueries[]`, `relatedTopi
 Step 1: `hashtag`, `platform`, `postsCount`, `topPosts[]`, `relatedHashtags[]`
 
 ## TikTok trend discovery
-**When:** User wants to find trending content, sounds, or hashtags on TikTok.
+**When:** User wants to explore TikTok categories.
 
 ### Pipeline
-1. **Trending content** -> `clockworks/tiktok-trends-scraper`
-   - Key input: `channel` (trending category)
-2. **Explore categories** -> `clockworks/tiktok-explore-scraper`
+1. **Explore categories** -> `clockworks/tiktok-explore-scraper`
    - Key input: `exploreCategories`
 
 ### Output fields
-Step 1: `videoUrl`, `description`, `likes`, `shares`, `views`, `author`, `music`
-Step 2: `category`, `posts[]`, `authors[]`, `music[]`
+Step 1: `category`, `posts[]`, `authors[]`, `music[]`
 
 ## Reddit trend and community insight mining
 **When:** User wants to surface emerging trends, product feedback themes, or competitor mentions from Reddit communities.
