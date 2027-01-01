@@ -6,13 +6,9 @@
 ### Pipeline
 1. **Find businesses** -> `compass/crawler-google-places`
    - Key input: `searchStringsArray`, `locationQuery`, `maxCrawledPlaces`
-2. **Enrich with contacts** -> `compass/enrich-google-maps-dataset-with-contacts`
-   - Pipe: `results[].url` -> `startUrls` (or pass the dataset ID directly)
-   - Key input: `datasetId` (from step 1), `maxRequestsPerCrawl`
 
 ### Output fields
 Step 1: `title`, `address`, `phone`, `website`, `categoryName`, `totalScore`, `reviewsCount`, `url`
-Step 2: `emails[]`, `phones[]`, `socialLinks`, `linkedInUrl`, `twitterUrl`
 
 ### Gotcha
 Google Maps results vary by language and location. Set `language: "en"` explicitly. Also set `locationQuery` to a specific city/region, not just a country.

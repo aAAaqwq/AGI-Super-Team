@@ -13,13 +13,12 @@ Tiers: `apify` = Apify-maintained (always prefer), `community` = community-maint
 | apify/instagram-profile-scraper | apify | profiles, followers, bio |
 | apify/instagram-post-scraper | apify | posts, engagement metrics |
 | apify/instagram-comment-scraper | apify | post and reel comments |
-| apify/instagram-hashtag-scraper | apify | posts by hashtag |
+| apify/instagram-hashtag-scraper | apify | posts by hashtag, or posts by topic with keywords in `hashtags` and `keywordSearch: true` |
 | apify/instagram-hashtag-analytics-scraper | apify | hashtag metrics, trends |
 | apify/instagram-reel-scraper | apify | reels, transcripts, engagement |
 | apify/instagram-api-scraper | apify | API-based, no login |
 | apify/instagram-search-scraper | apify | search users, places |
 | apify/instagram-tagged-scraper | apify | tagged/mentioned posts |
-| apify/instagram-topic-scraper | apify | posts by topic |
 | apify/instagram-followers-count-scraper | apify | follower count tracking |
 | apify/export-instagram-comments-posts | apify | bulk posts + comments |
 
@@ -58,7 +57,6 @@ Tiers: `apify` = Apify-maintained (always prefer), `community` = community-maint
 | clockworks/tiktok-sound-scraper | apify | videos by sound |
 | clockworks/free-tiktok-scraper | apify | free tier extraction |
 | clockworks/tiktok-ads-scraper | apify | hashtag analytics |
-| clockworks/tiktok-trends-scraper | apify | trending content |
 | clockworks/tiktok-explore-scraper | apify | explore categories |
 | clockworks/tiktok-discover-scraper | apify | discover by hashtag |
 
@@ -118,7 +116,6 @@ Tiers: `apify` = Apify-maintained (always prefer), `community` = community-maint
 | compass/crawler-google-places | apify | business listings |
 | compass/google-maps-extractor | apify | detailed business data |
 | compass/Google-Maps-Reviews-Scraper | apify | reviews, ratings |
-| compass/enrich-google-maps-dataset-with-contacts | apify | email enrichment |
 | compass/contact-details-scraper-standby | apify | quick contact extract |
 | lukaskrivka/google-maps-with-contact-details | community | listings + contacts |
 | curious_coder/google-maps-reviews-scraper | community | cheap review scraping |
@@ -168,7 +165,6 @@ Tiers: `apify` = Apify-maintained (always prefer), `community` = community-maint
 | radeance/semrush-scraper | community | domain authority |
 | radeance/moz-scraper | community | DA, spam score |
 | radeance/ubersuggest-scraper | community | keyword suggestions |
-| radeance/se-ranking-scraper | community | keyword CPC |
 
 ## Content and web crawling
 
@@ -201,7 +197,6 @@ Tiers: `apify` = Apify-maintained (always prefer), `community` = community-maint
 
 | Actor | Tier | Best for |
 |-------|------|----------|
-| apify/social-media-leads-analyzer | apify | emails from websites |
 | apify/social-media-hashtag-research | apify | cross-platform hashtags |
 | apify/e-commerce-scraping-tool | apify | product data enrichment |
 | vdrmota/contact-info-scraper | community | contact extraction |
